@@ -99,23 +99,39 @@ Kiểm chứng trực tiếp trên cây Chromium 159 tại WSL2 xác nhận **pr
 
 ---
 
-## 4. Đề xuất triển khai Pha 3 — Nhiễu Fingerprint tất định theo Profile
+## 4. Pha 3 — Nhiễu Fingerprint tất định theo Profile (Đã triển khai đủ Đợt 1 + Đợt 2 + Đợt 3)
 
 ### 4.1. Nguyên tắc cốt lõi
-- **Tất định (Deterministic) theo `profile_seed`:** Sinh 1 khóa ngẫu nhiên 256-bit (`profile_fp_seed`) cố định cho từng profile (lưu cùng profile prefs, reset được khi user bấm "Regenerate fingerprint"). Mọi hàm nhiễu đều băm `(profile_seed, domain/canvas_context)` → cùng 1 profile trên cùng 1 site cho fingerprint **nhất quán** giữa các phiên (không bị anti-bot gắn cờ "fingerprint thay đổi mỗi lần F5"), trong khi 2 profile khác nhau cho 2 fingerprint hoàn toàn tách biệt.
-- **Nhất quán chéo bề mặt (Cross-surface consistency):** `User-Agent`, `Sec-CH-UA*`, `navigator.userAgentData`, `Accept-Language`, `navigator.languages`, `Intl.DateTimeFormat().resolvedOptions().timeZone` phải khớp cùng một hồ sơ (vd profile proxy US → TZ `America/New_York`, locale `en-US`).
+- **Tất định (Deterministic) theo `profile_fp_seed` (256-bit / 64 ký tự hex):** Sinh bằng `SecureRandom` và lưu bền trong `SharedPreferences("titanium_browser_profiles")` theo key `profile_fp_<dirName>` (`BrowserProfileFingerprintStore`). Có nút **Regenerate / Tạo lại fingerprint** sinh seed 256-bit mới ngay lập tức; xoá sạch key khi xoá profile.
+- **Tất định theo `(seed, origin, surface)`:** Hàm `blink::fingerprint::DeriveNoiseSeed` (`FNV-1a` + `SplitMix64`) tạo nhiễu giống nhau tuyệt đối giữa các lần reload/cold-launch trên cùng `(profile, origin)` nhưng tách biệt hoàn toàn giữa 2 profile khác seed hoặc khác origin.
+- **Nhất quán chéo bề mặt (Cross-surface consistency):** Mọi preset giữ đúng nhân `Chrome/159.0.8154.112` (GREASE `brand_version_list` lấy từ `embedder_support::GetUserAgentMetadata()`), đồng bộ `User-Agent` HTTP ↔ `navigator.userAgent` ↔ `Sec-CH-UA*` / `navigator.userAgentData` (`platform`, `platformVersion`, `model`, `mobile`, `fullVersionList`, `formFactors`), `Accept-Language` HTTP ↔ `navigator.language(s)`, và `Intl`/`Date` timezone kể cả Worker threads.
 
-### 4.2. Danh sách patch & Thứ tự ưu tiên
+### 4.2. Bộ 6 Preset Android thực tế (`BrowserProfileFingerprintConfig.java`)
+| Preset ID | Locale / Accept-Language | Timezone | Model / Android | HW / RAM / Screen | WebGL Vendor / Renderer |
+|---|---|---|---|---|---|
+| `us_pixel9` | `en-US,en` | `America/New_York` | `Pixel 9` · Android 15 | 8 cores / 8 GB / `412×915` | `ARM` · `ANGLE (ARM, Mali-G715, OpenGL ES 3.2)` |
+| `jp_s24` | `ja-JP,ja,en-US,en` | `Asia/Tokyo` | `SM-S921B` · Android 14 | 8 cores / 8 GB / `360×780` | `Qualcomm` · `ANGLE (Qualcomm, Adreno (TM) 750, OpenGL ES 3.2)` |
+| `uk_pixel8` | `en-GB,en-US,en` | `Europe/London` | `Pixel 8` · Android 15 | 8 cores / 8 GB / `412×915` | `ARM` · `ANGLE (ARM, Mali-G715, OpenGL ES 3.2)` |
+| `vn_s23` | `vi-VN,vi,en-US,en` | `Asia/Ho_Chi_Minh` | `SM-S911B` · Android 14 | 8 cores / 8 GB / `360×780` | `Qualcomm` · `ANGLE (Qualcomm, Adreno (TM) 740, OpenGL ES 3.2)` |
+| `de_oneplus12` | `de-DE,de,en-US,en` | `Europe/Berlin` | `CPH2581` · Android 15 | 8 cores / 8 GB / `384×854` | `Qualcomm` · `ANGLE (Qualcomm, Adreno (TM) 750, OpenGL ES 3.2)` |
+| `sg_pixel7a` | `en-SG,en-US,en` | `Asia/Singapore` | `Pixel 7a` · Android 14 | 6 cores / 4 GB / `412×915` | `ARM` · `ANGLE (ARM, Mali-G710, OpenGL ES 3.2)` |
 
-| Ưu tiên | Hạng mục | Điểm móc Chromium 159 | Rủi ro & lưu ý |
-|---|---|---|---|
-| **P0 (Đợt 1)** | **Timezone per-profile** | `blink::TimeZoneController` (`third_party/blink/renderer/core/timezone/timezone_controller.cc`) truyền override từ `Profile` prefs qua `RendererPreferences` | Rủi ro thấp; phải đồng bộ cả `Date`, `Intl`, và Worker threads. |
-| **P0 (Đợt 1)** | **Language & Accept-Language** | `ProfileNetworkContextService` (`Accept-Language` header) + `RendererPreferences::accept_languages` (`navigator.language`/`languages`) | Rủi ro thấp; Chromium đã hỗ trợ per-profile `intl.accept_languages`. |
-| **P0 (Đợt 1)** | **UA & Client Hints (`Sec-CH-UA*`)** | `ChromeContentBrowserClient::GetUserAgentMetadata` / `UserAgentOverride` theo `Profile` | Trung bình: phải đồng bộ cả HTTP header (`Sec-CH-UA-Model/Platform/Full-Version`) lẫn JS `navigator.userAgentData` để tránh mismatch. |
-| **P1 (Đợt 2)** | **Hardware / Screen profile** | `NavigatorConcurrentHardware::hardwareConcurrency()`, `NavigatorDeviceMemory::deviceMemory()`, `Screen` (`width/height/avail*`) từ `RendererPreferences` | Trung bình: chọn giá trị phổ biến thực tế trên Android (vd 4/6/8 cores, 4/8 GB RAM); không fake quá lệch gây vỡ layout CSS. |
-| **P1 (Đợt 2)** | **Canvas 2D readback noise** | `CanvasRenderingContext2D::getImageData`, `HTMLCanvasElement::toDataURL`/`toBlob` — cộng nhiễu ±1 LSB tất định theo `(seed, origin)` | Trung bình: chỉ áp khi đọc ra (`readback`), không làm bẩn hiển thị GPU; tránh nhiễu pixel hoàn toàn trong suốt (`alpha == 0`). |
-| **P2 (Đợt 3)** | **WebGL metadata & readPixels** | `WebGLRenderingContextBase::getParameter` (`UNMASKED_VENDOR/RENDERER_WEBGL` theo preset GPU Android phổ biến như Adreno 740/Mali-G715) + nhiễu `readPixels` | Cao hơn: fake GPU sai đời dễ lộ qua WebGL extensions/limits; nên chỉ dùng bộ preset đồng bộ limits hoặc chỉ nhiễu nhẹ `readPixels`. |
-| **P2 (Đợt 3)** | **AudioContext (`OfflineAudioContext`)** | `AudioBuffer::getChannelData` / `AnalyserNode` — thêm nhiễu float siêu nhỏ (`1e-7`) tất định theo `(seed, origin)` | Thấp–trung bình: không nghe thấy bằng tai, phá trùng khớp hash AudioContext giữa các profile. |
+### 4.3. Bộ patch Pha 3 (`patches/0020..0024`) & điểm móc thực tế
+1. **`patches/0020-Add-per-profile-fingerprint-config-state-and-noise-h.patch`:**
+   - `third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.{h,cc}`: singleton an toàn luồng `ProfileFingerprintState` cho tiến trình renderer + hàm nhiễu tất định `DeriveNoiseSeed`, `ApplyCanvasRgbaNoise` (±1 LSB trên ~12.5% pixel `alpha > 0`, bất biến toạ độ `(x+origin_x, y+origin_y)` nên `getImageData`/`toDataURL`/`toBlob` khớp nhau), `ApplyWebGLReadPixelsNoise`, `ApplyAudioChannelNoise` (`±1e-7f` trên mẫu khác `0.0f`).
+   - Mở rộng `blink::RendererPreferences` + `renderer_preferences.mojom` + Mojom traits truyền `fp_enabled`, `fp_seed`, `fp_timezone`, `fp_ua_override`, `fp_hardware_concurrency`, `fp_device_memory`, `fp_screen_width`, `fp_screen_height`, `fp_webgl_vendor`, `fp_webgl_renderer`.
+2. **`patches/0021-Wire-per-profile-fingerprint-registry-UA-CH-and-pref.patch`:**
+   - `chrome/browser/profiles/profile_fingerprint_registry.{h,cc}`: registry theo `profile_dir` + `BuildUserAgentMetadata()` đồng bộ GREASE/full-version 159.0.8154.112.
+   - `chrome/browser/profiles/profile_manager_android.cc` (`JNI_ProfileManager_ApplyBrowserProfileFingerprint`, gọi ngược `syncProfileFingerprintForDirectory` trong `OnProfileAdded`), cập nhật `language::prefs::kAcceptLanguages` per-profile và gọi `PrefWatcher::UpdateRendererPreferences()` live.
+   - `chrome/browser/chrome_content_browser_client.{h,cc}`, `content/public/browser/content_browser_client.{h,cc}`, `content/browser/renderer_host/navigation_request.cc`, `content/browser/client_hints/client_hints.cc`, `render_process_host_impl.cc`, `shared_worker_host.cc`, `service_worker_version.cc`, `content/renderer/render_frame_impl.cc`: đồng bộ HTTP `User-Agent`, HTTP `Sec-CH-UA*` (tương thích cả Vanadium `kClientHintsFromReducedUA`), JS `navigator.userAgent`/`userAgentData`, và Worker threads; vẫn tôn trọng "Request Desktop Site".
+3. **`patches/0022-Apply-Blink-timezone-hardware-screen-canvas-webgl-an.patch`:**
+   - **P0 Timezone:** `TimeZoneController::SetProfileTimeZoneOverride` (`timezone_controller.{h,cc}`) gọi `SetIcuTimeZoneAndNotifyV8` (đồng bộ `Date`/`Intl` cả main thread + tất cả Worker threads, không đụng DevTools override), cập nhật từ `WebViewImpl::UpdateRendererPreferences`.
+   - **P1 Hardware & Screen:** `NavigatorBase::hardwareConcurrency()`, `NavigatorDeviceMemory::deviceMemory()`, `Screen::GetRect()` & `Screen::colorDepth()`.
+   - **P1 Canvas 2D:** `BaseRenderingContext2D::getImageDataInternal()` + `HTMLCanvasElement::ToDataURLInternal()`/`toBlob()` (sao chép sang `SkBitmap` độc lập trước khi nhiễu để không làm bẩn bề mặt hiển thị GPU).
+   - **P2 WebGL & Audio:** `WebGLRenderingContextBase::getParameter()` (`UNMASKED_VENDOR/RENDERER_WEBGL`), `ReadPixelsHelper()`, và `OfflineAudioContext::FireCompletionEvent()` (nhiễu 1 lần duy nhất trước khi phát sự kiện `complete`).
+4. **`patches/0023-Add-per-profile-fingerprint-Java-config-presets-stor.patch`:** `BrowserProfileFingerprintConfig.java` (thuần Java, unit-test được trên JVM), `BrowserProfileFingerprintStore.java`, và `ProfileManager.java` JNI hooks.
+5. **`patches/0024-Add-Android-per-profile-fingerprint-UI-badge-dialog-.patch`:** `BrowserProfileFingerprintDialog.java` (switch bật/tắt, chọn 6 preset kèm khung xem trước, hiển thị seed rút gọn, nút Regenerate), nút/badge tím `FP · <locale>` trên từng hàng `BrowserProfileManagerSheet`, chuỗi đầy đủ Anh/Việt.
 
-### 4.3. Gợi ý kiểm chứng Pha 3
-- Đối chiếu 2 profile cạnh nhau trên `browserleaks.com` (IP/WebRTC/Canvas/WebGL/Audio/JS), `amiunique.org`, và `creepjs`: xác nhận cùng 1 profile cho hash ổn định qua reload/restart, còn 2 profile khác nhau có hash khác nhau và không phát sinh cờ "lies/tampering" do lệch UA vs Client Hints.
+### 4.4. Cách chạy kiểm thử Pha 3
+- **Gate & JVM unit test:** `./tests/run-proxy-tests.sh` (chạy file-size gate `<800` dòng, `bash -n`, và toàn bộ test Pha 1 + Pha 2 + Pha 3 trích trực tiếp từ `patches/0011, 0012, 0017, 0018, 0023`).
+- **Kiểm chứng sống trên Tab Mini:** tạo 2 profile (vd `FPAlpha` preset `us_pixel9` và `FPBeta` preset `jp_s24`), đối chiếu trên `browserleaks.com` (JS / Canvas / WebGL / WebRTC / IP) và reload + `am force-stop` cold launch để xác nhận: cùng profile giữ nguyên hash, 2 profile khác nhau tách biệt toàn bộ TZ/Lang/UA/CH/HW/Screen/Canvas/WebGL/Audio, không lệch UA ↔ Client Hints, logcat 0 FATAL/ANR.

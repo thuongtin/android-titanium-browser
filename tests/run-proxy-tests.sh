@@ -25,7 +25,7 @@ echo "=== 2. Shell syntax gate (bash -n) ==="
 bash -n "$REPO_ROOT/common.sh" "$REPO_ROOT/build-local.sh" "$REPO_ROOT/scripts/build-libbox.sh" "$REPO_ROOT/tests/run-proxy-tests.sh"
 echo "PASS: shell scripts syntax valid"
 
-echo "=== 3. JVM unit tests extracted directly from patches/0011, 0012, 0017, 0018 ==="
+echo "=== 3. JVM unit tests extracted directly from patches/0011, 0012, 0017, 0018, 0023 ==="
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -55,6 +55,7 @@ patches = [
     ("0012-Add-in-process-loopback-SOCKS5-RFC-1929-auth-bridge-.patch", ["LocalSocks5AuthBridge.java"]),
     ("0017-Add-sing-box-URI-JSON-parser-and-per-profile-multi-i.patch", ["SingBoxConfigBuilder.java"]),
     ("0018-Add-single-core-SingBoxCoreManager-and-per-profile-l.patch", ["BrowserProfileProxyConfig.java"]),
+    ("0023-Add-per-profile-fingerprint-Java-config-presets-stor.patch", ["BrowserProfileFingerprintConfig.java"]),
 ]
 for pname, keep_files in patches:
     diff_txt = filter_patch(os.path.join(repo, "patches", pname), keep_files)
@@ -68,6 +69,7 @@ mkdir -p "$PKG_DIR"
 cp "$WORK_SRC/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java" "$PKG_DIR/"
 cp "$WORK_SRC/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java" "$PKG_DIR/"
 cp "$WORK_SRC/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java" "$PKG_DIR/"
+cp "$WORK_SRC/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java" "$PKG_DIR/"
 
 # Minimal Chromium annotation stubs for standalone JVM compilation
 ANN_DIR="$TMP_DIR/src/org/chromium/build/annotations"
@@ -88,6 +90,7 @@ JAVA
 
 cp "$REPO_ROOT/tests/proxy/BrowserProfileProxyTest.java" "$PKG_DIR/"
 cp "$REPO_ROOT/tests/proxy/SingBoxConfigBuilderTest.java" "$PKG_DIR/"
+cp "$REPO_ROOT/tests/proxy/BrowserProfileFingerprintTest.java" "$PKG_DIR/"
 mkdir -p "$TMP_DIR/classes"
 "$JAVAC" -Xlint:all -Werror -d "$TMP_DIR/classes" \
   "$ANN_DIR/NullMarked.java" \
@@ -95,8 +98,11 @@ mkdir -p "$TMP_DIR/classes"
   "$PKG_DIR/BrowserProfileProxyConfig.java" \
   "$PKG_DIR/LocalSocks5AuthBridge.java" \
   "$PKG_DIR/SingBoxConfigBuilder.java" \
+  "$PKG_DIR/BrowserProfileFingerprintConfig.java" \
   "$PKG_DIR/BrowserProfileProxyTest.java" \
-  "$PKG_DIR/SingBoxConfigBuilderTest.java"
+  "$PKG_DIR/SingBoxConfigBuilderTest.java" \
+  "$PKG_DIR/BrowserProfileFingerprintTest.java"
 
 "$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.BrowserProfileProxyTest
 "$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.SingBoxConfigBuilderTest
+"$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.BrowserProfileFingerprintTest
