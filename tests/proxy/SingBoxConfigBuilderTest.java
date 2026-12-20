@@ -161,6 +161,58 @@ public final class SingBoxConfigBuilderTest {
                 SingBoxConfigBuilder.parseOutbound("{\"tag\":\"only\"}", "o-only") == null,
                 "tag-only JSON without type rejected");
 
+        // 9b. Top-level JSON field extraction with nested objects/strings before "type" (Codex R3 #1)
+        String transportBeforeType =
+                "{\"transport\":{\"type\":\"ws\",\"path\":\"/\"},"
+                        + "\"type\":\"vless\",\"server\":\"edge.example.com\",\"server_port\":443,"
+                        + "\"uuid\":\"11111111-2222-3333-4444-555555555555\"}";
+        SingBoxConfigBuilder.ParsedOutbound pTbt =
+                SingBoxConfigBuilder.parseOutbound(transportBeforeType, "out-Tbt");
+        check(pTbt != null, "transport-before-type vless accepted");
+        checkEq("vless", pTbt.protocol, "transport-before-type protocol is vless");
+        checkEq("edge.example.com", pTbt.server, "transport-before-type server");
+        checkEq(443, pTbt.serverPort, "transport-before-type port");
+        check(pTbt.outboundJson.contains("\"transport\":{\"type\":\"ws\",\"path\":\"/\"}"), "transport preserved");
+
+        String fakeTypeInString =
+                "{\"server\":\"x.example.com\",\"server_port\":443,"
+                        + "\"uuid\":\"11111111-2222-3333-4444-555555555555\","
+                        + "\"path\":\"{\\\"type\\\":\\\"ws\\\"}\",\"type\":\"vless\"}";
+        SingBoxConfigBuilder.ParsedOutbound pFakeStr =
+                SingBoxConfigBuilder.parseOutbound(fakeTypeInString, "out-FakeStr");
+        check(pFakeStr != null, "fake type inside escaped string accepted");
+        checkEq("vless", pFakeStr.protocol, "fake type in string ignored");
+
+        String deepNested =
+                "{\"tls\":{\"enabled\":true,\"utls\":{\"enabled\":true,\"fingerprint\":\"chrome\","
+                        + "\"extra\":{\"type\":\"bogus\",\"server\":\"bad\",\"server_port\":9999,\"tag\":\"inner\"}}},"
+                        + "\"transport\":{\"type\":\"grpc\",\"service_name\":\"svc\"},"
+                        + "\"server\":\"deep.example.com\",\"server_port\":8443,"
+                        + "\"uuid\":\"11111111-2222-3333-4444-555555555555\","
+                        + "\"type\":\"vless\",\"tag\":\"old\"}";
+        SingBoxConfigBuilder.ParsedOutbound pDeep =
+                SingBoxConfigBuilder.parseOutbound(deepNested, "out-Deep");
+        check(pDeep != null, "deeply nested JSON with tag at end accepted");
+        checkEq("vless", pDeep.protocol, "deep nested top-level type");
+        checkEq("deep.example.com", pDeep.server, "deep nested top-level server");
+        checkEq(8443, pDeep.serverPort, "deep nested top-level server_port");
+        check(pDeep.outboundJson.contains("\"tag\":\"out-Deep\""), "deep nested top-level tag rewritten");
+        check(pDeep.outboundJson.contains("\"tag\":\"inner\""), "deep nested inner tag preserved");
+        check(!pDeep.outboundJson.contains(",}"), "deep nested no trailing comma");
+
+        // Nested "type":"vless" without top-level "type" MUST be rejected
+        String nestedOnlyType =
+                "{\"transport\":{\"type\":\"vless\"},\"server\":\"x.example.com\","
+                        + "\"server_port\":443,\"uuid\":\"11111111-2222-3333-4444-555555555555\"}";
+        check(
+                SingBoxConfigBuilder.parseOutbound(nestedOnlyType, "x") == null,
+                "nested-only type without top-level type rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "{\"type\":\"selector\",\"meta\":{\"outbounds\":[\"a\"]}}", "x")
+                        == null,
+                "selector with nested-only outbounds rejected");
+
         // 10. Invalid & unregistered raw JSON outbound configs + invalid UUIDs rejected
         check(SingBoxConfigBuilder.parseOutbound("", "x") == null, "empty rejected");
         check(SingBoxConfigBuilder.parseOutbound("ftp://1.2.3.4:21", "x") == null, "ftp rejected");

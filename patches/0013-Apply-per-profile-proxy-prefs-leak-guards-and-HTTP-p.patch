@@ -309,8 +309,12 @@ index e78b99d..86b2cde 100644
  // static
  static jboolean JNI_ProfileManager_DeleteBrowserProfile(
      JNIEnv* env,
-@@ -328,6 +420,8 @@ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
-     MarkProfileDirectoryForDeletion(target_path);
+@@ -325,9 +417,11 @@ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
+   if (loaded_profile) {
+     profile_manager->NotifyOnProfileMarkedForPermanentDeletion(loaded_profile);
+     if (PrefService* profile_prefs = loaded_profile->GetPrefs()) {
+       profile_prefs->OnStoreDeletionFromDisk();
+     }
    }
    storage.RemoveProfile(target_path);
 +  titanium::ProfileProxyAuthRegistry::GetInstance().Clear(dir_name);

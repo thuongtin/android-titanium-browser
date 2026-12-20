@@ -1,15 +1,20 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Titanium Builder <builder@titanium.local>
-Date: Sun, 20 Dec 2026 21:45:00 +0700
-Subject: [PATCH] Add sing-box URI/JSON parser and per-profile multi-inbound config builder
+From e9dba83ca98ed8b7e956bf3a5a3be63cf34ed92b Mon Sep 17 00:00:00 2001
+From: Titanium <titanium@local>
+Date: Sun, 20 Dec 2026 14:12:58 -0800
+Subject: [PATCH] Add sing-box URI/JSON parser and per-profile multi-inbound
+ config builder
 
 ---
+ .../profiles/SingBoxConfigBuilder.java        | 774 ++++++++++++++++++
+ 1 file changed, 774 insertions(+)
+ create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
+
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 new file mode 100644
-index 0000000..8c3f33d
+index 0000000..86b1654
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
-@@ -0,0 +1,767 @@
+@@ -0,0 +1,774 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -256,49 +261,43 @@ index 0000000..8c3f33d
 +    }
 +
 +    private static @Nullable ParsedOutbound parseRawOutboundJson(String json, String tag) {
-+        if (!json.startsWith("{") || !json.endsWith("}") || !hasBalancedJsonBraces(json)) {
-+            return null;
-+        }
-+        String type = extractJsonString(json, "type").toLowerCase(Locale.US);
++        Map<String, String> members = parseTopLevelJsonMembers(json);
++        if (members == null) return null;
++        String type = extractMemberString(members, "type").toLowerCase(Locale.US);
 +        if (!isSupportedOutboundType(type)) return null;
-+        String server = extractJsonString(json, "server");
-+        int port = extractJsonInt(json, "server_port", 0);
++        String server = extractMemberString(members, "server");
++        int port = extractMemberInt(members, "server_port", 0);
 +        if (SERVER_REQUIRED_OUTBOUND_TYPES.contains(type)) {
 +            if (!validHostPort(server, port)) return null;
 +        } else if ("selector".equals(type) || "urltest".equals(type)) {
-+            if (!json.contains("\"outbounds\"")) return null;
++            String ob = members.get("outbounds");
++            if (ob == null || !ob.startsWith("[")) return null;
 +        }
 +        if ("vless".equals(type) || "vmess".equals(type) || "tuic".equals(type)) {
-+            if (!isValidUuid(extractJsonString(json, "uuid"))) return null;
++            if (!isValidUuid(extractMemberString(members, "uuid"))) return null;
 +        } else if ("shadowsocks".equals(type)) {
-+            if (extractJsonString(json, "method").isEmpty()) return null;
++            if (extractMemberString(members, "method").isEmpty()) return null;
 +        } else if ("trojan".equals(type) || "hysteria2".equals(type)) {
-+            if (extractJsonString(json, "password").isEmpty()) return null;
++            if (extractMemberString(members, "password").isEmpty()) return null;
 +        }
-+        String rewritten = rewriteTopLevelTag(json, tag);
-+        if (rewritten == null) return null;
++        String rewritten = rewriteTopLevelTag(members, tag);
 +        boolean detourOk = !"direct".equals(type) && !"block".equals(type);
 +        return new ParsedOutbound(type, server, port, rewritten, detourOk);
 +    }
 +
 +    /**
-+     * Rewrites the top-level {@code "tag"} property of a JSON object regardless of field order
-+     * (first, middle, last, only field, or absent) without leaving trailing commas or altering
-+     * nested {@code "tag"} keys.
++     * Parses top-level {@code key -> rawJsonValue} members of a JSON object while tracking
++     * string quotes, escapes, and nested {@code {}/{}} or {@code []/} depth.
 +     */
-+    static @Nullable String rewriteTopLevelTag(String json, String newTag) {
++    static @Nullable Map<String, String> parseTopLevelJsonMembers(String json) {
 +        String trimmed = json.trim();
 +        if (trimmed.length() < 2 || trimmed.charAt(0) != '{'
 +                || trimmed.charAt(trimmed.length() - 1) != '}') {
 +            return null;
 +        }
++        Map<String, String> members = new LinkedHashMap<>();
 +        String body = trimmed.substring(1, trimmed.length() - 1).trim();
-+        StringBuilder out = new StringBuilder(trimmed.length() + newTag.length() + 16);
-+        out.append("{\"tag\":\"").append(esc(newTag)).append('"');
-+        if (body.isEmpty()) {
-+            out.append('}');
-+            return out.toString();
-+        }
++        if (body.isEmpty()) return members;
 +        int depth = 0;
 +        boolean inString = false;
 +        boolean escaped = false;
@@ -315,45 +314,44 @@ index 0000000..8c3f33d
 +                }
 +                if (c == '"') { inString = true; continue; }
 +                if (c == '{' || c == '[') { depth++; continue; }
-+                if (c == '}' || c == ']') { depth--; continue; }
++                if (c == '}' || c == ']') { depth--; if (depth < 0) return null; continue; }
 +            }
-+            if ((atEnd || (c == ',' && depth == 0))) {
++            if (atEnd || (c == ',' && depth == 0)) {
++                if (atEnd && (inString || depth != 0)) return null;
 +                String member = body.substring(start, i).trim();
 +                start = i + 1;
-+                if (member.isEmpty()) return null; // reject stray/trailing comma in input
-+                if (!isTopLevelTagMember(member)) {
-+                    out.append(',').append(member);
++                if (member.isEmpty() || member.charAt(0) != '"') return null;
++                int keyEnd = findJsonStringEnd(member, 0);
++                if (keyEnd < 0) return null;
++                String key = unescapeJsonString(member.substring(1, keyEnd));
++                int colon = keyEnd + 1;
++                while (colon < member.length() && Character.isWhitespace(member.charAt(colon))) {
++                    colon++;
 +                }
++                if (colon >= member.length() || member.charAt(colon) != ':') return null;
++                String rawVal = member.substring(colon + 1).trim();
++                if (rawVal.isEmpty()) return null;
++                members.put(key, rawVal);
++            }
++        }
++        return members;
++    }
++
++    static @Nullable String rewriteTopLevelTag(String json, String newTag) {
++        Map<String, String> members = parseTopLevelJsonMembers(json);
++        return members == null ? null : rewriteTopLevelTag(members, newTag);
++    }
++
++    private static String rewriteTopLevelTag(Map<String, String> members, String newTag) {
++        StringBuilder out = new StringBuilder();
++        out.append("{\"tag\":\"").append(esc(newTag)).append('"');
++        for (Map.Entry<String, String> e : members.entrySet()) {
++            if (!"tag".equals(e.getKey())) {
++                out.append(",\"").append(esc(e.getKey())).append("\":").append(e.getValue());
 +            }
 +        }
 +        out.append('}');
 +        return out.toString();
-+    }
-+
-+    private static boolean isTopLevelTagMember(String member) {
-+        if (!member.startsWith("\"tag\"")) return false;
-+        int i = 5;
-+        while (i < member.length() && Character.isWhitespace(member.charAt(i))) i++;
-+        return i < member.length() && member.charAt(i) == ':';
-+    }
-+
-+    private static boolean hasBalancedJsonBraces(String json) {
-+        int depth = 0;
-+        boolean inString = false;
-+        boolean escaped = false;
-+        for (int i = 0; i < json.length(); i++) {
-+            char c = json.charAt(i);
-+            if (inString) {
-+                if (escaped) escaped = false;
-+                else if (c == '\\') escaped = true;
-+                else if (c == '"') inString = false;
-+                continue;
-+            }
-+            if (c == '"') inString = true;
-+            else if (c == '{' || c == '[') depth++;
-+            else if (c == '}' || c == ']') { depth--; if (depth < 0) return false; }
-+        }
-+        return !inString && depth == 0;
 +    }
 +
 +    private static @Nullable ParsedOutbound parseVless(String uriStr, String tag) {
@@ -384,26 +382,22 @@ index 0000000..8c3f33d
 +        if (hash >= 0) encoded = encoded.substring(0, hash);
 +        String decoded = decodeBase64Flexible(encoded);
 +        if (decoded == null || !decoded.trim().startsWith("{")) return null;
-+        String host = cleanHost(extractJsonString(decoded, "add"));
-+        int port = extractJsonInt(decoded, "port", 0);
-+        if (port <= 0) port = BrowserProfileProxyConfig.parsePort(extractJsonString(decoded, "port"));
-+        String uuid = extractJsonString(decoded, "id");
++        Map<String, String> vm = parseTopLevelJsonMembers(decoded);
++        if (vm == null) return null;
++        String host = cleanHost(extractMemberString(vm, "add"));
++        int port = extractMemberInt(vm, "port", 0);
++        if (port <= 0) port = BrowserProfileProxyConfig.parsePort(extractMemberString(vm, "port"));
++        String uuid = extractMemberString(vm, "id");
 +        if (!isValidUuid(uuid) || !validHostPort(host, port)) return null;
-+        int aid = Math.max(0, extractJsonInt(decoded, "aid", 0));
-+        String security = extractJsonString(decoded, "scy");
++        int aid = Math.max(0, extractMemberInt(vm, "aid", 0));
++        String security = extractMemberString(vm, "scy");
 +        if (security.isEmpty()) security = "auto";
-+
 +        Map<String, String> q = new LinkedHashMap<>();
-+        String tls = extractJsonString(decoded, "tls");
-+        if ("tls".equalsIgnoreCase(tls)) q.put("security", "tls");
-+        String sni = extractJsonString(decoded, "sni");
-+        if (!sni.isEmpty()) q.put("sni", sni);
-+        String net = extractJsonString(decoded, "net");
-+        if (!net.isEmpty()) q.put("type", net);
-+        String path = extractJsonString(decoded, "path");
-+        if (!path.isEmpty()) q.put("path", path);
-+        String wsHost = extractJsonString(decoded, "host");
-+        if (!wsHost.isEmpty()) q.put("host", wsHost);
++        if ("tls".equalsIgnoreCase(extractMemberString(vm, "tls"))) q.put("security", "tls");
++        String sni = extractMemberString(vm, "sni"); if (!sni.isEmpty()) q.put("sni", sni);
++        String net = extractMemberString(vm, "net"); if (!net.isEmpty()) q.put("type", net);
++        String path = extractMemberString(vm, "path"); if (!path.isEmpty()) q.put("path", path);
++        String wsHost = extractMemberString(vm, "host"); if (!wsHost.isEmpty()) q.put("host", wsHost);
 +
 +        StringBuilder sb = new StringBuilder();
 +        sb.append("{\"type\":\"vmess\",\"tag\":\"").append(esc(tag)).append('"');
@@ -735,45 +729,66 @@ index 0000000..8c3f33d
 +        return sb.toString();
 +    }
 +
-+    private static String extractJsonString(String json, String key) {
-+        String needle = "\"" + key + "\"";
-+        int idx = json.indexOf(needle);
-+        if (idx < 0) return "";
-+        int colon = json.indexOf(':', idx + needle.length());
-+        if (colon < 0) return "";
-+        int pos = colon + 1;
-+        while (pos < json.length() && Character.isWhitespace(json.charAt(pos))) pos++;
-+        if (pos >= json.length() || json.charAt(pos) != '"') return "";
-+        pos++;
-+        StringBuilder sb = new StringBuilder();
-+        while (pos < json.length()) {
-+            char c = json.charAt(pos++);
-+            if (c == '"') break;
-+            if (c == '\\' && pos < json.length()) sb.append(json.charAt(pos++));
-+            else sb.append(c);
++    private static int findJsonStringEnd(String s, int openQuoteIdx) {
++        boolean escaped = false;
++        for (int i = openQuoteIdx + 1; i < s.length(); i++) {
++            char c = s.charAt(i);
++            if (escaped) escaped = false;
++            else if (c == '\\') escaped = true;
++            else if (c == '"') return i;
++        }
++        return -1;
++    }
++
++    private static String unescapeJsonString(String raw) {
++        StringBuilder sb = new StringBuilder(raw.length());
++        for (int i = 0; i < raw.length(); i++) {
++            char c = raw.charAt(i);
++            if (c == '\\' && i + 1 < raw.length()) {
++                char n = raw.charAt(++i);
++                if (n == 'n') sb.append('\n');
++                else if (n == 'r') sb.append('\r');
++                else if (n == 't') sb.append('\t');
++                else if (n == 'b') sb.append('\b');
++                else if (n == 'f') sb.append('\f');
++                else if (n == 'u' && i + 4 < raw.length()) {
++                    try { sb.append((char) Integer.parseInt(raw.substring(i + 1, i + 5), 16)); i += 4; }
++                    catch (NumberFormatException e) { sb.append(n); }
++                } else sb.append(n);
++            } else {
++                sb.append(c);
++            }
 +        }
 +        return sb.toString();
 +    }
 +
-+    private static int extractJsonInt(String json, String key, int defVal) {
-+        String needle = "\"" + key + "\"";
-+        int idx = json.indexOf(needle);
-+        if (idx < 0) return defVal;
-+        int colon = json.indexOf(':', idx + needle.length());
-+        if (colon < 0) return defVal;
-+        int pos = colon + 1;
-+        while (pos < json.length() && Character.isWhitespace(json.charAt(pos))) pos++;
-+        int end = pos;
-+        while (end < json.length()
-+                && ((json.charAt(end) >= '0' && json.charAt(end) <= '9')
-+                        || (end == pos && json.charAt(end) == '-'))) {
-+            end++;
-+        }
-+        if (end == pos) return defVal;
++    private static String extractMemberString(Map<String, String> members, String key) {
++        String raw = members.get(key);
++        if (raw == null || raw.length() < 2 || raw.charAt(0) != '"') return "";
++        if (findJsonStringEnd(raw, 0) != raw.length() - 1) return "";
++        return unescapeJsonString(raw.substring(1, raw.length() - 1));
++    }
++
++    private static int extractMemberInt(Map<String, String> members, String key, int defVal) {
++        String raw = members.get(key);
++        if (raw == null || raw.isEmpty()) return defVal;
 +        try {
-+            return Integer.parseInt(json.substring(pos, end));
++            return Integer.parseInt(raw);
 +        } catch (NumberFormatException e) {
 +            return defVal;
 +        }
 +    }
++
++    private static String extractJsonString(String json, String key) {
++        Map<String, String> members = parseTopLevelJsonMembers(json);
++        return members == null ? "" : extractMemberString(members, key);
++    }
++
++    private static int extractJsonInt(String json, String key, int defVal) {
++        Map<String, String> members = parseTopLevelJsonMembers(json);
++        return members == null ? defVal : extractMemberInt(members, key, defVal);
++    }
 +}
+-- 
+2.53.0
+

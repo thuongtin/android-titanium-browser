@@ -533,7 +533,7 @@ index cafc632..e78b99d 100644
  ProfileManagerAndroid::ProfileManagerAndroid(ProfileManager* manager) {
    profile_manager_observation_.Observe(manager);
  }
-@@ -63,4 +151,188 @@ static void JNI_ProfileManager_DestroyWhenAppropriate(JNIEnv* env,
+@@ -63,4 +151,204 @@ static void JNI_ProfileManager_DestroyWhenAppropriate(JNIEnv* env,
    ProfileDestroyer::DestroyOTRProfileWhenAppropriate(profile);
  }
  
@@ -709,15 +709,31 @@ index cafc632..e78b99d 100644
 +  if (!storage.GetProfileAttributesWithPath(target_path)) {
 +    return false;
 +  }
++  Profile* loaded_profile = profile_manager->GetProfileByPath(target_path);
++  const bool is_loaded =
++      loaded_profile != nullptr ||
++      !profile_manager->GetKeepAlivesByPath(target_path).empty();
 +  if (!IsProfileDirectoryMarkedForDeletion(target_path)) {
 +    ScheduleProfileDirectoryForDeletion(target_path);
 +    MarkProfileDirectoryForDeletion(target_path);
++  }
++  if (loaded_profile) {
++    profile_manager->NotifyOnProfileMarkedForPermanentDeletion(loaded_profile);
++    if (PrefService* profile_prefs = loaded_profile->GetPrefs()) {
++      profile_prefs->OnStoreDeletionFromDisk();
++    }
 +  }
 +  storage.RemoveProfile(target_path);
 +  if (g_browser_process->local_state()) {
 +    g_browser_process->local_state()->CommitPendingWrite();
 +  }
-+  NukeProfileFromDisk(target_path, base::OnceClosure());
++  // Never nuke a profile directory while a live or loading Profile* still holds
++  // open SQLite/LevelDB/PrefService handles. Defer disk cleanup to shutdown
++  // (NukeDeletedProfilesFromDisk) or next startup (prefs::kProfilesDeleted in
++  // chrome_browser_main.cc), matching desktop DeleteProfileHelper.
++  if (!is_loaded) {
++    NukeProfileFromDisk(target_path, base::OnceClosure());
++  }
 +  return true;
 +}
 +
