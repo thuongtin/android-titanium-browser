@@ -21,8 +21,34 @@ if [ "$FAIL" -ne 0 ]; then
 fi
 echo "PASS: all patches/docs/tests/scripts/singbox files < 800 lines"
 
-echo "=== 2. Shell syntax & build-local.sh RETURN-trap regression gate ==="
-bash -n "$REPO_ROOT/common.sh" "$REPO_ROOT/build-local.sh" "$REPO_ROOT/scripts/build-libbox.sh" "$REPO_ROOT/tests/run-proxy-tests.sh"
+echo "=== 2. Shell syntax, build-local.sh RETURN-trap, & all-path libbox wiring gate ==="
+bash -n "$REPO_ROOT/common.sh" "$REPO_ROOT/build.sh" "$REPO_ROOT/foss.sh" "$REPO_ROOT/build-local.sh" "$REPO_ROOT/scripts/build-libbox.sh" "$REPO_ROOT/tests/run-proxy-tests.sh"
+# Verify all build entrypoints (build-local.sh, build.sh, foss.sh) invoke ensure_singbox_libbox (Codex R6 #1)
+grep -q "ensure_singbox_libbox" "$REPO_ROOT/build-local.sh"
+grep -q "ensure_singbox_libbox" "$REPO_ROOT/build.sh"
+grep -q "ensure_singbox_libbox" "$REPO_ROOT/foss.sh"
+bash -c '
+  set -euo pipefail
+  TMP_LIB="$(mktemp -d)"
+  trap "rm -rf \"$TMP_LIB\"" EXIT
+  SCRIPT_DIR="$TMP_LIB/repo"
+  mkdir -p "$SCRIPT_DIR/scripts" "$TMP_LIB/out"
+  cat > "$SCRIPT_DIR/scripts/build-libbox.sh" << "SH"
+#!/bin/bash
+set -euo pipefail
+echo "CALLED" >> "$LIBBOX_OUT_DIR/calls.log"
+mkdir -p "$LIBBOX_OUT_DIR/jni/arm64-v8a"
+touch "$LIBBOX_OUT_DIR/libbox_classes.jar" "$LIBBOX_OUT_DIR/jni/arm64-v8a/libgojni.so"
+SH
+  chmod +x "$SCRIPT_DIR/scripts/build-libbox.sh"
+  eval "$(awk "/^ensure_singbox_libbox\(\)/,/^}/" "$1")"
+  # First call must invoke build-libbox.sh when artifacts are missing
+  ensure_singbox_libbox "$TMP_LIB/out"
+  [ "$(wc -l < "$TMP_LIB/out/calls.log")" -eq 1 ]
+  # Second call must skip when jar + arm64 so already exist
+  ensure_singbox_libbox "$TMP_LIB/out"
+  [ "$(wc -l < "$TMP_LIB/out/calls.log")" -eq 1 ]
+' _ "$REPO_ROOT/common.sh"
 # Regression test (Codex finding #4): verify build_patched_extension_if_key_present does not
 # leak a RETURN trap referencing local tmp_ext into a subsequent `source` under `set -u`.
 bash -c '
@@ -75,6 +101,9 @@ assert "GetProfileByPath(target_path)" in p04 and "GetKeepAlivesByPath(target_pa
 assert "NotifyOnProfileMarkedForPermanentDeletion(loaded_profile)" in p04 and "OnStoreDeletionFromDisk()" in p04, "R3 #2: loaded profile deletion notification missing in 0004"
 assert "if (!is_loaded)" in p04 and "prefs::kProfilesDeleted" in p04, "R3 #2: deferred disk cleanup for loaded profile missing in 0004"
 
+p09 = (repo / "patches/0009-Wire-Android-browser-profile-manager-entry-points-an.patch").read_text()
+assert "EXTRA_SWITCH_BROWSER_PROFILE" in p09 and "handlePendingProfileSwitchIntent" in p09, "R6 #2: Settings profile switch must route through ChromeTabbedActivity recreate flow"
+
 p13 = (repo / "patches/0013-Apply-per-profile-proxy-prefs-leak-guards-and-HTTP-p.patch").read_text()
 assert "&auth_required_callback" in p13 and "std::move(auth_required_callback)" not in p13, "R1 #1 regression"
 assert "ClearPref(prefs::kWebRTCIPHandlingPolicy)" not in p13, "R2 #4: Direct must not clear user WebRTC pref"
@@ -95,6 +124,9 @@ assert "dedicated_or_shared_worker_global_scope_context_impl.cc" in p22, "R2 #3:
 assert "ApplyProfileLocaleAndTimezone" in p22, "R2 #3: centralized TZ/locale observer missing"
 assert "GetPackPixelStoreParams()" in p22, "R2 #5: WebGL pack store params not passed"
 assert "LocaleConfigurationChangeNotification()" in p22 and "NotifyLocaleChangeOnMainThread" in p22 and "NotifyLocaleChangeOnWorkerThread" in p22, "R5 #2: V8 locale cache invalidation missing in 0022"
+assert "offscreen_canvas.cc" in p22 and "ApplyCanvasRgbaNoise" in p22, "R6 #4: OffscreenCanvas::convertToBlob noise missing in 0022"
+audio_section = p22[p22.index("offline_audio_context.cc"):]
+assert audio_section.index("ApplyAudioChannelNoise") < audio_section.index("resolver->Resolve(rendered_buffer.Get())"), "R6 #5: audio noise must run BEFORE resolver->Resolve()"
 
 libbox_go = (repo / "singbox/libbox/libbox.go").read_text()
 assert "validateSemanticOptions" in libbox_go and "box.New(" in libbox_go, "R2 #6: semantic validation missing in libbox.go"

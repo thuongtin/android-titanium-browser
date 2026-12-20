@@ -79,7 +79,7 @@ Kiểm chứng trực tiếp trên cây Chromium 159 tại WSL2 xác nhận **pr
 - **Nguồn & phiên bản ghim:** `github.com/sagernet/sing-box v1.12.22` qua lớp vỏ tối giản không `VpnService` tại `singbox/libbox/libbox.go` (`Start`, `Stop`, `IsRunning`, `CheckConfig`, `Version`) và script tái tạo `scripts/build-libbox.sh`.
 - **Build tags:** `-tags "with_quic,with_utls,with_clash_api"` (trong v1.12.22, Reality đã gộp vào `with_utls`; bỏ hoàn toàn `with_gvisor`, `with_lwip`, `with_tun`).
 - **Tương thích Android 15–17 (16 KB page size):** biên dịch với `CGO_LDFLAGS="-Wl,-z,max-page-size=16384"`, `-trimpath`, `-ldflags="-s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=1.12.22"`, strip bằng `llvm-strip`. Kiểm chứng `readelf -l -W`: cả 4 phân đoạn `LOAD` đều căn `0x4000`.
-- **Artifacts arm64 tạo bởi `scripts/build-libbox.sh` (không commit file nhị phân nặng vào git; `build-local.sh` tự chạy nếu thiếu):**
+- **Artifacts arm64 tạo bởi `scripts/build-libbox.sh` (không commit file nhị phân nặng vào git; hàm chung `ensure_singbox_libbox` trong `common.sh` tự động gọi cho cả `build-local.sh`, `build.sh`, và `foss.sh` sau bước `foss/prune.py` + `set_sdk`):**
   - `libbox.aar`: 6.9 MB (SHA-256 `c00f0bea2ec90c6142180eb2f0313ea4dfa484054cb5c6439629adbc3fcf1297`)
   - `libbox_classes.jar`: 9.8 KB (SHA-256 `f2adb951e69b950a13909ad733b04d15ff1b102d786622b600fe3ebae77b3257`)
   - `jni/arm64-v8a/libgojni.so`: **19.0 MB** (SHA-256 `54cf74dd85284953780aa0e220cda640ab9f456936724c8e4f2bd12335dce232`)

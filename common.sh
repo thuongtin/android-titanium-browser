@@ -44,6 +44,15 @@ sync_chromium() {
     gclient runhooks
 }
 
+ensure_singbox_libbox() {
+    local out_dir="${1:-$PWD/third_party/singbox}"
+    if [ -f "$out_dir/libbox_classes.jar" ] && [ -f "$out_dir/jni/arm64-v8a/libgojni.so" ]; then
+        return 0
+    fi
+    echo "Building embedded arm64 sing-box libbox into $out_dir..."
+    LIBBOX_OUT_DIR="$out_dir" "$SCRIPT_DIR/scripts/build-libbox.sh"
+}
+
 set_keys() {
     mkdir -p $SCRIPT_DIR/keys
     echo $LOCAL_TEST_JKS | base64 -d > $SCRIPT_DIR/keys/local.properties

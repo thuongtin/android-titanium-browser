@@ -34,6 +34,7 @@ build() {
     fetch_libs
     build_sidecar
     build_microg
+    ensure_singbox_libbox "$PWD/third_party/singbox"
 
     # tools
     fetch_r8

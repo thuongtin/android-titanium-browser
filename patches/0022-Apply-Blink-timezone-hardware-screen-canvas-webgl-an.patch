@@ -1,9 +1,25 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Titanium Builder <builder@titanium.local>
-Date: Sun, 20 Dec 2026 21:45:00 +0700
-Subject: [PATCH] Apply Blink page/worker timezone, locale, hardware, screen, canvas, WebGL2, and audio hooks
+From 7421a47cef91362b190b2e6ec208b78467ba1735 Mon Sep 17 00:00:00 2001
+From: Titanium <titanium@local>
+Date: Sun, 20 Dec 2026 14:57:59 -0800
+Subject: [PATCH] Apply Blink page/worker timezone, locale, hardware, screen,
+ canvas, OffscreenCanvas, WebGL2, and audio hooks
 
 ---
+ .../core/execution_context/navigator_base.cc  |   5 +
+ .../renderer/core/exported/web_view_impl.cc   |   3 +
+ .../core/frame/navigator_device_memory.cc     |   5 +
+ .../blink/renderer/core/frame/screen.cc       |   8 ++
+ .../core/html/canvas/html_canvas_element.cc   |  53 +++++++-
+ .../core/offscreencanvas/offscreen_canvas.cc  |  37 +++++-
+ .../core/timezone/timezone_controller.cc      | 125 +++++++++++++++++-
+ .../core/timezone/timezone_controller.h       |   3 +
+ .../canvas2d/base_rendering_context_2d.cc     |  18 +++
+ .../web_service_worker_fetch_context_impl.cc  |   7 +-
+ .../modules/webaudio/offline_audio_context.cc |  20 +++
+ .../webgl/webgl_rendering_context_base.cc     |  23 ++++
+ ...shared_worker_global_scope_context_impl.cc |   7 +-
+ 13 files changed, 303 insertions(+), 11 deletions(-)
+
 diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc b/third_party/blink/renderer/core/execution_context/navigator_base.cc
 index 83f427c..8bdcc44 100644
 --- a/third_party/blink/renderer/core/execution_context/navigator_base.cc
@@ -189,6 +205,68 @@ index 31dc363..7a8d41d 100644
    if (image_bitmap) {
      auto* options = ImageEncodeOptions::Create();
      options->setType(ImageEncoderUtils::MimeTypeName(encoding_mime_type));
+diff --git a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
+index 5f1c6f5..695bfbd 100644
+--- a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
++++ b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
+@@ -7,7 +7,12 @@
+ #include <memory>
+ #include <utility>
+ 
++#include "base/compiler_specific.h"
+ #include "base/feature_list.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
++#include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
++#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
++#include "third_party/skia/include/core/SkBitmap.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/numerics/safe_conversions.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -603,13 +608,43 @@ ScriptPromise<Blob> OffscreenCanvas::convertToBlob(
+   }
+ 
+   base::TimeTicks start_time = base::TimeTicks::Now();
++  auto* execution_context = ExecutionContext::From(script_state);
+   scoped_refptr<StaticBitmapImage> image_bitmap = context_->GetImage();
+   if (image_bitmap) {
++    if (auto fp = ProfileFingerprintState::Get().Snapshot();
++        fp.enabled && !fp.seed.empty()) {
++      PaintImage paint_image = image_bitmap->PaintImageForCurrentFrame();
++      if (paint_image && !paint_image.IsPaintWorklet()) {
++        SkImageInfo src_info = paint_image.GetSkImageInfo();
++        if (!src_info.isEmpty()) {
++          SkImageInfo target_info = SkImageInfo::Make(
++              src_info.dimensions(), kRGBA_8888_SkColorType,
++              kUnpremul_SkAlphaType, src_info.refColorSpace());
++          SkBitmap bitmap;
++          if (bitmap.tryAllocPixels(target_info) &&
++              paint_image.readPixels(target_info, bitmap.getPixels(),
++                                     bitmap.rowBytes(), 0, 0)) {
++            std::string origin;
++            if (execution_context && execution_context->GetSecurityOrigin()) {
++              origin = execution_context->GetSecurityOrigin()->ToString().Utf8();
++            }
++            blink::fingerprint::ApplyCanvasRgbaNoise(
++                UNSAFE_TODO(base::span<uint8_t>(
++                    static_cast<uint8_t*>(bitmap.getPixels()),
++                    bitmap.computeByteSize())),
++                bitmap.width(), bitmap.height(), bitmap.rowBytes(), 0, 0,
++                /*premultiplied=*/false, fp.seed, origin);
++            bitmap.setImmutable();
++            image_bitmap = UnacceleratedStaticBitmapImage::Create(
++                bitmap.asImage(), image_bitmap->Orientation());
++          }
++        }
++      }
++    }
+     auto* resolver = MakeGarbageCollected<ScriptPromiseResolver<Blob>>(
+         script_state, exception_state.GetContext());
+     CanvasAsyncBlobCreator::ToBlobFunctionType function_type =
+         CanvasAsyncBlobCreator::kOffscreenCanvasConvertToBlobPromise;
+-    auto* execution_context = ExecutionContext::From(script_state);
+     auto* async_creator = MakeGarbageCollected<CanvasAsyncBlobCreator>(
+         image_bitmap, options, function_type, start_time, execution_context,
+         resolver);
 diff --git a/third_party/blink/renderer/core/timezone/timezone_controller.cc b/third_party/blink/renderer/core/timezone/timezone_controller.cc
 index 270c78b..3744165 100644
 --- a/third_party/blink/renderer/core/timezone/timezone_controller.cc
@@ -451,7 +529,7 @@ index fba29a7..730cae5 100644
  
  WebString WebServiceWorkerFetchContextImpl::GetAcceptLanguages() const {
 diff --git a/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc b/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
-index 3200c45..f5b1d0c 100644
+index 3200c45..74e0ac6 100644
 --- a/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
 +++ b/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
 @@ -24,6 +24,8 @@
@@ -463,29 +541,31 @@ index 3200c45..f5b1d0c 100644
  
  #include <optional>
  
-@@ -651,6 +653,22 @@ void OfflineAudioContext::FireCompletionEvent(AudioBuffer* rendered_buffer) {
-       return;
-     }
+@@ -577,6 +579,24 @@ void OfflineAudioContext::OnChunkRendered() {
+   Member<AudioBuffer> rendered_buffer = pending_render_targets_.front();
  
-+    if (auto fp = ProfileFingerprintState::Get().Snapshot();
-+        fp.enabled && !fp.seed.empty()) {
-+      std::string origin;
-+      if (auto* ctx = GetExecutionContext(); ctx && ctx->GetSecurityOrigin()) {
-+        origin = ctx->GetSecurityOrigin()->ToString().Utf8();
-+      }
-+      const unsigned num_channels = rendered_buffer->numberOfChannels();
-+      for (unsigned ch = 0; ch < num_channels; ++ch) {
-+        auto channel_data = rendered_buffer->getChannelData(ch);
-+        if (channel_data && channel_data->length() > 0) {
-+          blink::fingerprint::ApplyAudioChannelNoise(
-+              channel_data->AsSpan(), ch, fp.seed, origin);
-+        }
+   CHECK(rendered_buffer);
++  // Perturb rendered samples BEFORE resolving the promise (or firing the
++  // completion event) so custom AudioBuffer.prototype.then getters cannot
++  // observe unperturbed samples, while applying noise strictly once.
++  if (auto fp = ProfileFingerprintState::Get().Snapshot();
++      fp.enabled && !fp.seed.empty()) {
++    std::string origin;
++    if (auto* ctx = GetExecutionContext(); ctx && ctx->GetSecurityOrigin()) {
++      origin = ctx->GetSecurityOrigin()->ToString().Utf8();
++    }
++    const unsigned num_channels = rendered_buffer->numberOfChannels();
++    for (unsigned ch = 0; ch < num_channels; ++ch) {
++      auto channel_data = rendered_buffer->getChannelData(ch);
++      if (channel_data && channel_data->length() > 0) {
++        blink::fingerprint::ApplyAudioChannelNoise(
++            channel_data->AsSpan(), ch, fp.seed, origin);
 +      }
 +    }
-+
-     // Call the offline rendering completion event listener.
-     DispatchEvent(*OfflineAudioCompletionEvent::Create(rendered_buffer));
-   }
++  }
+   // Keep the target queued across `Resolve()` so synchronous thenable getters
+   // can enqueue more chunks without starting a duplicate render.
+   resolver->Resolve(rendered_buffer.Get());
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 index afc9879..d92c624 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
@@ -573,3 +653,6 @@ index 96e26be..c7ec364 100644
    for (auto& watcher : child_preference_watchers_) {
      watcher->NotifyUpdate(new_prefs);
    }
+-- 
+2.53.0
+

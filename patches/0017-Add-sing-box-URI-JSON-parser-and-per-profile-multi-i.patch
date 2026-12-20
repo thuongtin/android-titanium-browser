@@ -1,20 +1,20 @@
-From bafa5e54c0a637c0f1b8538be9a1e193e1209d93 Mon Sep 17 00:00:00 2001
+From 9cf18e1f871f26811113a5668789f52b9615b2d7 Mon Sep 17 00:00:00 2001
 From: Titanium <titanium@local>
-Date: Sun, 20 Dec 2026 14:42:19 -0800
+Date: Sun, 20 Dec 2026 14:57:58 -0800
 Subject: [PATCH] Add sing-box URI/JSON parser and per-profile multi-inbound
  config builder
 
 ---
- .../profiles/SingBoxConfigBuilder.java        | 775 ++++++++++++++++++
- 1 file changed, 775 insertions(+)
+ .../profiles/SingBoxConfigBuilder.java        | 776 ++++++++++++++++++
+ 1 file changed, 776 insertions(+)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 new file mode 100644
-index 0000000..02d07f7
+index 0000000..0e88d24
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
-@@ -0,0 +1,775 @@
+@@ -0,0 +1,776 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -639,7 +639,8 @@ index 0000000..02d07f7
 +            sb.append(",\"path\":\"").append(esc(path)).append('"');
 +            String host = q.getOrDefault("host", "");
 +            if (!host.isEmpty()) {
-+                sb.append(",\"headers\":{\"Host\":\"").append(esc(host)).append("\"}");
++                if ("httpupgrade".equals(t)) sb.append(",\"host\":\"").append(esc(host)).append('"');
++                else sb.append(",\"headers\":{\"Host\":\"").append(esc(host)).append("\"}");
 +            }
 +            sb.append('}');
 +        } else if ("grpc".equals(t)) {

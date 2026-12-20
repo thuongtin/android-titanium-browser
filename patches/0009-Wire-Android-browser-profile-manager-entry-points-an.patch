@@ -1,17 +1,16 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Titanium Dev <dev@titanium.local>
-Date: Sun, 20 Dec 2026 14:47:42 +0700
-Subject: [PATCH 09/10] Wire Android browser profile manager entry points and
- strings
+From 206afa9edfd50002e9126393ca994d4316105571 Mon Sep 17 00:00:00 2001
+From: Titanium <titanium@local>
+Date: Sun, 20 Dec 2026 14:57:59 -0800
+Subject: [PATCH] Wire Android browser profile manager entry points and strings
 
 ---
  chrome/android/java/res/values/ids.xml        |   1 +
  .../android/java/res/xml/main_preferences.xml |   5 +
- .../chrome/browser/ChromeTabbedActivity.java  |  59 +++++++++-
- .../chrome/browser/settings/MainSettings.java |  72 ++++++++++++
+ .../chrome/browser/ChromeTabbedActivity.java  |  76 ++++++++++++-
+ .../chrome/browser/settings/MainSettings.java |  61 ++++++++++
  .../TabbedAppMenuPropertiesDelegate.java      |  18 +++
  .../strings/android_chrome_strings.grd        | 104 ++++++++++++++++++
- 6 files changed, 257 insertions(+), 2 deletions(-)
+ 6 files changed, 263 insertions(+), 2 deletions(-)
 
 diff --git a/chrome/android/java/res/values/ids.xml b/chrome/android/java/res/values/ids.xml
 index 7714c85..4510ee0 100644
@@ -42,7 +41,7 @@ index 17f7871..ad87313 100644
          android:fragment="org.chromium.chrome.browser.search_engines.settings.SearchEngineSettings"
          android:key="search_engine"
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
-index a1413a0..12b78c5 100644
+index a1413a0..a4ce6d1 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
 @@ -239,7 +239,12 @@ import org.chromium.chrome.browser.price_change.PriceChangeModuleBuilder;
@@ -58,7 +57,7 @@ index a1413a0..12b78c5 100644
  import org.chromium.chrome.browser.profiles.ProfileProvider;
  import org.chromium.chrome.browser.quick_delete.QuickDeleteController;
  import org.chromium.chrome.browser.quick_delete.QuickDeleteControllerProvider;
-@@ -453,7 +458,8 @@ import java.util.function.Supplier;
+@@ -453,9 +458,12 @@ import java.util.function.Supplier;
   * accessible via a chrome specific tab switching UI.
   */
  @NullMarked
@@ -67,8 +66,12 @@ index a1413a0..12b78c5 100644
 +        implements PreAttachIntentObserver, BottomBarProfileSwitcherDelegate {
      // Name of the ChromeTabbedActivity alias that handles MAIN intents.
      public static final String MAIN_LAUNCHER_ACTIVITY_NAME = "com.google.android.apps.chrome.Main";
++    public static final String EXTRA_SWITCH_BROWSER_PROFILE =
++            "org.chromium.chrome.browser.SWITCH_BROWSER_PROFILE";
  
-@@ -668,6 +674,7 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+     public static final Set<String> TABBED_MODE_COMPONENT_NAMES =
+             Set.of(
+@@ -668,6 +676,7 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
      private @MonotonicNonNull ViewGroup mContentContainer;
      private @Nullable ToolbarControlContainer mControlContainer;
      private TabbedModeTabModelOrchestrator mTabModelOrchestrator;
@@ -76,7 +79,25 @@ index a1413a0..12b78c5 100644
      private @Nullable PrefChangeRegistrar mPrefChangeRegistrar;
      private TabModelSelectorBase mTabModelSelector;
      private @Nullable TabModelSelectorObserver mTabModelSelectorObserver;
-@@ -4528,7 +4535,10 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+@@ -1796,6 +1805,7 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+         }
+ 
+         super.onResumeWithNative();
++        handlePendingProfileSwitchIntent(getIntent());
+ 
+         DefaultBrowserPromoUtils.getInstance().maybeRecordDeepLinkOutcome();
+ 
+@@ -1989,6 +1999,9 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+             if (ShareHelper.isCleanerIntent(intent)) {
+                 return;
+             }
++            if (handlePendingProfileSwitchIntent(intent)) {
++                return;
++            }
+ 
+             LaunchIntentDispatcherHooks.maybeModifyMainOrExplicitIntents(intent);
+ 
+@@ -4528,7 +4541,10 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
              @Nullable MotionEventInfo triggeringMotion) {
          final Tab currentTab = getActivityTab();
          boolean currentTabIsNtp = isTabNtp(currentTab);
@@ -88,10 +109,21 @@ index a1413a0..12b78c5 100644
              if (!mTabModelSelector.isTabStateInitialized()) {
                  RecordUserAction.record("MobileMenuNewTab.BeforeTabRestore");
              }
-@@ -6295,6 +6305,51 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+@@ -6295,6 +6311,62 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
          return mSupportedProfileType == SupportedProfileType.OFF_THE_RECORD;
      }
  
++    private boolean handlePendingProfileSwitchIntent(@Nullable Intent intent) {
++        if (intent == null || !intent.hasExtra(EXTRA_SWITCH_BROWSER_PROFILE)) return false;
++        String targetProfileDir = intent.getStringExtra(EXTRA_SWITCH_BROWSER_PROFILE);
++        intent.removeExtra(EXTRA_SWITCH_BROWSER_PROFILE);
++        if (targetProfileDir != null && !targetProfileDir.isEmpty()) {
++            switchToBrowserProfile(targetProfileDir);
++            return true;
++        }
++        return false;
++    }
++
 +    @Override
 +    public void switchToBrowserProfile(String dirName) {
 +        if (mIsSwitchingBrowserProfile || isFinishing() || isDestroyed()) return;
@@ -141,25 +173,22 @@ index a1413a0..12b78c5 100644
          ProfileProvider profileProvider = getProfileProviderSupplier().get();
          assert profileProvider != null;
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java b/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java
-index 7f97678..64c906c 100644
+index 7f97678..0f01473 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java
-@@ -51,7 +51,14 @@ import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
+@@ -51,7 +51,11 @@ import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
  import org.chromium.chrome.browser.password_manager.PasswordExportLauncher;
  import org.chromium.chrome.browser.password_manager.PasswordManagerHelper;
  import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 +import org.chromium.chrome.browser.ChromeTabbedActivity;
-+import org.chromium.chrome.browser.multiwindow.MultiInstancePersistentStore;
 +import org.chromium.chrome.browser.profiles.BrowserProfileInfo;
 +import org.chromium.chrome.browser.profiles.BrowserProfileManagerSheet;
  import org.chromium.chrome.browser.profiles.Profile;
 +import org.chromium.chrome.browser.profiles.ProfileManager;
-+import org.chromium.chrome.browser.profiles.ProfileManagerUtils;
-+import org.chromium.chrome.browser.tabpersistence.TabStateDirectory;
  import org.chromium.chrome.browser.safety_hub.SafetyHubMetricUtils;
  import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
  import org.chromium.chrome.browser.settings.search.ChromeBaseSearchIndexProvider;
-@@ -117,6 +124,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
+@@ -117,6 +121,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
      public static final String PREF_SIGN_IN = "sign_in";
      public static final String PREF_GOOGLE_SERVICES = "google_services";
      public static final String PREF_BASICS_SECTION = "basics_section";
@@ -167,7 +196,7 @@ index 7f97678..64c906c 100644
      public static final String PREF_SEARCH_ENGINE = "search_engine";
      public static final String PREF_TABS = "tabs";
      public static final String PREF_HOMEPAGE = "homepage";
-@@ -697,6 +705,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
+@@ -697,6 +702,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
              removePreferenceIfPresent(PREF_SIGN_IN);
          }
  
@@ -175,7 +204,7 @@ index 7f97678..64c906c 100644
          updateSearchEnginePreference();
          updateAutofillPreferences();
          updateAddressBarPreference();
-@@ -764,6 +773,69 @@ public class MainSettings extends ChromeBaseSettingsFragment
+@@ -764,6 +770,61 @@ public class MainSettings extends ChromeBaseSettingsFragment
          if (preference != null) getPreferenceScreen().removePreference(preference);
      }
  
@@ -208,28 +237,20 @@ index 7f97678..64c906c 100644
 +                                    new BrowserProfileManagerSheet.Delegate() {
 +                                        @Override
 +                                        public void onSwitchToProfile(String dirName) {
-+                                            ProfileManagerUtils.flushPersistentDataForAllProfiles();
-+                                            ProfileManager.switchToBrowserProfile(
-+                                                    dirName,
-+                                                    (Boolean ok) -> {
-+                                                        if (!Boolean.TRUE.equals(ok)) return;
-+                                                        TabStateDirectory
-+                                                                .setActiveProfileDirectoryName(
-+                                                                        dirName);
-+                                                        MultiInstancePersistentStore
-+                                                                .reloadForProfileChange();
-+                                                        Intent relaunch =
-+                                                                new Intent(
-+                                                                        ctx,
-+                                                                        ChromeTabbedActivity.class);
-+                                                        relaunch.addFlags(
-+                                                                Intent.FLAG_ACTIVITY_NEW_TASK
-+                                                                        | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-+                                                        ctx.startActivity(relaunch);
-+                                                        if (getActivity() != null) {
-+                                                            getActivity().finish();
-+                                                        }
-+                                                    });
++                                            Intent relaunch =
++                                                    new Intent(ctx, ChromeTabbedActivity.class);
++                                            relaunch.putExtra(
++                                                    ChromeTabbedActivity
++                                                            .EXTRA_SWITCH_BROWSER_PROFILE,
++                                                    dirName);
++                                            relaunch.addFlags(
++                                                    Intent.FLAG_ACTIVITY_NEW_TASK
++                                                            | Intent.FLAG_ACTIVITY_CLEAR_TOP
++                                                            | Intent.FLAG_ACTIVITY_SINGLE_TOP);
++                                            ctx.startActivity(relaunch);
++                                            if (getActivity() != null) {
++                                                getActivity().finish();
++                                            }
 +                                        }
 +
 +                                        @Override
@@ -403,3 +424,6 @@ index bf828e0..df135c0 100644
        <!-- Loading modal dialog strings -->
        <message name="IDS_LOADING_MODAL_DIALOG_CONTENT_DESCRIPTION" desc="Accessibility content description for the fullscreen loading modal dialog.">
          Loading…
+-- 
+2.53.0
+

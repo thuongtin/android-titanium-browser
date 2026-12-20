@@ -11,11 +11,54 @@ LIBBOX_SRC="$REPO_ROOT/singbox/libbox"
 OUT_DIR="${LIBBOX_OUT_DIR:-$REPO_ROOT/third_party/singbox}"
 ANDROID_API="${ANDROID_API:-29}"
 BUILD_TAGS="${LIBBOX_TAGS:-with_quic,with_utls,with_clash_api}"
-NDK_DIR="${ANDROID_NDK_HOME:-/home/ethan/titanium-build/android-ndk-r27c}"
-SDK_DIR="${ANDROID_HOME:-$REPO_ROOT/chromium/src/third_party/android_sdk/public}"
-JDK_DIR="${JAVA_HOME:-$REPO_ROOT/chromium/src/third_party/jdk/current}"
 
-export PATH="/usr/local/go/bin:$HOME/go/bin:$JDK_DIR/bin:$PATH"
+resolve_sdk_dir() {
+  for cand in \
+    "${ANDROID_HOME:-}" \
+    "$PWD/third_party/android_sdk/public" \
+    "$REPO_ROOT/chromium/src/third_party/android_sdk/public"; do
+    if [ -n "$cand" ] && [ -d "$cand" ]; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  echo "$REPO_ROOT/chromium/src/third_party/android_sdk/public"
+}
+
+resolve_jdk_dir() {
+  for cand in \
+    "${JAVA_HOME:-}" \
+    "$PWD/third_party/jdk/current" \
+    "$REPO_ROOT/chromium/src/third_party/jdk/current"; do
+    if [ -n "$cand" ] && [ -d "$cand" ]; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  echo "$REPO_ROOT/chromium/src/third_party/jdk/current"
+}
+
+SDK_DIR="$(resolve_sdk_dir)"
+JDK_DIR="$(resolve_jdk_dir)"
+
+resolve_ndk_dir() {
+  for cand in \
+    "${ANDROID_NDK_HOME:-}" \
+    "$PWD/third_party/android_toolchain/ndk" \
+    "$REPO_ROOT/chromium/src/third_party/android_toolchain/ndk" \
+    "$SDK_DIR"/ndk/* \
+    "/home/ethan/titanium-build/android-ndk-r27c"; do
+    if [ -n "$cand" ] && [ -x "$cand/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${ANDROID_API}-clang" ]; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  echo "${ANDROID_NDK_HOME:-$PWD/third_party/android_toolchain/ndk}"
+}
+
+NDK_DIR="$(resolve_ndk_dir)"
+
+export PATH="/usr/lib/go-1.24/bin:/usr/local/go/bin:$HOME/go/bin:$JDK_DIR/bin:$PATH"
 export ANDROID_HOME="$SDK_DIR"
 export ANDROID_SDK_ROOT="$SDK_DIR"
 export ANDROID_NDK_HOME="$NDK_DIR"

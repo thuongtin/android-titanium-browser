@@ -102,15 +102,42 @@ public final class SingBoxConfigBuilderTest {
         check(pVmessNoAid != null, "vmess missing aid parsed");
         check(pVmessNoAid.outboundJson.contains("\"alter_id\":0"), "vmess missing aid -> default 0");
 
-        // 3. Trojan + WS
+        // 3. Trojan + WS and VLESS/Trojan + HTTPUpgrade host placement (Codex R6 #3)
         String trojan =
-                "trojan://topsecretpass@tr.example.com:443?sni=tr.example.com&type=ws&path=/tr";
+                "trojan://topsecretpass@tr.example.com:443?sni=tr.example.com&type=ws&path=/tr&host=cdn.tr.example";
         SingBoxConfigBuilder.ParsedOutbound pTrojan =
                 SingBoxConfigBuilder.parseOutbound(trojan, "out-C");
         check(pTrojan != null, "trojan parsed");
         checkEq("trojan", pTrojan.protocol, "trojan protocol");
         check(pTrojan.outboundJson.contains("\"password\":\"topsecretpass\""), "trojan pass");
+        check(
+                pTrojan.outboundJson.contains("\"headers\":{\"Host\":\"cdn.tr.example\"}"),
+                "ws transport keeps headers.Host");
         check(!pTrojan.safeSummary().contains("topsecretpass"), "trojan summary redacts pass");
+
+        String vlessHttpUpgrade =
+                "vless://11111111-2222-3333-4444-555555555555@edge.example.com:443"
+                        + "?security=tls&type=httpupgrade&path=/up&host=virtual.example";
+        SingBoxConfigBuilder.ParsedOutbound pVlessHu =
+                SingBoxConfigBuilder.parseOutbound(vlessHttpUpgrade, "out-Hu1");
+        check(pVlessHu != null, "vless httpupgrade parsed");
+        check(
+                pVlessHu.outboundJson.contains(
+                        "\"transport\":{\"type\":\"httpupgrade\",\"path\":\"/up\",\"host\":\"virtual.example\"}"),
+                "httpupgrade emits transport.host (not headers.Host)");
+        check(
+                !pVlessHu.outboundJson.contains("\"headers\":{\"Host\""),
+                "httpupgrade does not emit headers.Host");
+
+        String trojanHttpUpgrade =
+                "trojan://topsecretpass@tr.example.com:443?type=httpupgrade&path=/thu&host=vh.example";
+        SingBoxConfigBuilder.ParsedOutbound pTrojanHu =
+                SingBoxConfigBuilder.parseOutbound(trojanHttpUpgrade, "out-Hu2");
+        check(pTrojanHu != null, "trojan httpupgrade parsed");
+        check(
+                pTrojanHu.outboundJson.contains(
+                        "\"transport\":{\"type\":\"httpupgrade\",\"path\":\"/thu\",\"host\":\"vh.example\"}"),
+                "trojan httpupgrade emits transport.host");
 
         // 4. Shadowsocks (SIP002 base64 userinfo)
         String ssUser =
