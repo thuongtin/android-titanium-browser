@@ -66,6 +66,10 @@ python3 - "$REPO_ROOT" <<'PY'
 from pathlib import Path
 import sys
 repo = Path(sys.argv[1])
+p02 = (repo / "patches/0002-Isolate-Android-tab-state-thumbnails-and-multi-insta.patch").read_text()
+assert "final AtomicFile targetFile = createAtomicFileForSubdir(targetSubdir);" in p02, "R5 #3: saveProto must capture targetFile before enqueue"
+assert "sLatestSnapshotBySubdir" in p02 and "getTaskRunner().execute(targetFile::delete);" in p02, "R5 #3: sequenced delete & latest snapshot missing in 0002"
+
 p04 = (repo / "patches/0004-Add-Android-browser-profile-list-create-switch-updat.patch").read_text()
 assert "GetProfileByPath(target_path)" in p04 and "GetKeepAlivesByPath(target_path)" in p04, "R3 #2: loaded profile check missing in 0004"
 assert "NotifyOnProfileMarkedForPermanentDeletion(loaded_profile)" in p04 and "OnStoreDeletionFromDisk()" in p04, "R3 #2: loaded profile deletion notification missing in 0004"
@@ -90,6 +94,7 @@ assert "web_service_worker_fetch_context_impl.cc" in p22, "R2 #3: ServiceWorker 
 assert "dedicated_or_shared_worker_global_scope_context_impl.cc" in p22, "R2 #3: Dedicated/SharedWorker prefs hook missing"
 assert "ApplyProfileLocaleAndTimezone" in p22, "R2 #3: centralized TZ/locale observer missing"
 assert "GetPackPixelStoreParams()" in p22, "R2 #5: WebGL pack store params not passed"
+assert "LocaleConfigurationChangeNotification()" in p22 and "NotifyLocaleChangeOnMainThread" in p22 and "NotifyLocaleChangeOnWorkerThread" in p22, "R5 #2: V8 locale cache invalidation missing in 0022"
 
 libbox_go = (repo / "singbox/libbox/libbox.go").read_text()
 assert "validateSemanticOptions" in libbox_go and "box.New(" in libbox_go, "R2 #6: semantic validation missing in libbox.go"
@@ -311,6 +316,7 @@ JAVA
 cp "$REPO_ROOT/tests/proxy/BrowserProfileProxyTest.java" "$PKG_DIR/"
 cp "$REPO_ROOT/tests/proxy/SingBoxConfigBuilderTest.java" "$PKG_DIR/"
 cp "$REPO_ROOT/tests/proxy/BrowserProfileFingerprintTest.java" "$PKG_DIR/"
+cp "$REPO_ROOT/tests/proxy/MultiInstanceStoreQueueTest.java" "$PKG_DIR/"
 mkdir -p "$TMP_DIR/classes"
 "$JAVAC" -Xlint:all -Werror -d "$TMP_DIR/classes" \
   "$ANN_DIR/NullMarked.java" \
@@ -324,8 +330,10 @@ mkdir -p "$TMP_DIR/classes"
   "$PKG_DIR/BrowserProfileFingerprintConfig.java" \
   "$PKG_DIR/BrowserProfileProxyTest.java" \
   "$PKG_DIR/SingBoxConfigBuilderTest.java" \
-  "$PKG_DIR/BrowserProfileFingerprintTest.java"
+  "$PKG_DIR/BrowserProfileFingerprintTest.java" \
+  "$PKG_DIR/MultiInstanceStoreQueueTest.java"
 
 "$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.BrowserProfileProxyTest
 "$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.SingBoxConfigBuilderTest
 "$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.BrowserProfileFingerprintTest
+"$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.MultiInstanceStoreQueueTest

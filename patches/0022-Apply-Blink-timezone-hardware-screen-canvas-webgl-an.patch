@@ -190,7 +190,7 @@ index 31dc363..7a8d41d 100644
      auto* options = ImageEncodeOptions::Create();
      options->setType(ImageEncoderUtils::MimeTypeName(encoding_mime_type));
 diff --git a/third_party/blink/renderer/core/timezone/timezone_controller.cc b/third_party/blink/renderer/core/timezone/timezone_controller.cc
-index 270c78b..0239d7d 100644
+index 270c78b..3744165 100644
 --- a/third_party/blink/renderer/core/timezone/timezone_controller.cc
 +++ b/third_party/blink/renderer/core/timezone/timezone_controller.cc
 @@ -3,6 +3,10 @@
@@ -204,7 +204,33 @@ index 270c78b..0239d7d 100644
  
  #include "base/command_line.h"
  #include "base/feature_list.h"
-@@ -117,6 +121,8 @@ void TimeZoneController::Init() {
+@@ -92,6 +96,25 @@ void NotifyTimezoneChangeOnMainThread() {
+   DispatchTimeZoneChangeEventToFrames();
+ }
+ 
++void NotifyLocaleChangeToV8(v8::Isolate* isolate) {
++  DCHECK(isolate);
++  isolate->LocaleConfigurationChangeNotification();
++  isolate->DateTimeConfigurationChangeNotification();
++}
++
++void NotifyLocaleChangeOnMainThread() {
++  DCHECK(IsMainThread());
++  Thread::MainThread()
++      ->Scheduler()
++      ->ToMainThreadScheduler()
++      ->ForEachMainThreadIsolate(&NotifyLocaleChangeToV8);
++}
++
++void NotifyLocaleChangeOnWorkerThread(WorkerThread* worker_thread) {
++  DCHECK(worker_thread->IsCurrentThread());
++  NotifyLocaleChangeToV8(worker_thread->GlobalScope()->GetIsolate());
++}
++
+ }  // namespace
+ 
+ TimeZoneController::TimeZoneController() {
+@@ -117,6 +140,8 @@ void TimeZoneController::Init() {
    Platform::Current()->GetBrowserInterfaceBroker()->GetInterface(
        monitor.BindNewPipeAndPassReceiver());
    monitor->AddClient(instance().receiver_.BindNewPipeAndPassRemote());
@@ -213,7 +239,7 @@ index 270c78b..0239d7d 100644
  }
  
  // static
-@@ -192,11 +198,12 @@ void TimeZoneController::ClearTimeZoneOverride() {
+@@ -192,11 +217,12 @@ void TimeZoneController::ClearTimeZoneOverride() {
  
    DCHECK(HasTimeZoneOverride());
  
@@ -231,7 +257,7 @@ index 270c78b..0239d7d 100644
    }
    instance().override_timezone_id_ = String();
  }
-@@ -257,8 +264,10 @@ void TimeZoneController::OnTimeZoneChange(const String& timezone_id) {
+@@ -257,8 +283,10 @@ void TimeZoneController::OnTimeZoneChange(const String& timezone_id) {
    // override is removed.
    instance().host_timezone_id_ = timezone_id;
  
@@ -243,13 +269,14 @@ index 270c78b..0239d7d 100644
  }
  
  const String& TimeZoneController::GetHostTimezoneId() {
-@@ -270,6 +279,74 @@ const String& TimeZoneController::GetHostTimezoneId() {
+@@ -270,6 +298,91 @@ const String& TimeZoneController::GetHostTimezoneId() {
    return host_timezone_id_;
  }
  
 +// static
 +void TimeZoneController::ApplyProfileLocaleAndTimezone(
 +    const RendererPreferences& preferences) {
++  bool locale_changed = false;
 +  {
 +    struct IcuLocaleOverrideState {
 +      base::Lock lock;
@@ -276,14 +303,30 @@ index 270c78b..0239d7d 100644
 +            icu::Locale::createCanonical(desired_locale.c_str()), icu_status);
 +        if (U_SUCCESS(icu_status)) {
 +          locale_state->active_override = desired_locale;
++          locale_changed = true;
 +        }
 +      }
 +    } else if (!locale_state->active_override.empty() &&
 +               locale_state->host_locale.has_value()) {
 +      UErrorCode icu_status = U_ZERO_ERROR;
 +      icu::Locale::setDefault(*locale_state->host_locale, icu_status);
-+      locale_state->active_override.clear();
++      if (U_SUCCESS(icu_status)) {
++        locale_state->active_override.clear();
++        locale_changed = true;
++      }
 +    }
++  }
++  if (locale_changed) {
++    if (IsMainThread()) {
++      NotifyLocaleChangeOnMainThread();
++    } else {
++      Thread::MainThread()
++          ->GetTaskRunner(MainThreadTaskRunnerRestricted())
++          ->PostTask(FROM_HERE, ConvertToBaseOnceCallback(CrossThreadBindOnce(
++                                    &NotifyLocaleChangeOnMainThread)));
++    }
++    WorkerThread::CallOnAllWorkerThreads(&NotifyLocaleChangeOnWorkerThread,
++                                         TaskType::kInternalDefault);
 +  }
 +  SetProfileTimeZoneOverride(
 +      preferences.fp_enabled && !preferences.fp_timezone.empty()

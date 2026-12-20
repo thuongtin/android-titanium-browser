@@ -470,7 +470,7 @@ index 9a5fb62..4e83832 100644
   private:
    friend class ThumbnailCacheTest;
 diff --git a/chrome/browser/ui/android/multiwindow/java/src/org/chromium/chrome/browser/multiwindow/MultiInstancePersistentStore.java b/chrome/browser/ui/android/multiwindow/java/src/org/chromium/chrome/browser/multiwindow/MultiInstancePersistentStore.java
-index 772c66b..3502f76 100644
+index 772c66b..27d84c6 100644
 --- a/chrome/browser/ui/android/multiwindow/java/src/org/chromium/chrome/browser/multiwindow/MultiInstancePersistentStore.java
 +++ b/chrome/browser/ui/android/multiwindow/java/src/org/chromium/chrome/browser/multiwindow/MultiInstancePersistentStore.java
 @@ -5,6 +5,7 @@
@@ -481,7 +481,16 @@ index 772c66b..3502f76 100644
  import android.util.AtomicFile;
  
  import androidx.annotation.VisibleForTesting;
-@@ -38,9 +39,13 @@ public class MultiInstancePersistentStore {
+@@ -27,6 +28,8 @@ import java.io.FileOutputStream;
+ import java.io.IOException;
+ import java.util.Collections;
+ import java.util.HashSet;
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
+ import java.util.Set;
+ 
+ /**
+@@ -38,9 +41,15 @@ public class MultiInstancePersistentStore {
      private static final String TAG = "MultiInstanceStore";
      private static final String FILE_NAME = "multi_instance_data.pb";
      private static final String DIR = "multi_instance";
@@ -492,10 +501,12 @@ index 772c66b..3502f76 100644
      protected static @Nullable MultiInstanceData sData;
      private static @Nullable AtomicFile sAtomicFile;
 +    private static @Nullable String sLoadedProfileSubdir;
++    private static final Map<String, MultiInstanceData> sLatestSnapshotBySubdir =
++            new ConcurrentHashMap<>();
      private static @Nullable SequencedTaskRunner sTaskRunner;
  
      static {
-@@ -56,17 +61,68 @@ public class MultiInstancePersistentStore {
+@@ -56,17 +65,73 @@ public class MultiInstancePersistentStore {
  
      protected MultiInstancePersistentStore() {}
  
@@ -529,6 +540,11 @@ index 772c66b..3502f76 100644
 +        return TextUtils.isEmpty(subdir) ? FILE_NAME : "multi_instance_data_" + subdir + ".pb";
 +    }
 +
++    private static AtomicFile createAtomicFileForSubdir(String subdir) {
++        File dir = ContextUtils.getApplicationContext().getDir(DIR, Context.MODE_PRIVATE);
++        return new AtomicFile(new File(dir, getProtoFileNameForSubdir(subdir)));
++    }
++
 +    /** Reloads multi-instance state when switching active browser profiles. */
 +    public static void reloadForProfileChange() {
 +        sAtomicFile = null;
@@ -541,29 +557,82 @@ index 772c66b..3502f76 100644
 +    public static void deleteProfileStore(@Nullable String dirName) {
 +        String subdir = getSanitizedProfileSubdir(dirName);
 +        if (TextUtils.isEmpty(subdir)) return;
-+        File dir = ContextUtils.getApplicationContext().getDir(DIR, Context.MODE_PRIVATE);
-+        new AtomicFile(new File(dir, getProtoFileNameForSubdir(subdir))).delete();
++        sLatestSnapshotBySubdir.remove(subdir);
++        final AtomicFile targetFile = createAtomicFileForSubdir(subdir);
++        getTaskRunner().execute(targetFile::delete);
 +    }
 +
      @VisibleForTesting
      static void ensureInitialized() {
 -        if (sData != null) return;
+-        sData = loadProtoFromFile();
 +        String activeSubdir = getActiveProfileSubdir();
 +        if (sData != null && activeSubdir.equals(sLoadedProfileSubdir)) return;
-+        sAtomicFile = null;
++        sAtomicFile = createAtomicFileForSubdir(activeSubdir);
 +        sLoadedProfileSubdir = activeSubdir;
-         sData = loadProtoFromFile();
++        MultiInstanceData latest = sLatestSnapshotBySubdir.get(activeSubdir);
++        sData = latest != null ? latest : loadProtoFromFile();
      }
  
      private static AtomicFile getAtomicFile() {
 -        if (sAtomicFile == null) {
+-            File dir = ContextUtils.getApplicationContext().getDir(DIR, Context.MODE_PRIVATE);
+-            File file = new File(dir, FILE_NAME);
+-            sAtomicFile = new AtomicFile(file);
 +        String activeSubdir = getActiveProfileSubdir();
 +        if (sAtomicFile == null || !activeSubdir.equals(sLoadedProfileSubdir)) {
-             File dir = ContextUtils.getApplicationContext().getDir(DIR, Context.MODE_PRIVATE);
--            File file = new File(dir, FILE_NAME);
-+            File file = new File(dir, getProtoFileNameForSubdir(activeSubdir));
-             sAtomicFile = new AtomicFile(file);
++            sAtomicFile = createAtomicFileForSubdir(activeSubdir);
 +            sLoadedProfileSubdir = activeSubdir;
          }
          return sAtomicFile;
      }
+@@ -92,25 +157,30 @@ public class MultiInstancePersistentStore {
+     }
+ 
+     protected static void saveProto(@Nullable Callback<Boolean> onComplete) {
+-        MultiInstanceData data = sData;
++        final MultiInstanceData data = sData;
+         if (data == null) {
+             if (onComplete != null) onComplete.onResult(false);
+             return;
+         }
++        // Capture destination profile file synchronously before enqueueing so a concurrent
++        // reloadForProfileChange() can never redirect this write into another profile's file.
++        final String targetSubdir =
++                sLoadedProfileSubdir != null ? sLoadedProfileSubdir : getActiveProfileSubdir();
++        final AtomicFile targetFile = createAtomicFileForSubdir(targetSubdir);
++        sLatestSnapshotBySubdir.put(targetSubdir, data);
+ 
+         getTaskRunner()
+                 .execute(
+                         () -> {
+                             boolean success = false;
+-                            AtomicFile atomicFile = getAtomicFile();
+                             FileOutputStream stream = null;
+                             try {
+-                                stream = atomicFile.startWrite();
++                                stream = targetFile.startWrite();
+                                 data.writeTo(stream);
+-                                atomicFile.finishWrite(stream);
++                                targetFile.finishWrite(stream);
+                                 success = true;
+                             } catch (IOException e) {
+-                                if (stream != null) atomicFile.failWrite(stream);
++                                if (stream != null) targetFile.failWrite(stream);
+                                 Log.e(TAG, "Failed to save multi-instance proto", e);
+                             }
+ 
+@@ -123,8 +193,12 @@ public class MultiInstancePersistentStore {
+     }
+ 
+     protected static void deleteProtoFile() {
++        final String targetSubdir =
++                sLoadedProfileSubdir != null ? sLoadedProfileSubdir : getActiveProfileSubdir();
++        final AtomicFile targetFile = createAtomicFileForSubdir(targetSubdir);
++        sLatestSnapshotBySubdir.remove(targetSubdir);
+         sData = null;
+-        getTaskRunner().execute(() -> getAtomicFile().delete());
++        getTaskRunner().execute(targetFile::delete);
+     }
+ 
+     static boolean containsMultiWindowModeCycleStartTime() {

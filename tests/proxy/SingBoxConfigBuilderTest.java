@@ -144,7 +144,7 @@ public final class SingBoxConfigBuilderTest {
         checkEq("tuic", pTuic.protocol, "tuic protocol");
         check(pTuic.outboundJson.contains("\"congestion_control\":\"bbr\""), "tuic bbr");
 
-        // 7. SOCKS5 with auth
+        // 7. SOCKS5 with auth — both URI percent-encoded AND Base64 literal (Codex R5 #1)
         SingBoxConfigBuilder.ParsedOutbound pSocks =
                 SingBoxConfigBuilder.parseOutbound("socks5://gamma:pass3@127.0.0.1:18083", "o4");
         check(pSocks != null, "socks5 parsed");
@@ -152,6 +152,45 @@ public final class SingBoxConfigBuilderTest {
         check(pSocks.outboundJson.contains("\"username\":\"gamma\""), "socks user");
         check(pSocks.outboundJson.contains("\"password\":\"pass3\""), "socks pass");
         check(!pSocks.safeSummary().contains("pass3"), "socks summary redacts pass");
+
+        // Base64 user:pass%20word -> literal %20 MUST be preserved (no double percent-decode)
+        String b64LiteralPct =
+                Base64.getEncoder()
+                        .encodeToString("user:pass%20word".getBytes(StandardCharsets.UTF_8));
+        SingBoxConfigBuilder.ParsedOutbound pSocksB64 =
+                SingBoxConfigBuilder.parseOutbound(
+                        "socks://" + b64LiteralPct + "@127.0.0.1:1080", "o4b");
+        check(pSocksB64 != null, "socks base64 parsed");
+        check(pSocksB64.outboundJson.contains("\"username\":\"user\""), "socks b64 user");
+        check(
+                pSocksB64.outboundJson.contains("\"password\":\"pass%20word\""),
+                "socks b64 keeps literal %20 without double percent-decode");
+
+        // Base64 with percent-encoded padding (%3D%3D) also keeps decoded %20 literal
+        SingBoxConfigBuilder.ParsedOutbound pSocksB64Pad =
+                SingBoxConfigBuilder.parseOutbound(
+                        "socks://" + b64LiteralPct.replace("=", "%3D") + "@127.0.0.1:1080", "o4c");
+        check(pSocksB64Pad != null, "socks base64 %3D padding parsed");
+        check(
+                pSocksB64Pad.outboundJson.contains("\"password\":\"pass%20word\""),
+                "socks b64 %3D padding keeps literal %20");
+
+        // Regular URI percent-encoded userinfo decodes %20 -> space
+        SingBoxConfigBuilder.ParsedOutbound pSocksUriPct =
+                SingBoxConfigBuilder.parseOutbound("socks5://user:pass%20word@127.0.0.1:1080", "o4d");
+        check(pSocksUriPct != null, "socks uri percent-encoded parsed");
+        check(
+                pSocksUriPct.outboundJson.contains("\"password\":\"pass word\""),
+                "socks uri percent-encoded decodes %20 to space");
+
+        // Percent-encoded colon (%3A) + %20 in URI userinfo
+        SingBoxConfigBuilder.ParsedOutbound pSocksPctColon =
+                SingBoxConfigBuilder.parseOutbound("socks5://user%3Apass%20word@127.0.0.1:1080", "o4e");
+        check(pSocksPctColon != null, "socks uri %3A userinfo parsed");
+        check(pSocksPctColon.outboundJson.contains("\"username\":\"user\""), "socks %3A user");
+        check(
+                pSocksPctColon.outboundJson.contains("\"password\":\"pass word\""),
+                "socks %3A decodes %20");
 
         // 8. HTTP with auth
         SingBoxConfigBuilder.ParsedOutbound pHttp =

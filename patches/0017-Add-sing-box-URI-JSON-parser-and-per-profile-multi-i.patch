@@ -1,20 +1,20 @@
-From 25e680cbf8582161c880623ab3e5093aa5bc3784 Mon Sep 17 00:00:00 2001
+From bafa5e54c0a637c0f1b8538be9a1e193e1209d93 Mon Sep 17 00:00:00 2001
 From: Titanium <titanium@local>
-Date: Sun, 20 Dec 2026 14:25:49 -0800
+Date: Sun, 20 Dec 2026 14:42:19 -0800
 Subject: [PATCH] Add sing-box URI/JSON parser and per-profile multi-inbound
  config builder
 
 ---
- .../profiles/SingBoxConfigBuilder.java        | 769 ++++++++++++++++++
- 1 file changed, 769 insertions(+)
+ .../profiles/SingBoxConfigBuilder.java        | 775 ++++++++++++++++++
+ 1 file changed, 775 insertions(+)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 new file mode 100644
-index 0000000..43ed9ff
+index 0000000..02d07f7
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
-@@ -0,0 +1,769 @@
+@@ -0,0 +1,775 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -670,14 +670,20 @@ index 0000000..43ed9ff
 +
 +    private static String[] parseUserPass(@Nullable String rawUserInfo, boolean tryBase64) {
 +        if (rawUserInfo == null || rawUserInfo.isEmpty()) return new String[] {"", ""};
-+        String info = rawUserInfo;
-+        if (tryBase64 && !info.contains(":")) {
-+            String dec = decodeBase64Flexible(info);
-+            if (dec != null && dec.contains(":")) info = dec;
++        if (tryBase64 && !rawUserInfo.contains(":")) {
++            String cand = rawUserInfo.contains("%") ? urlDecode(rawUserInfo) : rawUserInfo;
++            if (!cand.contains(":")) {
++                String dec = decodeBase64Flexible(cand);
++                int decColon = dec != null ? dec.indexOf(':') : -1;
++                if (decColon >= 0) return new String[] {dec.substring(0, decColon), dec.substring(decColon + 1)};
++            } else {
++                int c = cand.indexOf(':');
++                return new String[] {cand.substring(0, c), cand.substring(c + 1)};
++            }
 +        }
-+        int colon = info.indexOf(':');
-+        if (colon < 0) return new String[] {urlDecode(info), ""};
-+        return new String[] {urlDecode(info.substring(0, colon)), urlDecode(info.substring(colon + 1))};
++        int colon = rawUserInfo.indexOf(':');
++        if (colon < 0) return new String[] {urlDecode(rawUserInfo), ""};
++        return new String[] {urlDecode(rawUserInfo.substring(0, colon)), urlDecode(rawUserInfo.substring(colon + 1))};
 +    }
 +
 +    private static Map<String, String> parseQuery(@Nullable String rawQuery) {
