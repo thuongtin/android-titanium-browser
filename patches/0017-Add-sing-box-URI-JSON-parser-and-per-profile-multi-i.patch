@@ -1,20 +1,20 @@
-From e9dba83ca98ed8b7e956bf3a5a3be63cf34ed92b Mon Sep 17 00:00:00 2001
+From 25e680cbf8582161c880623ab3e5093aa5bc3784 Mon Sep 17 00:00:00 2001
 From: Titanium <titanium@local>
-Date: Sun, 20 Dec 2026 14:12:58 -0800
+Date: Sun, 20 Dec 2026 14:25:49 -0800
 Subject: [PATCH] Add sing-box URI/JSON parser and per-profile multi-inbound
  config builder
 
 ---
- .../profiles/SingBoxConfigBuilder.java        | 774 ++++++++++++++++++
- 1 file changed, 774 insertions(+)
+ .../profiles/SingBoxConfigBuilder.java        | 769 ++++++++++++++++++
+ 1 file changed, 769 insertions(+)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 new file mode 100644
-index 0000000..86b1654
+index 0000000..43ed9ff
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
-@@ -0,0 +1,774 @@
+@@ -0,0 +1,769 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -386,7 +386,6 @@ index 0000000..86b1654
 +        if (vm == null) return null;
 +        String host = cleanHost(extractMemberString(vm, "add"));
 +        int port = extractMemberInt(vm, "port", 0);
-+        if (port <= 0) port = BrowserProfileProxyConfig.parsePort(extractMemberString(vm, "port"));
 +        String uuid = extractMemberString(vm, "id");
 +        if (!isValidUuid(uuid) || !validHostPort(host, port)) return null;
 +        int aid = Math.max(0, extractMemberInt(vm, "aid", 0));
@@ -772,6 +771,11 @@ index 0000000..86b1654
 +    private static int extractMemberInt(Map<String, String> members, String key, int defVal) {
 +        String raw = members.get(key);
 +        if (raw == null || raw.isEmpty()) return defVal;
++        if (raw.length() >= 2 && raw.charAt(0) == '"'
++                && findJsonStringEnd(raw, 0) == raw.length() - 1) {
++            raw = unescapeJsonString(raw.substring(1, raw.length() - 1)).trim();
++            if (raw.isEmpty()) return defVal;
++        }
 +        try {
 +            return Integer.parseInt(raw);
 +        } catch (NumberFormatException e) {
@@ -779,15 +783,6 @@ index 0000000..86b1654
 +        }
 +    }
 +
-+    private static String extractJsonString(String json, String key) {
-+        Map<String, String> members = parseTopLevelJsonMembers(json);
-+        return members == null ? "" : extractMemberString(members, key);
-+    }
-+
-+    private static int extractJsonInt(String json, String key, int defVal) {
-+        Map<String, String> members = parseTopLevelJsonMembers(json);
-+        return members == null ? defVal : extractMemberInt(members, key, defVal);
-+    }
 +}
 -- 
 2.53.0

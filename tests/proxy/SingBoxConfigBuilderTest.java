@@ -44,7 +44,7 @@ public final class SingBoxConfigBuilderTest {
         check(pVless.outboundJson.contains("\"flow\":\"xtls-rprx-vision\""), "vless flow");
         check(!pVless.safeSummary().contains("11111111"), "vless summary redacts UUID");
 
-        // 2. VMess (base64 v2rayN JSON)
+        // 2. VMess (base64 v2rayN JSON) — test quoted & unquoted aid + default (Codex R4 #2)
         String vmessJson =
                 "{\"v\":\"2\",\"add\":\"vm.example.com\",\"port\":\"8443\","
                         + "\"id\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"aid\":\"0\","
@@ -59,8 +59,48 @@ public final class SingBoxConfigBuilderTest {
         check(pVmess != null, "vmess parsed");
         checkEq("vmess", pVmess.protocol, "vmess protocol");
         checkEq(8443, pVmess.serverPort, "vmess port");
+        check(pVmess.outboundJson.contains("\"alter_id\":0"), "vmess quoted aid=0");
         check(pVmess.outboundJson.contains("\"type\":\"ws\""), "vmess ws transport");
         check(!pVmess.safeSummary().contains("aaaaaaaa"), "vmess summary redacts UUID");
+
+        String vmessQuotedAid =
+                "{\"v\":\"2\",\"add\":\"vm.example.com\",\"port\":\"8443\","
+                        + "\"id\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"aid\":\"64\"}";
+        SingBoxConfigBuilder.ParsedOutbound pVmessQuotedAid =
+                SingBoxConfigBuilder.parseOutbound(
+                        "vmess://"
+                                + Base64.getEncoder()
+                                        .encodeToString(
+                                                vmessQuotedAid.getBytes(StandardCharsets.UTF_8)),
+                        "out-B2");
+        check(pVmessQuotedAid != null, "vmess quoted aid=64 parsed");
+        check(pVmessQuotedAid.outboundJson.contains("\"alter_id\":64"), "vmess quoted aid=64 -> 64");
+
+        String vmessNumAid =
+                "{\"v\":\"2\",\"add\":\"vm.example.com\",\"port\":8443,"
+                        + "\"id\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"aid\":64}";
+        SingBoxConfigBuilder.ParsedOutbound pVmessNumAid =
+                SingBoxConfigBuilder.parseOutbound(
+                        "vmess://"
+                                + Base64.getEncoder()
+                                        .encodeToString(
+                                                vmessNumAid.getBytes(StandardCharsets.UTF_8)),
+                        "out-B3");
+        check(pVmessNumAid != null, "vmess numeric aid=64 parsed");
+        check(pVmessNumAid.outboundJson.contains("\"alter_id\":64"), "vmess numeric aid=64 -> 64");
+
+        String vmessMissingAid =
+                "{\"v\":\"2\",\"add\":\"vm.example.com\",\"port\":8443,"
+                        + "\"id\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\"}";
+        SingBoxConfigBuilder.ParsedOutbound pVmessNoAid =
+                SingBoxConfigBuilder.parseOutbound(
+                        "vmess://"
+                                + Base64.getEncoder()
+                                        .encodeToString(
+                                                vmessMissingAid.getBytes(StandardCharsets.UTF_8)),
+                        "out-B4");
+        check(pVmessNoAid != null, "vmess missing aid parsed");
+        check(pVmessNoAid.outboundJson.contains("\"alter_id\":0"), "vmess missing aid -> default 0");
 
         // 3. Trojan + WS
         String trojan =

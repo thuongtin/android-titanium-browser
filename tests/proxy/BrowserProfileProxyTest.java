@@ -240,6 +240,57 @@ public final class BrowserProfileProxyTest {
                                 + " delta="
                                 + delta);
             }
+            // 5. Regression test (Codex R4 #1): stop(profile) MUST close already-established
+            //    relay socket pairs immediately (active CONNECTed client cannot keep relaying
+            //    PING/PONG through old proxy after reconfigure/delete, and FDs are released).
+            long fdBeforeActive = readOpenFdCount();
+            int stopPort = LocalSocks5AuthBridge.startOrUpdate("Profile StopTest", validCfg);
+            check(stopPort > 0, "stop-test bridge bound local port");
+            try (Socket liveClient = new Socket(loopback, stopPort)) {
+                liveClient.setSoTimeout(3000);
+                OutputStream out = liveClient.getOutputStream();
+                InputStream in = liveClient.getInputStream();
+
+                // Establish SOCKS5 tunnel up to relay phase (before sending PING).
+                out.write(new byte[] {0x05, 0x01, 0x00});
+                out.flush();
+                readExact(in, 2);
+                byte[] dom = "active-stop.example".getBytes(StandardCharsets.UTF_8);
+                ByteArrayOutputStream r = new ByteArrayOutputStream();
+                r.write(new byte[] {0x05, 0x01, 0x00, 0x03, (byte) dom.length});
+                r.write(dom);
+                r.write(new byte[] {0x01, (byte) 0xBB});
+                out.write(r.toByteArray());
+                out.flush();
+                byte[] rep = readExact(in, 10);
+                checkEq(0, rep[1] & 0xFF, "active relay established before stop");
+
+                // Stop bridge while relay is active; existing client/upstream sockets must close.
+                LocalSocks5AuthBridge.stop("Profile StopTest");
+                boolean closedOnRelay = false;
+                try {
+                    out.write("PING".getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    byte[] resp = readExact(in, 4);
+                    check(
+                            !"PONG".equals(new String(resp, StandardCharsets.UTF_8)),
+                            "stopped bridge must not continue relaying PING/PONG");
+                } catch (IOException expected) {
+                    closedOnRelay = true;
+                }
+                check(closedOnRelay, "active relay socket must receive EOF/IOException after stop()");
+            }
+            Thread.sleep(200);
+            long fdAfterActive = readOpenFdCount();
+            if (fdBeforeActive >= 0 && fdAfterActive >= 0) {
+                long delta = fdAfterActive - fdBeforeActive;
+                check(
+                        delta <= 4,
+                        "stop() leaked active relay FDs: before="
+                                + fdBeforeActive
+                                + " after="
+                                + fdAfterActive);
+            }
             LocalSocks5AuthBridge.stopAll();
         }
     }

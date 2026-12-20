@@ -1,17 +1,17 @@
-From b5b52bf4814dabef07200334036f990f9a5196c6 Mon Sep 17 00:00:00 2001
-From: Titanium Dev <dev@titanium.local>
-Date: Sun, 20 Dec 2026 19:54:57 +0700
-Subject: [PATCH 12/15] Add in-process loopback SOCKS5 RFC 1929 auth bridge for
+From d3d5170124106645ee157c3fcdbad0a3a927bf5d Mon Sep 17 00:00:00 2001
+From: Titanium <titanium@local>
+Date: Sun, 20 Dec 2026 14:25:50 -0800
+Subject: [PATCH] Add in-process loopback SOCKS5 RFC 1929 auth bridge for
  Android profiles
 
 ---
  chrome/browser/profiles/android/BUILD.gn      |   3 +
- .../profiles/LocalSocks5AuthBridge.java       | 338 ++++++++++++++++++
- 2 files changed, 341 insertions(+)
+ .../profiles/LocalSocks5AuthBridge.java       | 395 ++++++++++++++++++
+ 2 files changed, 398 insertions(+)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java
 
 diff --git a/chrome/browser/profiles/android/BUILD.gn b/chrome/browser/profiles/android/BUILD.gn
-index 7155b7d..9e535e4 100644
+index 645cc12..5c2cb7a 100644
 --- a/chrome/browser/profiles/android/BUILD.gn
 +++ b/chrome/browser/profiles/android/BUILD.gn
 @@ -22,6 +22,9 @@ android_library("java") {
@@ -26,9 +26,10 @@ index 7155b7d..9e535e4 100644
      "java/src/org/chromium/chrome/browser/profiles/ProfileIntentUtils.java",
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java
 new file mode 100644
+index 0000000..919871a
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,395 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -48,6 +49,7 @@ new file mode 100644
 +import java.net.ServerSocket;
 +import java.net.Socket;
 +import java.nio.charset.StandardCharsets;
++import java.util.Set;
 +import java.util.concurrent.ConcurrentHashMap;
 +import java.util.concurrent.ExecutorService;
 +import java.util.concurrent.Executors;
@@ -211,6 +213,7 @@ new file mode 100644
 +        final BrowserProfileProxyConfig mConfig;
 +        final ServerSocket mServerSocket;
 +        final int mLocalPort;
++        private final Set<Socket> mActiveSockets = ConcurrentHashMap.newKeySet();
 +        private volatile boolean mClosed;
 +
 +        BridgeInstance(BrowserProfileProxyConfig config) throws IOException {
@@ -228,6 +231,26 @@ new file mode 100644
 +            sRelayExecutor.execute(this::acceptLoop);
 +        }
 +
++        /**
++         * Registers an active socket before checking {@link #mClosed} so concurrent
++         * {@link #close()} cannot miss sockets accepted or allocated mid-shutdown.
++         */
++        private boolean trackSocket(Socket socket) {
++            mActiveSockets.add(socket);
++            if (mClosed) {
++                mActiveSockets.remove(socket);
++                closeQuietly(socket);
++                return false;
++            }
++            return true;
++        }
++
++        private void untrackAndClose(@Nullable Socket socket) {
++            if (socket == null) return;
++            mActiveSockets.remove(socket);
++            closeQuietly(socket);
++        }
++
 +        void close() {
 +            mClosed = true;
 +            try {
@@ -235,12 +258,17 @@ new file mode 100644
 +            } catch (IOException ignored) {
 +                // Ignore close error on shutdown.
 +            }
++            for (Socket socket : mActiveSockets) {
++                mActiveSockets.remove(socket);
++                closeQuietly(socket);
++            }
 +        }
 +
 +        private void acceptLoop() {
 +            while (!mClosed && !mServerSocket.isClosed()) {
 +                try {
 +                    Socket client = mServerSocket.accept();
++                    if (!trackSocket(client)) continue;
 +                    sRelayExecutor.execute(() -> handleClient(client));
 +                } catch (IOException e) {
 +                    if (mClosed) break;
@@ -251,6 +279,10 @@ new file mode 100644
 +        private void handleClient(Socket client) {
 +            Socket upstream = null;
 +            try {
++                if (mClosed) {
++                    untrackAndClose(client);
++                    return;
++                }
 +                client.setTcpNoDelay(true);
 +                client.setSoTimeout(UPSTREAM_CONNECT_TIMEOUT_MS);
 +                InputStream cIn = client.getInputStream();
@@ -259,7 +291,7 @@ new file mode 100644
 +                // 1. Read local Chromium SOCKS5 greeting (0x05, nMethods, methods...).
 +                byte[] header = readExact(cIn, 2);
 +                if (header[0] != 0x05) {
-+                    client.close();
++                    untrackAndClose(client);
 +                    return;
 +                }
 +                int nMethods = header[1] & 0xFF;
@@ -274,7 +306,7 @@ new file mode 100644
 +                if (reqHead[0] != 0x05 || reqHead[1] != 0x01) {
 +                    cOut.write(new byte[] {0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
 +                    cOut.flush();
-+                    client.close();
++                    untrackAndClose(client);
 +                    return;
 +                }
 +                ByteArrayOutputStream reqBuf = new ByteArrayOutputStream(64);
@@ -291,17 +323,26 @@ new file mode 100644
 +                } else {
 +                    cOut.write(new byte[] {0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
 +                    cOut.flush();
-+                    client.close();
++                    untrackAndClose(client);
 +                    return;
 +                }
 +                reqBuf.write(readExact(cIn, 2)); // port
 +
 +                // 3. Connect upstream and authenticate using RFC 1929.
 +                upstream = new Socket();
++                if (!trackSocket(upstream)) {
++                    untrackAndClose(client);
++                    return;
++                }
 +                upstream.setTcpNoDelay(true);
 +                upstream.connect(
 +                        new InetSocketAddress(mConfig.host, mConfig.port),
 +                        UPSTREAM_CONNECT_TIMEOUT_MS);
++                if (mClosed) {
++                    untrackAndClose(client);
++                    untrackAndClose(upstream);
++                    return;
++                }
 +                upstream.setSoTimeout(UPSTREAM_CONNECT_TIMEOUT_MS);
 +                performUpstreamSocks5Handshake(upstream, mConfig);
 +
@@ -321,19 +362,21 @@ new file mode 100644
 +                        () -> pipeAndClose(uIn, cOut, upRef, client, remainingDirections));
 +                pipeAndClose(cIn, uOut, client, upRef, remainingDirections);
 +            } catch (IOException | RuntimeException e) {
-+                try {
-+                    client.getOutputStream()
-+                            .write(new byte[] {0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
-+                    client.getOutputStream().flush();
-+                } catch (IOException ignored) {
-+                    // Best-effort SOCKS5 error reply.
++                if (!mClosed) {
++                    try {
++                        client.getOutputStream()
++                                .write(new byte[] {0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
++                        client.getOutputStream().flush();
++                    } catch (IOException ignored) {
++                        // Best-effort SOCKS5 error reply.
++                    }
 +                }
-+                closeQuietly(client);
-+                closeQuietly(upstream);
++                untrackAndClose(client);
++                untrackAndClose(upstream);
 +            }
 +        }
 +
-+        private static void pipeAndClose(
++        private void pipeAndClose(
 +                InputStream in,
 +                OutputStream out,
 +                Socket src,
@@ -366,8 +409,8 @@ new file mode 100644
 +                    // Will be closed once both directions complete.
 +                }
 +                if (remainingDirections.decrementAndGet() == 0) {
-+                    closeQuietly(src);
-+                    closeQuietly(dst);
++                    untrackAndClose(src);
++                    untrackAndClose(dst);
 +                }
 +            }
 +        }
@@ -382,3 +425,6 @@ new file mode 100644
 +        }
 +    }
 +}
+-- 
+2.53.0
+
