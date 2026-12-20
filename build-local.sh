@@ -88,7 +88,7 @@ sudo apt-get install -y libgcc-s1:i386
 
 fetch_chromium
 sync_chromium
-./build/install-build-deps.sh --no-prompt
+./build/install-build-deps.sh --no-prompt --android --unsupported
 
 build_patched_extension_if_key_present
 source "$SCRIPT_DIR/patch.sh"

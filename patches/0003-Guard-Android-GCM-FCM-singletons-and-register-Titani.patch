@@ -153,7 +153,7 @@ index 1553514..f292962 100644
  
    recorder_.RecordUnregistrationSent(app_id);
 diff --git a/components/gcm_driver/gcm_driver_android.h b/components/gcm_driver/gcm_driver_android.h
-index abd4ae4..abf5463 100644
+index abd4ae4..69facf7 100644
 --- a/components/gcm_driver/gcm_driver_android.h
 +++ b/components/gcm_driver/gcm_driver_android.h
 @@ -12,6 +12,7 @@
@@ -164,15 +164,21 @@ index abd4ae4..abf5463 100644
  #include "base/compiler_specific.h"
  #include "base/functional/bind.h"
  #include "base/memory/scoped_refptr.h"
-@@ -88,6 +89,8 @@ class GCMDriverAndroid : public GCMDriver,
+@@ -88,12 +89,14 @@ class GCMDriverAndroid : public GCMDriver,
  
   private:
    base::android::ScopedJavaGlobalRef<jobject> java_ref_;
 +  bool is_platform_bound_ = false;
-+  base::WeakPtrFactory<GCMDriverAndroid> weak_ptr_factory_{this};
  
    // Callback for SetGCMRecording.
    GCMStatisticsRecordingCallback gcm_statistics_recording_callback_;
+ 
+   // Recorder that logs GCM activities.
+   GCMStatsRecorderAndroid recorder_;
++  base::WeakPtrFactory<GCMDriverAndroid> weak_ptr_factory_{this};
+ };
+ 
+ }  // namespace gcm
 diff --git a/titanium/chromium_src/base/android/java/src/org/chromium/base/shared_preferences/SharedPrefsUtils.java b/titanium/chromium_src/base/android/java/src/org/chromium/base/shared_preferences/SharedPrefsUtils.java
 index e9f9abe..1069c2a 100644
 --- a/titanium/chromium_src/base/android/java/src/org/chromium/base/shared_preferences/SharedPrefsUtils.java

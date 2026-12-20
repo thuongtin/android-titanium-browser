@@ -5,11 +5,12 @@ Subject: [PATCH 01/10] Enable Android multiprofile and bottom bar flags by
  default
 
 ---
- chrome/browser/flags/android/chrome_feature_list.cc         | 4 ++--
- .../chromium/chrome/browser/flags/ChromeFeatureList.java    | 4 ++--
- .../chrome/browser/ui/bottombar/BottomBarConfigUtils.java   | 6 +++++-
- chrome/common/chrome_features.cc                            | 2 +-
- 4 files changed, 10 insertions(+), 6 deletions(-)
+ chrome/browser/flags/android/chrome_feature_list.cc        | 4 ++--
+ .../chromium/chrome/browser/flags/ChromeFeatureList.java   | 4 ++--
+ chrome/browser/ui/android/bottombar/BUILD.gn               | 1 +
+ .../chrome/browser/ui/bottombar/BottomBarConfigUtils.java  | 7 ++++++-
+ chrome/common/chrome_features.cc                           | 2 +-
+ 5 files changed, 12 insertions(+), 6 deletions(-)
 
 diff --git a/chrome/browser/flags/android/chrome_feature_list.cc b/chrome/browser/flags/android/chrome_feature_list.cc
 index edd40fc..28b5e47 100644
@@ -55,16 +56,36 @@ index 7be82cd..a01acee 100644
      public static final CachedFlag sAndroidOpenIncognitoAsWindow =
              newCachedFlag(ANDROID_OPEN_INCOGNITO_AS_WINDOW, true);
      public static final CachedFlag sAndroidOpenIncognitoAsWindowRestrictions =
+diff --git a/chrome/browser/ui/android/bottombar/BUILD.gn b/chrome/browser/ui/android/bottombar/BUILD.gn
+index 8ffda32..f3d134d 100644
+--- a/chrome/browser/ui/android/bottombar/BUILD.gn
++++ b/chrome/browser/ui/android/bottombar/BUILD.gn
+@@ -36,6 +36,7 @@ android_resources("java_resources") {
+ android_library("config_java") {
+   sources = [ "java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java" ]
+   deps = [
++    "//base:base_java",
+     "//base:build_info_java",
+     "//base:metrics_java",
+     "//base:resetters_java",
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
-index 790a575..c8aa088 100644
+index 790a575..582916d 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
-@@ -129,9 +129,13 @@ public class BottomBarConfigUtils {
+@@ -9,6 +9,7 @@ import android.content.Context;
+ import androidx.annotation.IntDef;
+ 
+ import org.chromium.base.DeviceInfo;
++import org.chromium.base.FeatureList;
+ import org.chromium.base.ResettersForTesting;
+ import org.chromium.base.TriState;
+ import org.chromium.base.TriStateUtils;
+@@ -129,9 +130,13 @@ public class BottomBarConfigUtils {
       * and the form factor supports it. This does not take the user's Settings choice into account.
       */
      public static boolean isBottomBarEligible(Context context) {
 +        boolean featureEnabled =
-+                ChromeFeatureList.isInitialized()
++                FeatureList.isNativeInitialized()
 +                        ? ChromeFeatureList.isEnabled(ChromeFeatureList.ANDROID_BOTTOM_BAR)
 +                        : ChromeFeatureList.sAndroidBottomBar.isEnabled();
          return !DeviceFormFactor.isNonMultiDisplayContextOnTablet(context)

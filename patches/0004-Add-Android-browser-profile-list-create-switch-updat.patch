@@ -5,28 +5,29 @@ Subject: [PATCH 04/10] Add Android browser profile list, create, switch,
  update, and delete JNI
 
 ---
- chrome/browser/chrome_browser_main.cc         |  20 ++
+ chrome/browser/chrome_browser_main.cc         |  21 ++
  chrome/browser/profiles/android/BUILD.gn      |   2 +
  .../browser/profiles/BrowserProfileInfo.java  |  91 ++++++
  .../browser/profiles/ProfileManager.java      | 148 ++++++++++
  chrome/browser/profiles/profile_manager.cc    |   2 -
- .../profiles/profile_manager_android.cc       | 274 ++++++++++++++++++
- 6 files changed, 535 insertions(+), 2 deletions(-)
+ .../profiles/profile_manager_android.cc       | 275 ++++++++++++++++++
+ 6 files changed, 537 insertions(+), 2 deletions(-)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java
 
 diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
-index 41b2874..b43950a 100644
+index 41b2874..591114e 100644
 --- a/chrome/browser/chrome_browser_main.cc
 +++ b/chrome/browser/chrome_browser_main.cc
-@@ -64,6 +64,7 @@
+@@ -64,6 +64,8 @@
  #if BUILDFLAG(ENABLE_DOWNGRADE_PROCESSING)
  #include "chrome/browser/downgrade/downgrade_manager_delegate_impl.h"  // nogncheck
  #endif
 +#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
++#include "chrome/common/chrome_constants.h"
  #include "chrome/browser/profiles/profile_manager.h"
  #include "chrome/browser/profiles/profile_manager_observer.h"
  #include "chrome/browser/profiles/profiles_state.h"
-@@ -1584,6 +1585,25 @@ void ChromeBrowserMainParts::PreProfileInit() {
+@@ -1584,6 +1586,25 @@ void ChromeBrowserMainParts::PreProfileInit() {
    publisher_host_factory_resetter_ =
        apps::AppServiceProxyFactory::GetInstance()->SetPublisherHostFactory(
            std::make_unique<apps::PublisherHostFactoryImpl>());
@@ -377,7 +378,7 @@ index a6213b7..c1d52aa 100644
    // If there is a primary account, mark it as used "just now".
    signin::IdentityManager* identity_manager =
 diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
-index cafc632..b66bd5f 100644
+index cafc632..d0b948c 100644
 --- a/chrome/browser/profiles/profile_manager_android.cc
 +++ b/chrome/browser/profiles/profile_manager_android.cc
 @@ -4,15 +4,106 @@
@@ -487,7 +488,7 @@ index cafc632..b66bd5f 100644
  ProfileManagerAndroid::ProfileManagerAndroid(ProfileManager* manager) {
    profile_manager_observation_.Observe(manager);
  }
-@@ -63,4 +154,187 @@ static void JNI_ProfileManager_DestroyWhenAppropriate(JNIEnv* env,
+@@ -63,4 +154,188 @@ static void JNI_ProfileManager_DestroyWhenAppropriate(JNIEnv* env,
    ProfileDestroyer::DestroyOTRProfileWhenAppropriate(profile);
  }
  
@@ -529,9 +530,10 @@ index cafc632..b66bd5f 100644
 +  ScopedJavaLocalRef<jclass> info_clazz =
 +      base::android::GetClass(
 +          env, "org/chromium/chrome/browser/profiles/BrowserProfileInfo");
-+  ScopedJavaLocalRef<jobjectArray> array(
-+      env, env->NewObjectArray(static_cast<jsize>(visible.size()),
-+                               info_clazz.obj(), nullptr));
++  ScopedJavaLocalRef<jobjectArray> array =
++      ScopedJavaLocalRef<jobjectArray>::Adopt(
++          env, env->NewObjectArray(static_cast<jsize>(visible.size()),
++                                   info_clazz.obj(), nullptr));
 +  for (size_t i = 0; i < visible.size(); ++i) {
 +    const ProfileAttributesEntry* entry = visible[i];
 +    std::string dir_name = entry->GetPath().BaseName().AsUTF8Unsafe();
