@@ -1,20 +1,20 @@
-From 9cf18e1f871f26811113a5668789f52b9615b2d7 Mon Sep 17 00:00:00 2001
+From 7bd9be71f9b080d85c2230c6b773e90349d88667 Mon Sep 17 00:00:00 2001
 From: Titanium <titanium@local>
-Date: Sun, 20 Dec 2026 14:57:58 -0800
+Date: Sun, 20 Dec 2026 15:32:41 -0800
 Subject: [PATCH] Add sing-box URI/JSON parser and per-profile multi-inbound
  config builder
 
 ---
- .../profiles/SingBoxConfigBuilder.java        | 776 ++++++++++++++++++
- 1 file changed, 776 insertions(+)
+ .../profiles/SingBoxConfigBuilder.java        | 777 ++++++++++++++++++
+ 1 file changed, 777 insertions(+)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 new file mode 100644
-index 0000000..0e88d24
+index 0000000..18b05ee
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
-@@ -0,0 +1,776 @@
+@@ -0,0 +1,777 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -496,6 +496,7 @@ index 0000000..0e88d24
 +        String password = urlDecode(uri.getRawUserInfo());
 +        String host = cleanHost(uri.getHost());
 +        int port = uri.getPort();
++        if (port <= 0) port = 443;
 +        if (password.isEmpty() || !validHostPort(host, port)) return null;
 +        Map<String, String> q = parseQuery(uri.getRawQuery());
 +

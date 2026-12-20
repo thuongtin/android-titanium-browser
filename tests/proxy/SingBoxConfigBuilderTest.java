@@ -152,15 +152,30 @@ public final class SingBoxConfigBuilderTest {
         check(pSs.outboundJson.contains("\"method\":\"2022-blake3-aes-128-gcm\""), "ss method");
         check(!pSs.safeSummary().contains("ssSecretKey"), "ss summary redacts key");
 
-        // 5. Hysteria2 (hy2://) + obfs
+        // 5. Hysteria2 (hy2://) + obfs + omitted port defaults to 443 (Codex R8 #1)
         String hy2 =
                 "hy2://hyPass99@hy.example.com:443?sni=hy.example.com&obfs=salamander"
                         + "&obfs-password=obfsKey&insecure=1";
         SingBoxConfigBuilder.ParsedOutbound pHy2 = SingBoxConfigBuilder.parseOutbound(hy2, "o2");
         check(pHy2 != null, "hy2 parsed");
         checkEq("hysteria2", pHy2.protocol, "hy2 protocol");
+        checkEq(443, pHy2.serverPort, "hy2 explicit 443");
         check(pHy2.outboundJson.contains("\"type\":\"salamander\""), "hy2 obfs");
         check(!pHy2.safeSummary().contains("hyPass99"), "hy2 summary redacts pass");
+
+        SingBoxConfigBuilder.ParsedOutbound pHy2DefaultPort =
+                SingBoxConfigBuilder.parseOutbound("hy2://hyPass99@hy.example.com/", "o2b");
+        SingBoxConfigBuilder.ParsedOutbound pHy2Explicit443 =
+                SingBoxConfigBuilder.parseOutbound("hy2://hyPass99@hy.example.com:443/", "o2b");
+        check(pHy2DefaultPort != null, "hy2 without port accepted");
+        checkEq(443, pHy2DefaultPort.serverPort, "hy2 omitted port defaults to 443");
+        checkEq(
+                pHy2Explicit443.outboundJson,
+                pHy2DefaultPort.outboundJson,
+                "hy2 omitted port matches explicit :443");
+        SingBoxConfigBuilder.ParsedOutbound pHy2CustomPort =
+                SingBoxConfigBuilder.parseOutbound("hysteria2://hyPass99@hy.example.com:8443/", "o2c");
+        check(pHy2CustomPort != null && pHy2CustomPort.serverPort == 8443, "hy2 custom port kept");
 
         // 6. TUIC
         String tuic =
@@ -426,10 +441,38 @@ public final class SingBoxConfigBuilderTest {
                     "Profile 3",
                     BrowserProfileProxyConfig.singBox("http://beta:pass2@127.0.0.1:18082"));
             boolean ok2 = SingBoxCoreManager.syncAllProfiles(map2);
-            check(!ok2, "failed replacement sync returns false");
+            check(ok2 == false, "failed replacement sync returns false");
             check(SingBoxCoreManager.isCoreRunning(), "healthy core preserved on failed replacement");
             checkEq(stopCountBefore, libbox.Libbox.sStopCalls, "Libbox.stop not called when core kept alive");
             libbox.Libbox.sFailStartKeepRunning = false;
+
+            // Regression test (Codex R8 #2): QUIC/UDP protocols (hysteria2/tuic) skip TCP connect
+            // probe and report config validation instead of false TCP connection-refused failures.
+            check(SingBoxCoreManager.isUdpOnlyProtocol("hysteria2"), "hysteria2 is UDP-only");
+            check(SingBoxCoreManager.isUdpOnlyProtocol("tuic"), "tuic is UDP-only");
+            check(!SingBoxCoreManager.isUdpOnlyProtocol("vless"), "vless uses TCP probe");
+            check(!SingBoxCoreManager.isUdpOnlyProtocol("trojan"), "trojan uses TCP probe");
+            check(!SingBoxCoreManager.isUdpOnlyProtocol("socks"), "socks uses TCP probe");
+
+            LocalSocks5AuthBridge.TestResult hy2Res =
+                    SingBoxCoreManager.testConfig(
+                            BrowserProfileProxyConfig.singBox("hy2://pw@127.0.0.1:19999/"), 500);
+            check(hy2Res.ok, "hy2 testConfig succeeds without false TCP failure");
+            check(
+                    hy2Res.errorDetail.contains("QUIC/UDP"),
+                    "hy2 testConfig explains QUIC/UDP probe skipped");
+
+            LocalSocks5AuthBridge.TestResult tuicRes =
+                    SingBoxCoreManager.testConfig(
+                            BrowserProfileProxyConfig.singBox(
+                                    "tuic://11111111-1111-1111-1111-111111111111:pw@127.0.0.1:19999"),
+                            500);
+            check(tuicRes.ok && tuicRes.errorDetail.contains("QUIC/UDP"), "tuic skips TCP probe");
+
+            LocalSocks5AuthBridge.TestResult closedTcpRes =
+                    SingBoxCoreManager.testConfig(
+                            BrowserProfileProxyConfig.singBox("socks5://127.0.0.1:19999"), 500);
+            check(!closedTcpRes.ok, "TCP protocol on closed port still reports failure");
         } finally {
             libbox.Libbox.resetForTest();
             SingBoxCoreManager.syncAllProfiles(new LinkedHashMap<>());

@@ -294,10 +294,10 @@ index d1bf004..83e2af6 100644
      }
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java
 new file mode 100644
-index 0000000..0866091
+index 0000000..9822838
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,271 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -311,6 +311,7 @@ index 0000000..0866091
 +import java.net.InetSocketAddress;
 +import java.net.Socket;
 +import java.util.LinkedHashMap;
++import java.util.Locale;
 +import java.util.Map;
 +import java.util.concurrent.ConcurrentHashMap;
 +
@@ -491,7 +492,14 @@ index 0000000..0866091
 +        }
 +    }
 +
-+    /** Validates a sing-box URI/JSON with libbox.checkConfig and probes upstream TCP latency. */
++    /** Returns true for QUIC/UDP-only outbound protocols where a TCP connect probe is invalid. */
++    public static boolean isUdpOnlyProtocol(@Nullable String protocol) {
++        if (protocol == null) return false;
++        String p = protocol.toLowerCase(Locale.US);
++        return "hysteria2".equals(p) || "tuic".equals(p);
++    }
++
++    /** Validates a sing-box URI/JSON with libbox.checkConfig and probes TCP protocols only. */
 +    public static LocalSocks5AuthBridge.TestResult testConfig(
 +            BrowserProfileProxyConfig config, int timeoutMs) {
 +        if (!config.isSingBox()) {
@@ -517,7 +525,11 @@ index 0000000..0866091
 +            return new LocalSocks5AuthBridge.TestResult(false, 0L, sanitizeError(t));
 +        }
 +        if (parsed.server.isEmpty() || parsed.serverPort <= 0) {
-+            return new LocalSocks5AuthBridge.TestResult(true, 1L, "");
++            return new LocalSocks5AuthBridge.TestResult(true, 0L, "Config validated");
++        }
++        if (isUdpOnlyProtocol(parsed.protocol)) {
++            return new LocalSocks5AuthBridge.TestResult(
++                    true, 0L, "Config valid (QUIC/UDP; TCP probe skipped)");
 +        }
 +        long startNs = System.nanoTime();
 +        try (Socket sock = new Socket()) {

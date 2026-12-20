@@ -1,25 +1,25 @@
-From d18b28c92be98d44cc1aaf8023b833a88b6c9c7e Mon Sep 17 00:00:00 2001
+From 41136060677ace29a4f19e39f2237abc3c9a2dbb Mon Sep 17 00:00:00 2001
 From: Titanium Dev <dev@titanium.local>
 Date: Sun, 20 Dec 2026 14:47:29 +0700
-Subject: [PATCH 02/10] Isolate Android tab state, thumbnails, and
- multi-instance data per profile
+Subject: [PATCH 02/10] Isolate Android tab state, thumbnails, and multi-instance
+ data per profile
 
 ---
  .../browser/app/tabmodel/ActiveTabCache.java  |  11 +-
  .../browser/app/tabmodel/TabCountTracker.java |  12 +-
- .../TabbedModeTabPersistencePolicy.java       |   7 +-
+ .../TabbedModeTabPersistencePolicy.java       |  14 ++-
  .../android/compositor/tab_content_manager.cc |  11 +-
  .../android/compositor/tab_content_manager.h  |   5 +-
- .../browser/tab_ui/TabContentManager.java     |   7 +-
+ .../browser/tab_ui/TabContentManager.java     |  28 ++++-
  .../tab_ui/TabContentManagerUnitTest.java     |   4 +-
  .../tabpersistence/TabStateDirectory.java     | 112 +++++++++++++++++-
- .../browser/thumbnail/cc/thumbnail_cache.cc   |  22 +++-
+ .../browser/thumbnail/cc/thumbnail_cache.cc   |  31 ++++-
  chrome/browser/thumbnail/cc/thumbnail_cache.h |   6 +-
- .../MultiInstancePersistentStore.java         |  62 +++++++++-
- 11 files changed, 229 insertions(+), 30 deletions(-)
+ .../MultiInstancePersistentStore.java         |  98 +++++++++++++--
+ 11 files changed, 288 insertions(+), 44 deletions(-)
 
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/ActiveTabCache.java b/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/ActiveTabCache.java
-index 78afcaf..13b3705 100644
+index 78afcafbfb..13b3705deb 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/ActiveTabCache.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/ActiveTabCache.java
 @@ -15,6 +15,7 @@ import org.chromium.chrome.browser.tab.StorageLoadedData.LoadedTabState;
@@ -55,7 +55,7 @@ index 78afcaf..13b3705 100644
  
      /** Clears all active tab cache global state. */
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/TabCountTracker.java b/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/TabCountTracker.java
-index 1e7f7fd..122c62c 100644
+index 1e7f7fd798..122c62c74d 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/TabCountTracker.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/TabCountTracker.java
 @@ -10,6 +10,7 @@ import android.content.SharedPreferences;
@@ -96,10 +96,18 @@ index 1e7f7fd..122c62c 100644
          editor.apply();
      }
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabbedModeTabPersistencePolicy.java b/chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabbedModeTabPersistencePolicy.java
-index 58b3169..0fe5bbe 100644
+index 58b31690a6..c5fe069be9 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabbedModeTabPersistencePolicy.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabbedModeTabPersistencePolicy.java
-@@ -85,6 +85,7 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
+@@ -15,7 +15,6 @@ import androidx.annotation.WorkerThread;
+ import org.chromium.base.Callback;
+ import org.chromium.base.ContextUtils;
+ import org.chromium.base.Log;
+-import org.chromium.base.PathUtils;
+ import org.chromium.base.StreamUtil;
+ import org.chromium.base.ThreadUtils;
+ import org.chromium.base.metrics.RecordHistogram;
+@@ -85,6 +84,7 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
      private static boolean sMigrationAttempted;
  
      private final String mMetadataFileName;
@@ -107,7 +115,7 @@ index 58b3169..0fe5bbe 100644
      private final @Nullable String mOtherWindowTag;
      private final boolean mMergeTabsOnStartup;
      private final int mMaxSelectors;
-@@ -113,6 +114,7 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
+@@ -113,6 +113,7 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
              boolean tabMergingEnabled,
              Supplier<Boolean> isRecreatingSupplier) {
          mMetadataFileName = metadataFileName;
@@ -115,7 +123,7 @@ index 58b3169..0fe5bbe 100644
          if (mergeTabsOnStartup || tabMergingEnabled) {
              assert otherWindowTag != null
                      : "otherMetadataFileName must be non-null if tab merging is enabled.";
-@@ -151,7 +153,10 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
+@@ -151,7 +152,10 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
  
      @Override
      public File getOrCreateStateDirectory() {
@@ -127,8 +135,21 @@ index 58b3169..0fe5bbe 100644
      }
  
      @Override
+@@ -580,8 +584,10 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
+             if (mDestroyed) return null;
+ 
+             mTabFileNames = getOrCreateStateDirectory().list();
+-            String thumbnailDirectory = PathUtils.getThumbnailCacheDirectory();
+-            mThumbnailFileNames = new File(thumbnailDirectory).list();
++            File thumbnailDirectory =
++                    TabContentManager.getThumbnailCacheDirectoryForActiveProfile();
++            String[] thumbnailFiles = thumbnailDirectory.list();
++            mThumbnailFileNames = thumbnailFiles != null ? thumbnailFiles : new String[0];
+             mOtherTabIds = mOtherTabSupplier.get();
+ 
+             ContextUtils.getApplicationContext()
 diff --git a/chrome/browser/android/compositor/tab_content_manager.cc b/chrome/browser/android/compositor/tab_content_manager.cc
-index 5d6a237..dae7044 100644
+index 5d6a2379dc..dae704442c 100644
 --- a/chrome/browser/android/compositor/tab_content_manager.cc
 +++ b/chrome/browser/android/compositor/tab_content_manager.cc
 @@ -216,11 +216,13 @@ TabContentManager::TabContentManager(JNIEnv* env,
@@ -165,7 +186,7 @@ index 5d6a237..dae7044 100644
  
  }  // namespace android
 diff --git a/chrome/browser/android/compositor/tab_content_manager.h b/chrome/browser/android/compositor/tab_content_manager.h
-index 722c1b1..8170c3a 100644
+index 722c1b12fd..8170c3a265 100644
 --- a/chrome/browser/android/compositor/tab_content_manager.h
 +++ b/chrome/browser/android/compositor/tab_content_manager.h
 @@ -7,6 +7,8 @@
@@ -188,7 +209,7 @@ index 722c1b1..8170c3a 100644
    TabContentManager(const TabContentManager&) = delete;
    TabContentManager& operator=(const TabContentManager&) = delete;
 diff --git a/chrome/browser/tab_ui/android/java/src/org/chromium/chrome/browser/tab_ui/TabContentManager.java b/chrome/browser/tab_ui/android/java/src/org/chromium/chrome/browser/tab_ui/TabContentManager.java
-index ac1f216..5777953 100644
+index ac1f216935..8bd85a7e18 100644
 --- a/chrome/browser/tab_ui/android/java/src/org/chromium/chrome/browser/tab_ui/TabContentManager.java
 +++ b/chrome/browser/tab_ui/android/java/src/org/chromium/chrome/browser/tab_ui/TabContentManager.java
 @@ -42,6 +42,7 @@ import org.chromium.build.annotations.Nullable;
@@ -209,7 +230,47 @@ index ac1f216..5777953 100644
      }
  
      /** Destroy the native component. */
-@@ -769,7 +771,8 @@ public class TabContentManager {
+@@ -371,12 +373,29 @@ public class TabContentManager {
+         getTabThumbnailFromDisk(tabId, thumbnailSize, callback);
+     }
+ 
++    /**
++     * Returns the thumbnail cache directory scoped to the active profile, matching native
++     * {@code ThumbnailCache::GetCacheDirectoryForProfile}.
++     */
++    public static File getThumbnailCacheDirectoryForActiveProfile() {
++        File baseDir = new File(PathUtils.getThumbnailCacheDirectory());
++        String profileSubdir = ProfileManager.getActiveProfileSubdirName();
++        if (profileSubdir.isEmpty()
++                || "Default".equals(profileSubdir)
++                || profileSubdir.indexOf('/') >= 0
++                || profileSubdir.indexOf('\\') >= 0
++                || profileSubdir.contains("..")) {
++            return baseDir;
++        }
++        return new File(new File(baseDir, "profiles"), profileSubdir);
++    }
++
+     /**
+      * @param tab The {@link Tab} the thumbnail is for.
+      * @return The file storing the thumbnail in ETC1 format of a certain {@link Tab}.
+      */
+     public static File getTabThumbnailFileEtc1(Tab tab) {
+-        return new File(PathUtils.getThumbnailCacheDirectory(), String.valueOf(tab.getId()));
++        return new File(getThumbnailCacheDirectoryForActiveProfile(), String.valueOf(tab.getId()));
+     }
+ 
+     /**
+@@ -384,7 +403,7 @@ public class TabContentManager {
+      * @return The file storing the thumbnail in JPEG format of a certain {@link Tab}.
+      */
+     public static File getTabThumbnailFileJpeg(int tabId) {
+-        return new File(PathUtils.getThumbnailCacheDirectory(), tabId + ".jpeg");
++        return new File(getThumbnailCacheDirectoryForActiveProfile(), tabId + ".jpeg");
+     }
+ 
+     @VisibleForTesting
+@@ -769,7 +788,8 @@ public class TabContentManager {
                  int defaultCacheSize,
                  int compressionQueueMaxSize,
                  int writeQueueMaxSize,
@@ -220,7 +281,7 @@ index ac1f216..5777953 100644
          void captureThumbnail(
                  JniPtr<NativeTabContentManager> self,
 diff --git a/chrome/browser/tab_ui/android/junit/src/org/chromium/chrome/browser/tab_ui/TabContentManagerUnitTest.java b/chrome/browser/tab_ui/android/junit/src/org/chromium/chrome/browser/tab_ui/TabContentManagerUnitTest.java
-index 3e91fb0..bf168fb 100644
+index 3e91fb02c5..bf168fb2dc 100644
 --- a/chrome/browser/tab_ui/android/junit/src/org/chromium/chrome/browser/tab_ui/TabContentManagerUnitTest.java
 +++ b/chrome/browser/tab_ui/android/junit/src/org/chromium/chrome/browser/tab_ui/TabContentManagerUnitTest.java
 @@ -9,6 +9,7 @@ import static org.junit.Assert.assertNotNull;
@@ -242,7 +303,7 @@ index 3e91fb0..bf168fb 100644
  
          mContext = ContextUtils.getApplicationContext();
 diff --git a/chrome/browser/tabpersistence/android/java/src/org/chromium/chrome/browser/tabpersistence/TabStateDirectory.java b/chrome/browser/tabpersistence/android/java/src/org/chromium/chrome/browser/tabpersistence/TabStateDirectory.java
-index 32f8fd9..a0c7ca0 100644
+index 32f8fd93f5..a0c7ca07a6 100644
 --- a/chrome/browser/tabpersistence/android/java/src/org/chromium/chrome/browser/tabpersistence/TabStateDirectory.java
 +++ b/chrome/browser/tabpersistence/android/java/src/org/chromium/chrome/browser/tabpersistence/TabStateDirectory.java
 @@ -5,6 +5,8 @@
@@ -394,10 +455,18 @@ index 32f8fd9..a0c7ca0 100644
      }
  }
 diff --git a/chrome/browser/thumbnail/cc/thumbnail_cache.cc b/chrome/browser/thumbnail/cc/thumbnail_cache.cc
-index 80b6f22..9e75202 100644
+index 80b6f222dc..b9ea38c8fc 100644
 --- a/chrome/browser/thumbnail/cc/thumbnail_cache.cc
 +++ b/chrome/browser/thumbnail/cc/thumbnail_cache.cc
-@@ -72,14 +72,17 @@ base::TimeDelta ComputeDelay(base::TimeDelta mean_time) {
+@@ -18,6 +18,7 @@
+ #include "base/feature_list.h"
+ #include "base/files/file.h"
+ #include "base/files/file_path.h"
++#include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+ #include "base/metrics/field_trial_params.h"
+ #include "base/metrics/histogram_functions.h"
+@@ -72,14 +73,17 @@ base::TimeDelta ComputeDelay(base::TimeDelta mean_time) {
  ThumbnailCache::ThumbnailCache(size_t default_cache_size,
                                 size_t compression_queue_max_size,
                                 size_t write_queue_max_size,
@@ -418,7 +487,22 @@ index 80b6f22..9e75202 100644
        compression_queue_max_size_(compression_queue_max_size),
        write_queue_max_size_(write_queue_max_size),
        capture_min_request_time_ms_(kDefaultCaptureMinRequestTimeMs),
-@@ -207,6 +210,19 @@ base::FilePath ThumbnailCache::GetCacheDirectory() {
+@@ -90,6 +94,14 @@ ThumbnailCache::ThumbnailCache(size_t default_cache_size,
+       save_jpeg_thumbnails_(save_jpeg_thumbnails),
+       read_in_progress_(false) {
+   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M163);
++  base::FilePath cache_dir = GetCacheDirectoryForProfile(profile_subdir);
++  if (cache_dir != GetCacheDirectory()) {
++    auto ensure_dir = base::BindRepeating(
++        [](const base::FilePath& dir) { base::CreateDirectory(dir); },
++        cache_dir);
++    etc1_file_sequenced_task_runner_->PostTask(FROM_HERE, ensure_dir);
++    jpeg_file_sequenced_task_runner_->PostTask(FROM_HERE, ensure_dir);
++  }
+   ScheduleRecordCacheMetrics(base::Minutes(1));
+ }
+ 
+@@ -207,6 +219,19 @@ base::FilePath ThumbnailCache::GetCacheDirectory() {
    return *cache_dir;
  }
  
@@ -439,7 +523,7 @@ index 80b6f22..9e75202 100644
                                                       const GURL& url,
                                                       bool force_update) {
 diff --git a/chrome/browser/thumbnail/cc/thumbnail_cache.h b/chrome/browser/thumbnail/cc/thumbnail_cache.h
-index 9a5fb62..4e83832 100644
+index 9a5fb62ba0..4e83832251 100644
 --- a/chrome/browser/thumbnail/cc/thumbnail_cache.h
 +++ b/chrome/browser/thumbnail/cc/thumbnail_cache.h
 @@ -10,6 +10,7 @@
@@ -470,7 +554,7 @@ index 9a5fb62..4e83832 100644
   private:
    friend class ThumbnailCacheTest;
 diff --git a/chrome/browser/ui/android/multiwindow/java/src/org/chromium/chrome/browser/multiwindow/MultiInstancePersistentStore.java b/chrome/browser/ui/android/multiwindow/java/src/org/chromium/chrome/browser/multiwindow/MultiInstancePersistentStore.java
-index 772c66b..27d84c6 100644
+index 772c66bca9..27d84c69e3 100644
 --- a/chrome/browser/ui/android/multiwindow/java/src/org/chromium/chrome/browser/multiwindow/MultiInstancePersistentStore.java
 +++ b/chrome/browser/ui/android/multiwindow/java/src/org/chromium/chrome/browser/multiwindow/MultiInstancePersistentStore.java
 @@ -5,6 +5,7 @@
@@ -636,3 +720,6 @@ index 772c66b..27d84c6 100644
      }
  
      static boolean containsMultiWindowModeCycleStartTime() {
+-- 
+2.53.0
+
