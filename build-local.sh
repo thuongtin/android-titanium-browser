@@ -93,6 +93,11 @@ sync_chromium
 build_patched_extension_if_key_present
 source "$SCRIPT_DIR/patch.sh"
 
+if [ "$TARGET_CPU" = "arm64" ] && [ ! -f "$PWD/third_party/singbox/jni/arm64-v8a/libgojni.so" ]; then
+    echo "Building embedded arm64 sing-box libbox..."
+    LIBBOX_OUT_DIR="$PWD/third_party/singbox" "$SCRIPT_DIR/scripts/build-libbox.sh"
+fi
+
 cp "$SCRIPT_DIR/args.gn" out/Default/args.gn
 sed -i "s/^target_cpu = .*/target_cpu = \"$TARGET_CPU\"/" out/Default/args.gn
 gn gen out/Default

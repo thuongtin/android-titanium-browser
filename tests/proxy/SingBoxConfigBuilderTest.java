@@ -1,0 +1,194 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+package org.chromium.chrome.browser.profiles;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** Standalone JVM unit tests for SingBoxConfigBuilder and TYPE_SINGBOX configs. */
+public final class SingBoxConfigBuilderTest {
+    private static int sPassed;
+
+    private static void check(boolean cond, String msg) {
+        if (!cond) throw new AssertionError("FAIL: " + msg);
+        sPassed++;
+    }
+
+    private static void checkEq(Object expected, Object actual, String msg) {
+        if ((expected == null && actual != null)
+                || (expected != null && !expected.equals(actual))) {
+            throw new AssertionError(
+                    "FAIL: " + msg + " expected=" + expected + " actual=" + actual);
+        }
+        sPassed++;
+    }
+
+    private static void testUriSchemesAndJson() {
+        // 1. VLESS + Reality + uTLS + flow
+        String vless =
+                "vless://11111111-2222-3333-4444-555555555555@edge.example.com:443"
+                        + "?security=reality&sni=www.cloudflare.com&fp=chrome"
+                        + "&pbk=PUBKEY123&sid=abcd&flow=xtls-rprx-vision#US1";
+        SingBoxConfigBuilder.ParsedOutbound pVless =
+                SingBoxConfigBuilder.parseOutbound(vless, "out-A");
+        check(pVless != null, "vless parsed");
+        checkEq("vless", pVless.protocol, "vless protocol");
+        checkEq("edge.example.com", pVless.server, "vless host");
+        checkEq(443, pVless.serverPort, "vless port");
+        check(pVless.outboundJson.contains("\"reality\":{\"enabled\":true"), "reality block");
+        check(pVless.outboundJson.contains("\"fingerprint\":\"chrome\""), "utls fp");
+        check(pVless.outboundJson.contains("\"flow\":\"xtls-rprx-vision\""), "vless flow");
+        check(!pVless.safeSummary().contains("11111111"), "vless summary redacts UUID");
+
+        // 2. VMess (base64 v2rayN JSON)
+        String vmessJson =
+                "{\"v\":\"2\",\"add\":\"vm.example.com\",\"port\":\"8443\","
+                        + "\"id\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"aid\":\"0\","
+                        + "\"net\":\"ws\",\"path\":\"/ws\",\"host\":\"cdn.example.com\","
+                        + "\"tls\":\"tls\",\"sni\":\"vm.example.com\"}";
+        String vmessUri =
+                "vmess://"
+                        + Base64.getEncoder()
+                                .encodeToString(vmessJson.getBytes(StandardCharsets.UTF_8));
+        SingBoxConfigBuilder.ParsedOutbound pVmess =
+                SingBoxConfigBuilder.parseOutbound(vmessUri, "out-B");
+        check(pVmess != null, "vmess parsed");
+        checkEq("vmess", pVmess.protocol, "vmess protocol");
+        checkEq(8443, pVmess.serverPort, "vmess port");
+        check(pVmess.outboundJson.contains("\"type\":\"ws\""), "vmess ws transport");
+        check(!pVmess.safeSummary().contains("aaaaaaaa"), "vmess summary redacts UUID");
+
+        // 3. Trojan + WS
+        String trojan =
+                "trojan://topsecretpass@tr.example.com:443?sni=tr.example.com&type=ws&path=/tr";
+        SingBoxConfigBuilder.ParsedOutbound pTrojan =
+                SingBoxConfigBuilder.parseOutbound(trojan, "out-C");
+        check(pTrojan != null, "trojan parsed");
+        checkEq("trojan", pTrojan.protocol, "trojan protocol");
+        check(pTrojan.outboundJson.contains("\"password\":\"topsecretpass\""), "trojan pass");
+        check(!pTrojan.safeSummary().contains("topsecretpass"), "trojan summary redacts pass");
+
+        // 4. Shadowsocks (SIP002 base64 userinfo)
+        String ssUser =
+                Base64.getEncoder()
+                        .encodeToString(
+                                "2022-blake3-aes-128-gcm:ssSecretKey"
+                                        .getBytes(StandardCharsets.UTF_8));
+        SingBoxConfigBuilder.ParsedOutbound pSs =
+                SingBoxConfigBuilder.parseOutbound("ss://" + ssUser + "@ss.example.com:8388", "o1");
+        check(pSs != null, "ss SIP002 parsed");
+        checkEq("shadowsocks", pSs.protocol, "ss protocol");
+        check(pSs.outboundJson.contains("\"method\":\"2022-blake3-aes-128-gcm\""), "ss method");
+        check(!pSs.safeSummary().contains("ssSecretKey"), "ss summary redacts key");
+
+        // 5. Hysteria2 (hy2://) + obfs
+        String hy2 =
+                "hy2://hyPass99@hy.example.com:443?sni=hy.example.com&obfs=salamander"
+                        + "&obfs-password=obfsKey&insecure=1";
+        SingBoxConfigBuilder.ParsedOutbound pHy2 = SingBoxConfigBuilder.parseOutbound(hy2, "o2");
+        check(pHy2 != null, "hy2 parsed");
+        checkEq("hysteria2", pHy2.protocol, "hy2 protocol");
+        check(pHy2.outboundJson.contains("\"type\":\"salamander\""), "hy2 obfs");
+        check(!pHy2.safeSummary().contains("hyPass99"), "hy2 summary redacts pass");
+
+        // 6. TUIC
+        String tuic =
+                "tuic://11111111-1111-1111-1111-111111111111:tuicPass@tuic.example.com:443"
+                        + "?congestion_control=bbr&alpn=h3&udp_relay_mode=native";
+        SingBoxConfigBuilder.ParsedOutbound pTuic = SingBoxConfigBuilder.parseOutbound(tuic, "o3");
+        check(pTuic != null, "tuic parsed");
+        checkEq("tuic", pTuic.protocol, "tuic protocol");
+        check(pTuic.outboundJson.contains("\"congestion_control\":\"bbr\""), "tuic bbr");
+
+        // 7. SOCKS5 with auth
+        SingBoxConfigBuilder.ParsedOutbound pSocks =
+                SingBoxConfigBuilder.parseOutbound("socks5://gamma:pass3@127.0.0.1:18083", "o4");
+        check(pSocks != null, "socks5 parsed");
+        checkEq("socks", pSocks.protocol, "socks5 protocol");
+        check(pSocks.outboundJson.contains("\"username\":\"gamma\""), "socks user");
+        check(pSocks.outboundJson.contains("\"password\":\"pass3\""), "socks pass");
+        check(!pSocks.safeSummary().contains("pass3"), "socks summary redacts pass");
+
+        // 8. HTTP with auth
+        SingBoxConfigBuilder.ParsedOutbound pHttp =
+                SingBoxConfigBuilder.parseOutbound("http://beta:pass2@127.0.0.1:18082", "o5");
+        check(pHttp != null, "http parsed");
+        checkEq("http", pHttp.protocol, "http protocol");
+        check(pHttp.outboundJson.contains("\"username\":\"beta\""), "http user");
+
+        // 9. Raw JSON outbound rewrites tag cleanly
+        String rawJson = "{\"type\":\"socks\",\"tag\":\"old\",\"server\":\"127.0.0.1\",\"server_port\":18081}";
+        SingBoxConfigBuilder.ParsedOutbound pRaw =
+                SingBoxConfigBuilder.parseOutbound(rawJson, "out-Custom");
+        check(pRaw != null, "raw json parsed");
+        check(pRaw.outboundJson.contains("\"tag\":\"out-Custom\""), "raw json rewrites tag");
+        check(!pRaw.outboundJson.contains("\"tag\":\"old\""), "old tag stripped");
+
+        // 10. Invalid configs rejected
+        check(SingBoxConfigBuilder.parseOutbound("", "x") == null, "empty rejected");
+        check(SingBoxConfigBuilder.parseOutbound("ftp://1.2.3.4:21", "x") == null, "ftp rejected");
+        check(SingBoxConfigBuilder.parseOutbound("{\"foo\":1}", "x") == null, "no type rejected");
+    }
+
+    private static void testPortAllocationAndMultiProfileCoreConfig() {
+        Map<String, Integer> ports = new LinkedHashMap<>();
+        int p1 = SingBoxConfigBuilder.allocatePort("Profile 1", ports);
+        ports.put("Profile 1", p1);
+        int p2 = SingBoxConfigBuilder.allocatePort("Profile 2", ports);
+        ports.put("Profile 2", p2);
+        int p1Again = SingBoxConfigBuilder.allocatePort("Profile 1", ports);
+
+        check(p1 >= SingBoxConfigBuilder.PORT_RANGE_START, "p1 in range");
+        check(p2 >= SingBoxConfigBuilder.PORT_RANGE_START, "p2 in range");
+        check(p1 != p2, "distinct profiles get distinct loopback ports");
+        checkEq(p1, p1Again, "same profile keeps stable port");
+
+        Map<String, SingBoxConfigBuilder.ProfileSlot> slots = new LinkedHashMap<>();
+        slots.put(
+                "Profile 1",
+                new SingBoxConfigBuilder.ProfileSlot(
+                        "Profile 1", p1, "socks5://gamma:pass3@127.0.0.1:18083"));
+        slots.put(
+                "Profile 2",
+                new SingBoxConfigBuilder.ProfileSlot(
+                        "Profile 2", p2, "http://beta:pass2@127.0.0.1:18082"));
+
+        String coreJson = SingBoxConfigBuilder.buildCoreConfig(slots);
+        check(coreJson != null, "core json generated");
+        check(coreJson.contains("\"tag\":\"in-Profile_1\""), "inbound 1 present");
+        check(coreJson.contains("\"tag\":\"in-Profile_2\""), "inbound 2 present");
+        check(coreJson.contains("\"tag\":\"out-Profile_1\""), "outbound 1 present");
+        check(coreJson.contains("\"tag\":\"out-Profile_2\""), "outbound 2 present");
+        check(
+                coreJson.contains("\"inbound\":[\"in-Profile_1\"],\"outbound\":\"out-Profile_1\""),
+                "route rule 1 maps inbound 1 -> outbound 1");
+        check(
+                coreJson.contains("\"inbound\":[\"in-Profile_2\"],\"outbound\":\"out-Profile_2\""),
+                "route rule 2 maps inbound 2 -> outbound 2");
+        check(coreJson.contains("\"detour\":\"out-Profile_1\""), "dns detour 1");
+        check(coreJson.contains("\"detour\":\"out-Profile_2\""), "dns detour 2");
+        check(coreJson.contains("\"final\":\"block\""), "fail-closed final block");
+
+        // TYPE_SINGBOX config redaction & JSON round-trip
+        BrowserProfileProxyConfig sbCfg =
+                BrowserProfileProxyConfig.singBox("socks5://gamma:pass3@127.0.0.1:18083");
+        check(sbCfg.isSingBox(), "isSingBox true");
+        check(sbCfg.isEnabled(), "isEnabled true");
+        checkEq("sing-box", sbCfg.getTypeLabel(), "type label");
+        check(!sbCfg.toBadgeLabel().contains("pass3"), "badge never leaks sing-box password");
+        check(!sbCfg.toString().contains("pass3"), "toString never leaks sing-box password");
+        BrowserProfileProxyConfig restored =
+                BrowserProfileProxyConfig.fromJsonString(sbCfg.toJsonString());
+        checkEq(sbCfg, restored, "TYPE_SINGBOX JSON round-trip");
+    }
+
+    public static void main(String[] args) {
+        testUriSchemesAndJson();
+        testPortAllocationAndMultiProfileCoreConfig();
+        System.out.println("ALL_SINGBOX_JVM_TESTS_PASSED (" + sPassed + " assertions)");
+    }
+}

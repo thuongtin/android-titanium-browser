@@ -1,0 +1,664 @@
+From 02f953c7d36567564c3b8f2c9de043211dfd31a7 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 20:29:16 +0700
+Subject: [PATCH 17/19] Add sing-box URI/JSON parser and per-profile
+ multi-inbound config builder
+
+---
+ .../profiles/SingBoxConfigBuilder.java        | 647 ++++++++++++++++++
+ 1 file changed, 647 insertions(+)
+ create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
+
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
+new file mode 100644
+index 0000000..30e89d5
+--- /dev/null
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
+@@ -0,0 +1,647 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++
++import java.net.URI;
++import java.net.URLDecoder;
++import java.nio.charset.StandardCharsets;
++import java.util.Base64;
++import java.util.LinkedHashMap;
++import java.util.Locale;
++import java.util.Map;
++
++/**
++ * Pure-Java parser and config generator for embedded sing-box v1.12+ (1 core instance, 1 loopback
++ * SOCKS5 inbound per profile routed to that profile's dedicated outbound with remote DNS detour and
++ * fail-closed route.final="block").
++ */
++@NullMarked
++public final class SingBoxConfigBuilder {
++    public static final int PORT_RANGE_START = 19100;
++    public static final int PORT_RANGE_SIZE = 900; // 19100..19999
++
++    /** Parsed outbound fragment plus safe display metadata (never holds raw secrets in label). */
++    public static final class ParsedOutbound {
++        public final String protocol;
++        public final String server;
++        public final int serverPort;
++        public final String outboundJson;
++        public final boolean supportsRemoteDnsDetour;
++
++        public ParsedOutbound(
++                String protocol,
++                String server,
++                int serverPort,
++                String outboundJson,
++                boolean supportsRemoteDnsDetour) {
++            this.protocol = protocol;
++            this.server = server;
++            this.serverPort = serverPort;
++            this.outboundJson = outboundJson;
++            this.supportsRemoteDnsDetour = supportsRemoteDnsDetour;
++        }
++
++        public String safeSummary() {
++            String proto = protocol.toUpperCase(Locale.US);
++            if (!server.isEmpty() && serverPort > 0) {
++                String h = server.contains(":") ? "[" + server + "]" : server;
++                return proto + " · " + h + ":" + serverPort;
++            }
++            return proto;
++        }
++    }
++
++    /** Per-profile slot passed into {@link #buildCoreConfig(Map)}. */
++    public static final class ProfileSlot {
++        public final String dirName;
++        public final int listenPort;
++        public final String rawSpec;
++
++        public ProfileSlot(String dirName, int listenPort, String rawSpec) {
++            this.dirName = dirName;
++            this.listenPort = listenPort;
++            this.rawSpec = rawSpec;
++        }
++    }
++
++    private SingBoxConfigBuilder() {}
++
++    /** Sanitizes a Chromium profile directory name into a safe sing-box tag segment. */
++    public static String sanitizeTag(String dirName) {
++        StringBuilder sb = new StringBuilder(dirName.length());
++        for (int i = 0; i < dirName.length(); i++) {
++            char c = dirName.charAt(i);
++            if ((c >= 'a' && c <= 'z')
++                    || (c >= 'A' && c <= 'Z')
++                    || (c >= '0' && c <= '9')
++                    || c == '_'
++                    || c == '-') {
++                sb.append(c);
++            } else {
++                sb.append('_');
++            }
++        }
++        return sb.length() == 0 ? "default" : sb.toString();
++    }
++
++    /** Deterministically allocates a unique loopback port in 19100..19999 for {@code dirName}. */
++    public static int allocatePort(String dirName, Map<String, Integer> existingPorts) {
++        Integer existing = existingPorts.get(dirName);
++        if (existing != null && existing >= PORT_RANGE_START) {
++            return existing;
++        }
++        int baseOffset = Math.floorMod(dirName.hashCode(), PORT_RANGE_SIZE);
++        for (int i = 0; i < PORT_RANGE_SIZE; i++) {
++            int candidate = PORT_RANGE_START + ((baseOffset + i) % PORT_RANGE_SIZE);
++            if (!existingPorts.containsValue(candidate)) {
++                return candidate;
++            }
++        }
++        return PORT_RANGE_START;
++    }
++
++    /** Safe short label for UI badges/subtitles (never exposes credentials or UUIDs). */
++    public static String summarizeLabel(@Nullable String rawSpec) {
++        ParsedOutbound parsed = parseOutbound(rawSpec, "preview");
++        return parsed != null ? parsed.safeSummary() : "";
++    }
++
++    /** Parses a supported proxy URI or raw sing-box outbound JSON object. */
++    public static @Nullable ParsedOutbound parseOutbound(@Nullable String rawSpec, String tag) {
++        if (rawSpec == null) return null;
++        String spec = rawSpec.trim();
++        if (spec.isEmpty()) return null;
++        if (spec.startsWith("{")) {
++            return parseRawOutboundJson(spec, tag);
++        }
++        String lower = spec.toLowerCase(Locale.US);
++        if (lower.startsWith("vless://")) return parseVless(spec, tag);
++        if (lower.startsWith("vmess://")) return parseVmess(spec, tag);
++        if (lower.startsWith("trojan://")) return parseTrojan(spec, tag);
++        if (lower.startsWith("ss://")) return parseShadowsocks(spec, tag);
++        if (lower.startsWith("hysteria2://") || lower.startsWith("hy2://")) {
++            return parseHysteria2(spec, tag);
++        }
++        if (lower.startsWith("tuic://")) return parseTuic(spec, tag);
++        if (lower.startsWith("socks://") || lower.startsWith("socks5://")) {
++            return parseSocks(spec, tag);
++        }
++        if (lower.startsWith("http://") || lower.startsWith("https://")) {
++            return parseHttp(spec, tag);
++        }
++        return null;
++    }
++
++    /** Builds a complete sing-box v1.12 JSON configuration for all active sing-box profiles. */
++    public static @Nullable String buildCoreConfig(Map<String, ProfileSlot> slots) {
++        if (slots.isEmpty()) return null;
++        StringBuilder dnsServers = new StringBuilder();
++        StringBuilder dnsRules = new StringBuilder();
++        StringBuilder inbounds = new StringBuilder();
++        StringBuilder outbounds = new StringBuilder();
++        StringBuilder routeRules = new StringBuilder();
++
++        int validCount = 0;
++        for (ProfileSlot slot : slots.values()) {
++            String safeTag = sanitizeTag(slot.dirName);
++            String inTag = "in-" + safeTag;
++            String outTag = "out-" + safeTag;
++            String dnsTag = "dns-" + safeTag;
++            ParsedOutbound parsed = parseOutbound(slot.rawSpec, outTag);
++            if (parsed == null || slot.listenPort <= 0) continue;
++
++            if (validCount > 0) {
++                inbounds.append(',');
++                outbounds.append(',');
++                routeRules.append(',');
++            }
++            inbounds.append("{\"type\":\"socks\",\"tag\":\"")
++                    .append(esc(inTag))
++                    .append("\",\"listen\":\"127.0.0.1\",\"listen_port\":")
++                    .append(slot.listenPort)
++                    .append('}');
++            outbounds.append(parsed.outboundJson);
++            routeRules.append("{\"inbound\":[\"")
++                    .append(esc(inTag))
++                    .append("\"],\"outbound\":\"")
++                    .append(esc(outTag))
++                    .append("\"}");
++
++            if (parsed.supportsRemoteDnsDetour) {
++                if (dnsServers.length() > 0) dnsServers.append(',');
++                dnsServers.append("{\"tag\":\"")
++                        .append(esc(dnsTag))
++                        .append("\",\"type\":\"https\",\"server\":\"1.1.1.1\",")
++                        .append("\"server_port\":443,\"path\":\"/dns-query\",\"detour\":\"")
++                        .append(esc(outTag))
++                        .append("\"}");
++                if (dnsRules.length() > 0) dnsRules.append(',');
++                dnsRules.append("{\"inbound\":[\"")
++                        .append(esc(inTag))
++                        .append("\"],\"server\":\"")
++                        .append(esc(dnsTag))
++                        .append("\"}");
++            }
++            validCount++;
++        }
++        if (validCount == 0) return null;
++
++        if (dnsServers.length() > 0) dnsServers.append(',');
++        dnsServers.append("{\"tag\":\"dns-local\",\"type\":\"local\"}");
++        outbounds.append(",{\"type\":\"block\",\"tag\":\"block\"}");
++
++        StringBuilder cfg = new StringBuilder(512);
++        cfg.append("{\"log\":{\"disabled\":true},");
++        cfg.append("\"dns\":{\"servers\":[").append(dnsServers).append("],");
++        cfg.append("\"rules\":[").append(dnsRules).append("],");
++        cfg.append("\"final\":\"dns-local\",\"strategy\":\"prefer_ipv4\"},");
++        cfg.append("\"inbounds\":[").append(inbounds).append("],");
++        cfg.append("\"outbounds\":[").append(outbounds).append("],");
++        cfg.append("\"route\":{\"rules\":[").append(routeRules).append("],");
++        cfg.append("\"final\":\"block\",\"default_domain_resolver\":\"dns-local\"}}");
++        return cfg.toString();
++    }
++
++    private static @Nullable ParsedOutbound parseRawOutboundJson(String json, String tag) {
++        if (!json.endsWith("}")) return null;
++        String type = extractJsonString(json, "type");
++        if (type.isEmpty()) return null;
++        String server = extractJsonString(json, "server");
++        int port = extractJsonInt(json, "server_port", 0);
++        // Strip existing "tag":"..." if present, then prepend our profile outbound tag.
++        String stripped = json.replaceFirst("\"tag\"\\s*:\\s*\"[^\"]*\"\\s*,?", "");
++        String inner = stripped.substring(1).trim();
++        String rewritten =
++                inner.equals("}")
++                        ? "{\"tag\":\"" + esc(tag) + "\"}"
++                        : "{\"tag\":\"" + esc(tag) + "\"," + inner;
++        boolean detourOk = !"direct".equalsIgnoreCase(type) && !"block".equalsIgnoreCase(type);
++        return new ParsedOutbound(type, server, port, rewritten, detourOk);
++    }
++
++    private static @Nullable ParsedOutbound parseVless(String uriStr, String tag) {
++        URI uri = parseUri(uriStr);
++        if (uri == null) return null;
++        String uuid = urlDecode(uri.getRawUserInfo());
++        String host = cleanHost(uri.getHost());
++        int port = uri.getPort();
++        if (uuid.isEmpty() || !validHostPort(host, port)) return null;
++        Map<String, String> q = parseQuery(uri.getRawQuery());
++
++        StringBuilder sb = new StringBuilder();
++        sb.append("{\"type\":\"vless\",\"tag\":\"").append(esc(tag)).append('"');
++        sb.append(",\"server\":\"").append(esc(host)).append('"');
++        sb.append(",\"server_port\":").append(port);
++        sb.append(",\"uuid\":\"").append(esc(uuid)).append('"');
++        String flow = q.getOrDefault("flow", "");
++        if (!flow.isEmpty()) sb.append(",\"flow\":\"").append(esc(flow)).append('"');
++        appendTlsIfNeeded(sb, host, q, false);
++        appendTransportIfNeeded(sb, q);
++        sb.append('}');
++        return new ParsedOutbound("vless", host, port, sb.toString(), true);
++    }
++
++    private static @Nullable ParsedOutbound parseVmess(String uriStr, String tag) {
++        String encoded = uriStr.substring("vmess://".length()).trim();
++        int hash = encoded.indexOf('#');
++        if (hash >= 0) encoded = encoded.substring(0, hash);
++        String decoded = decodeBase64Flexible(encoded);
++        if (decoded == null || !decoded.trim().startsWith("{")) return null;
++        String host = cleanHost(extractJsonString(decoded, "add"));
++        int port = extractJsonInt(decoded, "port", 0);
++        if (port <= 0) port = BrowserProfileProxyConfig.parsePort(extractJsonString(decoded, "port"));
++        String uuid = extractJsonString(decoded, "id");
++        if (uuid.isEmpty() || !validHostPort(host, port)) return null;
++        int aid = Math.max(0, extractJsonInt(decoded, "aid", 0));
++        String security = extractJsonString(decoded, "scy");
++        if (security.isEmpty()) security = "auto";
++
++        Map<String, String> q = new LinkedHashMap<>();
++        String tls = extractJsonString(decoded, "tls");
++        if ("tls".equalsIgnoreCase(tls)) q.put("security", "tls");
++        String sni = extractJsonString(decoded, "sni");
++        if (!sni.isEmpty()) q.put("sni", sni);
++        String net = extractJsonString(decoded, "net");
++        if (!net.isEmpty()) q.put("type", net);
++        String path = extractJsonString(decoded, "path");
++        if (!path.isEmpty()) q.put("path", path);
++        String wsHost = extractJsonString(decoded, "host");
++        if (!wsHost.isEmpty()) q.put("host", wsHost);
++
++        StringBuilder sb = new StringBuilder();
++        sb.append("{\"type\":\"vmess\",\"tag\":\"").append(esc(tag)).append('"');
++        sb.append(",\"server\":\"").append(esc(host)).append('"');
++        sb.append(",\"server_port\":").append(port);
++        sb.append(",\"uuid\":\"").append(esc(uuid)).append('"');
++        sb.append(",\"alter_id\":").append(aid);
++        sb.append(",\"security\":\"").append(esc(security)).append('"');
++        appendTlsIfNeeded(sb, host, q, false);
++        appendTransportIfNeeded(sb, q);
++        sb.append('}');
++        return new ParsedOutbound("vmess", host, port, sb.toString(), true);
++    }
++
++    private static @Nullable ParsedOutbound parseTrojan(String uriStr, String tag) {
++        URI uri = parseUri(uriStr);
++        if (uri == null) return null;
++        String password = urlDecode(uri.getRawUserInfo());
++        String host = cleanHost(uri.getHost());
++        int port = uri.getPort();
++        if (password.isEmpty() || !validHostPort(host, port)) return null;
++        Map<String, String> q = parseQuery(uri.getRawQuery());
++
++        StringBuilder sb = new StringBuilder();
++        sb.append("{\"type\":\"trojan\",\"tag\":\"").append(esc(tag)).append('"');
++        sb.append(",\"server\":\"").append(esc(host)).append('"');
++        sb.append(",\"server_port\":").append(port);
++        sb.append(",\"password\":\"").append(esc(password)).append('"');
++        appendTlsIfNeeded(sb, host, q, true);
++        appendTransportIfNeeded(sb, q);
++        sb.append('}');
++        return new ParsedOutbound("trojan", host, port, sb.toString(), true);
++    }
++
++    private static @Nullable ParsedOutbound parseShadowsocks(String uriStr, String tag) {
++        String body = uriStr.substring("ss://".length()).trim();
++        int hash = body.indexOf('#');
++        if (hash >= 0) body = body.substring(0, hash);
++        int queryIdx = body.indexOf('?');
++        if (queryIdx >= 0) body = body.substring(0, queryIdx);
++
++        String userInfo;
++        String hostPort;
++        int at = body.lastIndexOf('@');
++        if (at >= 0) {
++            userInfo = body.substring(0, at);
++            hostPort = body.substring(at + 1);
++            if (!userInfo.contains(":")) {
++                String dec = decodeBase64Flexible(userInfo);
++                if (dec == null) return null;
++                userInfo = dec;
++            } else {
++                userInfo = urlDecode(userInfo);
++            }
++        } else {
++            String dec = decodeBase64Flexible(body);
++            if (dec == null) return null;
++            int decAt = dec.lastIndexOf('@');
++            if (decAt < 0) return null;
++            userInfo = dec.substring(0, decAt);
++            hostPort = dec.substring(decAt + 1);
++        }
++
++        int colon = userInfo.indexOf(':');
++        if (colon <= 0) return null;
++        String method = userInfo.substring(0, colon).trim();
++        String password = userInfo.substring(colon + 1);
++
++        URI hostUri = parseUri("ss://" + hostPort);
++        if (hostUri == null) return null;
++        String host = cleanHost(hostUri.getHost());
++        int port = hostUri.getPort();
++        if (method.isEmpty() || !validHostPort(host, port)) return null;
++
++        String json =
++                "{\"type\":\"shadowsocks\",\"tag\":\""
++                        + esc(tag)
++                        + "\",\"server\":\""
++                        + esc(host)
++                        + "\",\"server_port\":"
++                        + port
++                        + ",\"method\":\""
++                        + esc(method)
++                        + "\",\"password\":\""
++                        + esc(password)
++                        + "\"}";
++        return new ParsedOutbound("shadowsocks", host, port, json, true);
++    }
++
++    private static @Nullable ParsedOutbound parseHysteria2(String uriStr, String tag) {
++        String normalized =
++                uriStr.toLowerCase(Locale.US).startsWith("hy2://")
++                        ? "hysteria2://" + uriStr.substring(6)
++                        : uriStr;
++        URI uri = parseUri(normalized);
++        if (uri == null) return null;
++        String password = urlDecode(uri.getRawUserInfo());
++        String host = cleanHost(uri.getHost());
++        int port = uri.getPort();
++        if (password.isEmpty() || !validHostPort(host, port)) return null;
++        Map<String, String> q = parseQuery(uri.getRawQuery());
++
++        StringBuilder sb = new StringBuilder();
++        sb.append("{\"type\":\"hysteria2\",\"tag\":\"").append(esc(tag)).append('"');
++        sb.append(",\"server\":\"").append(esc(host)).append('"');
++        sb.append(",\"server_port\":").append(port);
++        sb.append(",\"password\":\"").append(esc(password)).append('"');
++        String obfs = q.getOrDefault("obfs", "");
++        String obfsPass = q.getOrDefault("obfs-password", "");
++        if (!obfs.isEmpty()) {
++            sb.append(",\"obfs\":{\"type\":\"")
++                    .append(esc(obfs))
++                    .append("\",\"password\":\"")
++                    .append(esc(obfsPass))
++                    .append("\"}");
++        }
++        appendTlsIfNeeded(sb, host, q, true);
++        sb.append('}');
++        return new ParsedOutbound("hysteria2", host, port, sb.toString(), true);
++    }
++
++    private static @Nullable ParsedOutbound parseTuic(String uriStr, String tag) {
++        URI uri = parseUri(uriStr);
++        if (uri == null) return null;
++        String userInfo = urlDecode(uri.getRawUserInfo());
++        int colon = userInfo.indexOf(':');
++        if (colon <= 0) return null;
++        String uuid = userInfo.substring(0, colon);
++        String password = userInfo.substring(colon + 1);
++        String host = cleanHost(uri.getHost());
++        int port = uri.getPort();
++        if (!validHostPort(host, port)) return null;
++        Map<String, String> q = parseQuery(uri.getRawQuery());
++
++        StringBuilder sb = new StringBuilder();
++        sb.append("{\"type\":\"tuic\",\"tag\":\"").append(esc(tag)).append('"');
++        sb.append(",\"server\":\"").append(esc(host)).append('"');
++        sb.append(",\"server_port\":").append(port);
++        sb.append(",\"uuid\":\"").append(esc(uuid)).append('"');
++        sb.append(",\"password\":\"").append(esc(password)).append('"');
++        String cc = q.getOrDefault("congestion_control", "bbr");
++        sb.append(",\"congestion_control\":\"").append(esc(cc)).append('"');
++        String udpMode = q.getOrDefault("udp_relay_mode", "");
++        if (!udpMode.isEmpty()) {
++            sb.append(",\"udp_relay_mode\":\"").append(esc(udpMode)).append('"');
++        }
++        appendTlsIfNeeded(sb, host, q, true);
++        sb.append('}');
++        return new ParsedOutbound("tuic", host, port, sb.toString(), true);
++    }
++
++    private static @Nullable ParsedOutbound parseSocks(String uriStr, String tag) {
++        URI uri = parseUri(uriStr);
++        if (uri == null) return null;
++        String host = cleanHost(uri.getHost());
++        int port = uri.getPort();
++        if (!validHostPort(host, port)) return null;
++        String[] creds = parseUserPass(uri.getRawUserInfo(), true);
++
++        StringBuilder sb = new StringBuilder();
++        sb.append("{\"type\":\"socks\",\"tag\":\"").append(esc(tag)).append('"');
++        sb.append(",\"server\":\"").append(esc(host)).append('"');
++        sb.append(",\"server_port\":").append(port);
++        sb.append(",\"version\":\"5\"");
++        if (!creds[0].isEmpty()) {
++            sb.append(",\"username\":\"").append(esc(creds[0])).append('"');
++            sb.append(",\"password\":\"").append(esc(creds[1])).append('"');
++        }
++        sb.append('}');
++        return new ParsedOutbound("socks", host, port, sb.toString(), true);
++    }
++
++    private static @Nullable ParsedOutbound parseHttp(String uriStr, String tag) {
++        boolean isHttps = uriStr.toLowerCase(Locale.US).startsWith("https://");
++        URI uri = parseUri(uriStr);
++        if (uri == null) return null;
++        String host = cleanHost(uri.getHost());
++        int port = uri.getPort();
++        if (port <= 0) port = isHttps ? 443 : 80;
++        if (!validHostPort(host, port)) return null;
++        String[] creds = parseUserPass(uri.getRawUserInfo(), false);
++        Map<String, String> q = parseQuery(uri.getRawQuery());
++
++        StringBuilder sb = new StringBuilder();
++        sb.append("{\"type\":\"http\",\"tag\":\"").append(esc(tag)).append('"');
++        sb.append(",\"server\":\"").append(esc(host)).append('"');
++        sb.append(",\"server_port\":").append(port);
++        if (!creds[0].isEmpty()) {
++            sb.append(",\"username\":\"").append(esc(creds[0])).append('"');
++            sb.append(",\"password\":\"").append(esc(creds[1])).append('"');
++        }
++        if (isHttps) appendTlsIfNeeded(sb, host, q, true);
++        sb.append('}');
++        return new ParsedOutbound(isHttps ? "https" : "http", host, port, sb.toString(), true);
++    }
++
++    private static void appendTlsIfNeeded(
++            StringBuilder sb, String defaultHost, Map<String, String> q, boolean defaultEnabled) {
++        String sec = q.getOrDefault("security", "").toLowerCase(Locale.US);
++        boolean isReality = "reality".equals(sec);
++        boolean tlsEnabled =
++                isReality || "tls".equals(sec) || (defaultEnabled && !"none".equals(sec));
++        if (!tlsEnabled) return;
++
++        String sni = q.getOrDefault("sni", "");
++        if (sni.isEmpty()) sni = defaultHost;
++        sb.append(",\"tls\":{\"enabled\":true,\"server_name\":\"").append(esc(sni)).append('"');
++        if ("1".equals(q.get("insecure")) || "1".equals(q.get("allowInsecure"))) {
++            sb.append(",\"insecure\":true");
++        }
++        String alpn = q.getOrDefault("alpn", "");
++        if (!alpn.isEmpty()) {
++            sb.append(",\"alpn\":[");
++            String[] parts = alpn.split(",");
++            for (int i = 0; i < parts.length; i++) {
++                if (i > 0) sb.append(',');
++                sb.append('"').append(esc(parts[i].trim())).append('"');
++            }
++            sb.append(']');
++        }
++        String fp = q.getOrDefault("fp", "");
++        if (!fp.isEmpty()) {
++            sb.append(",\"utls\":{\"enabled\":true,\"fingerprint\":\"").append(esc(fp)).append("\"}");
++        }
++        if (isReality) {
++            sb.append(",\"reality\":{\"enabled\":true,\"public_key\":\"")
++                    .append(esc(q.getOrDefault("pbk", "")))
++                    .append("\",\"short_id\":\"")
++                    .append(esc(q.getOrDefault("sid", "")))
++                    .append("\"}");
++        }
++        sb.append('}');
++    }
++
++    private static void appendTransportIfNeeded(StringBuilder sb, Map<String, String> q) {
++        String t = q.getOrDefault("type", "").toLowerCase(Locale.US);
++        if ("ws".equals(t) || "httpupgrade".equals(t)) {
++            sb.append(",\"transport\":{\"type\":\"").append(esc(t)).append('"');
++            String path = q.getOrDefault("path", "/");
++            sb.append(",\"path\":\"").append(esc(path)).append('"');
++            String host = q.getOrDefault("host", "");
++            if (!host.isEmpty()) {
++                sb.append(",\"headers\":{\"Host\":\"").append(esc(host)).append("\"}");
++            }
++            sb.append('}');
++        } else if ("grpc".equals(t)) {
++            String svc = q.getOrDefault("serviceName", q.getOrDefault("path", ""));
++            sb.append(",\"transport\":{\"type\":\"grpc\",\"service_name\":\"")
++                    .append(esc(svc))
++                    .append("\"}");
++        }
++    }
++
++    private static @Nullable URI parseUri(String raw) {
++        try {
++            return new URI(raw);
++        } catch (Exception e) {
++            return null;
++        }
++    }
++
++    private static String cleanHost(@Nullable String rawHost) {
++        return BrowserProfileProxyConfig.normalizeHost(rawHost);
++    }
++
++    private static boolean validHostPort(String host, int port) {
++        return BrowserProfileProxyConfig.isValidHost(host)
++                && port >= BrowserProfileProxyConfig.MIN_PORT
++                && port <= BrowserProfileProxyConfig.MAX_PORT;
++    }
++
++    private static String[] parseUserPass(@Nullable String rawUserInfo, boolean tryBase64) {
++        if (rawUserInfo == null || rawUserInfo.isEmpty()) return new String[] {"", ""};
++        String info = rawUserInfo;
++        if (tryBase64 && !info.contains(":")) {
++            String dec = decodeBase64Flexible(info);
++            if (dec != null && dec.contains(":")) info = dec;
++        }
++        int colon = info.indexOf(':');
++        if (colon < 0) return new String[] {urlDecode(info), ""};
++        return new String[] {urlDecode(info.substring(0, colon)), urlDecode(info.substring(colon + 1))};
++    }
++
++    private static Map<String, String> parseQuery(@Nullable String rawQuery) {
++        Map<String, String> map = new LinkedHashMap<>();
++        if (rawQuery == null || rawQuery.isEmpty()) return map;
++        for (String pair : rawQuery.split("&")) {
++            if (pair.isEmpty()) continue;
++            int eq = pair.indexOf('=');
++            if (eq < 0) {
++                map.put(urlDecode(pair), "");
++            } else {
++                map.put(urlDecode(pair.substring(0, eq)), urlDecode(pair.substring(eq + 1)));
++            }
++        }
++        return map;
++    }
++
++    private static String urlDecode(@Nullable String s) {
++        if (s == null || s.isEmpty()) return "";
++        try {
++            return URLDecoder.decode(s.replace("+", "%2B"), StandardCharsets.UTF_8.name());
++        } catch (Exception e) {
++            return s;
++        }
++    }
++
++    private static @Nullable String decodeBase64Flexible(String raw) {
++        String s = raw.trim().replace('-', '+').replace('_', '/');
++        while (s.length() % 4 != 0) s += "=";
++        try {
++            return new String(Base64.getDecoder().decode(s), StandardCharsets.UTF_8);
++        } catch (IllegalArgumentException e) {
++            return null;
++        }
++    }
++
++    private static String esc(String s) {
++        StringBuilder sb = new StringBuilder(s.length() + 4);
++        for (int i = 0; i < s.length(); i++) {
++            char c = s.charAt(i);
++            if (c == '\\') sb.append("\\\\");
++            else if (c == '"') sb.append("\\\"");
++            else if (c == '\n') sb.append("\\n");
++            else if (c == '\r') sb.append("\\r");
++            else if (c == '\t') sb.append("\\t");
++            else sb.append(c);
++        }
++        return sb.toString();
++    }
++
++    private static String extractJsonString(String json, String key) {
++        String needle = "\"" + key + "\"";
++        int idx = json.indexOf(needle);
++        if (idx < 0) return "";
++        int colon = json.indexOf(':', idx + needle.length());
++        if (colon < 0) return "";
++        int pos = colon + 1;
++        while (pos < json.length() && Character.isWhitespace(json.charAt(pos))) pos++;
++        if (pos >= json.length() || json.charAt(pos) != '"') return "";
++        pos++;
++        StringBuilder sb = new StringBuilder();
++        while (pos < json.length()) {
++            char c = json.charAt(pos++);
++            if (c == '"') break;
++            if (c == '\\' && pos < json.length()) sb.append(json.charAt(pos++));
++            else sb.append(c);
++        }
++        return sb.toString();
++    }
++
++    private static int extractJsonInt(String json, String key, int defVal) {
++        String needle = "\"" + key + "\"";
++        int idx = json.indexOf(needle);
++        if (idx < 0) return defVal;
++        int colon = json.indexOf(':', idx + needle.length());
++        if (colon < 0) return defVal;
++        int pos = colon + 1;
++        while (pos < json.length() && Character.isWhitespace(json.charAt(pos))) pos++;
++        int end = pos;
++        while (end < json.length()
++                && ((json.charAt(end) >= '0' && json.charAt(end) <= '9')
++                        || (end == pos && json.charAt(end) == '-'))) {
++            end++;
++        }
++        if (end == pos) return defVal;
++        try {
++            return Integer.parseInt(json.substring(pos, end));
++        } catch (NumberFormatException e) {
++            return defVal;
++        }
++    }
++}

@@ -75,10 +75,19 @@ Kiểm chứng trực tiếp trên cây Chromium 159 tại WSL2 xác nhận **pr
   - **Lý do:** Mỗi `box.Box` Go runtime giữ goroutine/DNS cache/router riêng; chạy N instance tiêu tốn N×RAM (~25–40 MB/instance) và dễ tranh port/file descriptor. Với 1 instance duy nhất dùng `route.rules: [{ "inbound": ["in-profile-1"], "outbound": "out-profile-1" }, ...]`, RAM chỉ tăng ~20–35 MB cố định bất kể số profile, reload mượt khi thêm/sửa profile, và tái dùng **nguyên vẹn** lớp per-profile proxy `socks5://127.0.0.1:<port>` của Pha 1!
 - **Chiến lược gán cổng:** Gán dải cổng tĩnh cục bộ trong app (ví dụ `127.0.0.1:19100 + slot`) hoặc ép `127.0.0.1:0` rồi đồng bộ cổng thực tế vào `ProfileManager.setBrowserProfileProxy(dirName, SOCKS5, "127.0.0.1", port)` mỗi lần `libbox` khởi động.
 
-### 3.2. Build `libbox.aar` (gomobile) trên WSL2
-- Biên dịch bằng Go 1.23+ + `gomobile bind -target=android/arm64` (chỉ ABI `arm64-v8a` khớp APK hiện tại) từ tag ổn định `sagernet/sing-box` với build tags tối giản: `-tags "with_quic,with_utls,with_reality_server,with_clash_api"` (tắt `with_gvisor`, `with_lwip`, `with_tun` vì không dùng `VpnService`!).
-- **Tác động dung lượng APK:** Bỏ TUN/gVisor giúp `libgojni.so` (arm64, stripped) chỉ còn khoảng **~14–18 MB** (tăng ~5% so với APK 324 MB hiện tại).
-- Nhúng qua `android_aar_prebuilt` trong `third_party/singbox/` của cây build (hoặc giải nén `classes.jar` + `jni/arm64-v8a/libgojni.so` vào GN target phụ thuộc `chrome_public_apk`).
+### 3.2. Build `libbox.aar` (gomobile) trên WSL2 — Đã triển khai thực tế
+- **Nguồn & phiên bản ghim:** `github.com/sagernet/sing-box v1.12.22` qua lớp vỏ tối giản không `VpnService` tại `singbox/libbox/libbox.go` (`Start`, `Stop`, `IsRunning`, `CheckConfig`, `Version`) và script tái tạo `scripts/build-libbox.sh`.
+- **Build tags:** `-tags "with_quic,with_utls,with_clash_api"` (trong v1.12.22, Reality đã gộp vào `with_utls`; bỏ hoàn toàn `with_gvisor`, `with_lwip`, `with_tun`).
+- **Tương thích Android 15–17 (16 KB page size):** biên dịch với `CGO_LDFLAGS="-Wl,-z,max-page-size=16384"`, `-trimpath`, `-ldflags="-s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=1.12.22"`, strip bằng `llvm-strip`. Kiểm chứng `readelf -l -W`: cả 4 phân đoạn `LOAD` đều căn `0x4000`.
+- **Artifacts arm64 tạo bởi `scripts/build-libbox.sh` (không commit file nhị phân nặng vào git; `build-local.sh` tự chạy nếu thiếu):**
+  - `libbox.aar`: 6.9 MB (SHA-256 `8a60ba096fa3c3e9eebb60e1b81849913c1e86e7c34ddba9146f0d03b6e2b182`)
+  - `libbox_classes.jar`: 9.8 KB (SHA-256 `f2adb951e69b950a13909ad733b04d15ff1b102d786622b600fe3ebae77b3257`)
+  - `jni/arm64-v8a/libgojni.so`: **18.8 MB** (19.678.528 B, SHA-256 `204aa8d8713851b5386146f56e6e196a3c45a0de490dc10dd07bcbab5ce70b92`)
+- **Tích hợp APK (`patches/0016..0019`):** `third_party/singbox/BUILD.gn` (`android_java_prebuilt("libbox_java")` + `copy("libgojni")`), `chrome_public_apk_tmpl.gni` (`loadable_modules += ["$root_out_dir/libgojni.so"]`), `proguard/main.flags` (`-keep class go.**` & `libbox.**`). Dung lượng APK tăng **+20 MB** (324 MB → 344 MB, nằm gọn trong mục tiêu 15–25 MB).
+- **Lệnh build lại `libbox` trên WSL2:**
+  ```bash
+  LIBBOX_OUT_DIR="$PWD/chromium/src/third_party/singbox" ./scripts/build-libbox.sh
+  ```
 
 ### 3.3. Config Import, Outbound per-profile, DNS & Kill Switch
 - **Import URI/JSON theo profile:** Parser hỗ trợ link phổ biến (`vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://`, `tuic://`, `socks://`, `http://`) + raw outbound JSON, sinh tự động outbound tag `out-<profileDir>` và rule route theo `inbound: ["in-<profileDir>"]`.
