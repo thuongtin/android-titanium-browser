@@ -1,34 +1,75 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Titanium Builder <builder@titanium.local>
-Date: Sun, 20 Dec 2026 14:35:00 +0700
+Date: Sun, 20 Dec 2026 21:45:00 +0700
 Subject: [PATCH] Wire per-profile fingerprint registry, UA/Client Hints, Accept-Language, and PrefWatcher
 
 ---
-diff --git a/chrome/browser/net/profile_network_context_service.h b/chrome/browser/net/profile_network_context_service.h
---- a/chrome/browser/net/profile_network_context_service.h
-+++ b/chrome/browser/net/profile_network_context_service.h
-@@ -92,6 +92,9 @@
-   // enterprise policies, and any user-added certificates if present.
-   void UpdateAdditionalCertificates();
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 5bdf6dd..10ae67a 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -173,6 +173,7 @@
+ #include "chrome/browser/profiles/profile.h"
+ #if BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/profiles/profile_proxy_auth_registry.h"
++#include "chrome/browser/profiles/profile_fingerprint_registry.h"
+ #endif
+ #include "chrome/browser/profiles/profile_io_data.h"
+ #include "chrome/browser/profiles/profile_manager.h"
+@@ -8154,6 +8155,36 @@ blink::UserAgentMetadata ChromeContentBrowserClient::GetUserAgentMetadata() {
+   return embedder_support::GetUserAgentMetadata();
+ }
  
-+  // Forwards Accept-Language updates to loaded StoragePartitions.
-+  void UpdateAcceptLanguage();
++std::string ChromeContentBrowserClient::GetUserAgentForBrowserContext(
++    content::BrowserContext* browser_context) {
++#if BUILDFLAG(IS_ANDROID)
++  if (Profile* profile = Profile::FromBrowserContext(browser_context)) {
++    if (auto fp = titanium::ProfileFingerprintRegistry::GetInstance().Get(
++            profile->GetBaseName().AsUTF8Unsafe());
++        fp.has_value() && fp->enabled && !fp->user_agent.empty()) {
++      return fp->user_agent;
++    }
++  }
++#endif
++  return GetUserAgent();
++}
 +
-   struct CertificatePoliciesForView {
-     CertificatePoliciesForView();
-     ~CertificatePoliciesForView();
-@@ -165,9 +168,7 @@
-   // Checks |quic_allowed_|, and disables QUIC if needed.
-   void DisableQuicIfNotAllowed();
- 
--  // Forwards changes to |pref_accept_language_| to the NetworkContext, after
--  // formatting them as appropriate.
--  void UpdateAcceptLanguage();
++blink::UserAgentMetadata
++ChromeContentBrowserClient::GetUserAgentMetadataForBrowserContext(
++    content::BrowserContext* browser_context) {
++  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M163);
++#if BUILDFLAG(IS_ANDROID)
++  if (Profile* profile = Profile::FromBrowserContext(browser_context)) {
++    if (auto fp = titanium::ProfileFingerprintRegistry::GetInstance().Get(
++            profile->GetBaseName().AsUTF8Unsafe());
++        fp.has_value() && fp->enabled && !fp->user_agent.empty()) {
++      return titanium::ProfileFingerprintRegistry::BuildUserAgentMetadata(*fp);
++    }
++  }
++#endif
++  return GetUserAgentMetadata();
++}
 +
+ std::optional<gfx::ImageSkia> ChromeContentBrowserClient::GetProductLogo() {
+   // This icon is available on Android, but adds 19KiB to the APK. Since it
+   // isn't used on Android we exclude it to avoid bloat.
+diff --git a/chrome/browser/chrome_content_browser_client.h b/chrome/browser/chrome_content_browser_client.h
+index d5c5ea5..0f63f21 100644
+--- a/chrome/browser/chrome_content_browser_client.h
++++ b/chrome/browser/chrome_content_browser_client.h
+@@ -898,6 +898,10 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
+   std::string GetProduct() override;
+   std::string GetUserAgent() override;
+   blink::UserAgentMetadata GetUserAgentMetadata() override;
++  std::string GetUserAgentForBrowserContext(
++      content::BrowserContext* browser_context) override;
++  blink::UserAgentMetadata GetUserAgentMetadataForBrowserContext(
++      content::BrowserContext* browser_context) override;
  
-   // Computes appropriate value of Accept-Language header based on
-   // |pref_accept_language_|
+   std::optional<gfx::ImageSkia> GetProductLogo() override;
+ 
 diff --git a/chrome/browser/net/profile_network_context_service.cc b/chrome/browser/net/profile_network_context_service.cc
+index 00af603..090e0a9 100644
 --- a/chrome/browser/net/profile_network_context_service.cc
 +++ b/chrome/browser/net/profile_network_context_service.cc
 @@ -40,6 +40,7 @@
@@ -39,7 +80,7 @@ diff --git a/chrome/browser/net/profile_network_context_service.cc b/chrome/brow
  #include "chrome/browser/signin/signin_util.h"
  #include "chrome/browser/ssl/sct_reporting_service.h"
  #include "chrome/browser/ssl/sct_reporting_service_factory.h"
-@@ -718,6 +719,14 @@
+@@ -718,6 +719,14 @@ void ProfileNetworkContextService::OnThirdPartyCookieBlockingChanged(
  }
  
  std::string ProfileNetworkContextService::ComputeAcceptLanguage() const {
@@ -54,10 +95,36 @@ diff --git a/chrome/browser/net/profile_network_context_service.cc b/chrome/brow
    return ComputeAcceptLanguageFromPref(language::GetLanguagesWithMaxCount(
        profile_->IsOffTheRecord()
            ? language::GetIncognitoLanguageList(pref_accept_language_.GetValue())
+diff --git a/chrome/browser/net/profile_network_context_service.h b/chrome/browser/net/profile_network_context_service.h
+index 2145297..6a32234 100644
+--- a/chrome/browser/net/profile_network_context_service.h
++++ b/chrome/browser/net/profile_network_context_service.h
+@@ -92,6 +92,9 @@ class ProfileNetworkContextService
+   // enterprise policies, and any user-added certificates if present.
+   void UpdateAdditionalCertificates();
+ 
++  // Forwards Accept-Language updates to loaded StoragePartitions.
++  void UpdateAcceptLanguage();
++
+   struct CertificatePoliciesForView {
+     CertificatePoliciesForView();
+     ~CertificatePoliciesForView();
+@@ -165,9 +168,7 @@ class ProfileNetworkContextService
+   // Checks |quic_allowed_|, and disables QUIC if needed.
+   void DisableQuicIfNotAllowed();
+ 
+-  // Forwards changes to |pref_accept_language_| to the NetworkContext, after
+-  // formatting them as appropriate.
+-  void UpdateAcceptLanguage();
++
+ 
+   // Computes appropriate value of Accept-Language header based on
+   // |pref_accept_language_|
 diff --git a/chrome/browser/profiles/BUILD.gn b/chrome/browser/profiles/BUILD.gn
+index 8a59d1c..e7cc6a1 100644
 --- a/chrome/browser/profiles/BUILD.gn
 +++ b/chrome/browser/profiles/BUILD.gn
-@@ -170,6 +170,8 @@
+@@ -170,6 +170,8 @@ source_set("misc") {
        "profile_manager_android.cc",
        "profile_proxy_auth_registry.cc",
        "profile_proxy_auth_registry.h",
@@ -66,82 +133,9 @@ diff --git a/chrome/browser/profiles/BUILD.gn b/chrome/browser/profiles/BUILD.gn
      ]
      deps += [
        "//chrome/browser/android:profile_key_startup_accessor",
-diff --git a/chrome/browser/profiles/profile_fingerprint_registry.h b/chrome/browser/profiles/profile_fingerprint_registry.h
-new file mode 100644
---- /dev/null
-+++ b/chrome/browser/profiles/profile_fingerprint_registry.h
-@@ -0,0 +1,69 @@
-+// Copyright 2026 The Chromium Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
-+#ifndef CHROME_BROWSER_PROFILES_PROFILE_FINGERPRINT_REGISTRY_H_
-+#define CHROME_BROWSER_PROFILES_PROFILE_FINGERPRINT_REGISTRY_H_
-+
-+#include <cstdint>
-+#include <map>
-+#include <optional>
-+#include <string>
-+
-+#include "base/no_destructor.h"
-+#include "base/synchronization/lock.h"
-+#include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
-+
-+namespace titanium {
-+
-+struct ProfileFingerprintConfig {
-+  bool enabled = false;
-+  std::string seed;
-+  std::string timezone;
-+  std::string accept_languages;
-+  std::string user_agent;
-+  std::string platform_version;
-+  std::string model;
-+  uint32_t hardware_concurrency = 0;
-+  float device_memory = 0.0f;
-+  int32_t screen_width = 0;
-+  int32_t screen_height = 0;
-+  std::string webgl_vendor;
-+  std::string webgl_renderer;
-+
-+  ProfileFingerprintConfig();
-+  ProfileFingerprintConfig(const ProfileFingerprintConfig&);
-+  ProfileFingerprintConfig(ProfileFingerprintConfig&&);
-+  ~ProfileFingerprintConfig();
-+  ProfileFingerprintConfig& operator=(const ProfileFingerprintConfig&);
-+  ProfileFingerprintConfig& operator=(ProfileFingerprintConfig&&);
-+};
-+
-+// Thread-safe browser-process registry mapping profile directory name
-+// (e.g. "Default", "Profile 1") to its active deterministic fingerprint config.
-+class ProfileFingerprintRegistry {
-+ public:
-+  static ProfileFingerprintRegistry& GetInstance();
-+
-+  void Set(const std::string& profile_dir, ProfileFingerprintConfig config);
-+  void Clear(const std::string& profile_dir);
-+  std::optional<ProfileFingerprintConfig> Get(
-+      const std::string& profile_dir) const;
-+
-+  static blink::UserAgentMetadata BuildUserAgentMetadata(
-+      const ProfileFingerprintConfig& config);
-+  static blink::UserAgentOverride BuildUserAgentOverride(
-+      const ProfileFingerprintConfig& config);
-+
-+ private:
-+  friend class base::NoDestructor<ProfileFingerprintRegistry>;
-+  ProfileFingerprintRegistry();
-+  ~ProfileFingerprintRegistry();
-+
-+  mutable base::Lock lock_;
-+  std::map<std::string, ProfileFingerprintConfig> entries_ GUARDED_BY(lock_);
-+};
-+
-+}  // namespace titanium
-+
-+#endif  // CHROME_BROWSER_PROFILES_PROFILE_FINGERPRINT_REGISTRY_H_
 diff --git a/chrome/browser/profiles/profile_fingerprint_registry.cc b/chrome/browser/profiles/profile_fingerprint_registry.cc
 new file mode 100644
+index 0000000..8a398d4
 --- /dev/null
 +++ b/chrome/browser/profiles/profile_fingerprint_registry.cc
 @@ -0,0 +1,103 @@
@@ -248,21 +242,96 @@ new file mode 100644
 +}
 +
 +}  // namespace titanium
+diff --git a/chrome/browser/profiles/profile_fingerprint_registry.h b/chrome/browser/profiles/profile_fingerprint_registry.h
+new file mode 100644
+index 0000000..4c1c2f5
+--- /dev/null
++++ b/chrome/browser/profiles/profile_fingerprint_registry.h
+@@ -0,0 +1,69 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_PROFILES_PROFILE_FINGERPRINT_REGISTRY_H_
++#define CHROME_BROWSER_PROFILES_PROFILE_FINGERPRINT_REGISTRY_H_
++
++#include <cstdint>
++#include <map>
++#include <optional>
++#include <string>
++
++#include "base/no_destructor.h"
++#include "base/synchronization/lock.h"
++#include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
++
++namespace titanium {
++
++struct ProfileFingerprintConfig {
++  bool enabled = false;
++  std::string seed;
++  std::string timezone;
++  std::string accept_languages;
++  std::string user_agent;
++  std::string platform_version;
++  std::string model;
++  uint32_t hardware_concurrency = 0;
++  float device_memory = 0.0f;
++  int32_t screen_width = 0;
++  int32_t screen_height = 0;
++  std::string webgl_vendor;
++  std::string webgl_renderer;
++
++  ProfileFingerprintConfig();
++  ProfileFingerprintConfig(const ProfileFingerprintConfig&);
++  ProfileFingerprintConfig(ProfileFingerprintConfig&&);
++  ~ProfileFingerprintConfig();
++  ProfileFingerprintConfig& operator=(const ProfileFingerprintConfig&);
++  ProfileFingerprintConfig& operator=(ProfileFingerprintConfig&&);
++};
++
++// Thread-safe browser-process registry mapping profile directory name
++// (e.g. "Default", "Profile 1") to its active deterministic fingerprint config.
++class ProfileFingerprintRegistry {
++ public:
++  static ProfileFingerprintRegistry& GetInstance();
++
++  void Set(const std::string& profile_dir, ProfileFingerprintConfig config);
++  void Clear(const std::string& profile_dir);
++  std::optional<ProfileFingerprintConfig> Get(
++      const std::string& profile_dir) const;
++
++  static blink::UserAgentMetadata BuildUserAgentMetadata(
++      const ProfileFingerprintConfig& config);
++  static blink::UserAgentOverride BuildUserAgentOverride(
++      const ProfileFingerprintConfig& config);
++
++ private:
++  friend class base::NoDestructor<ProfileFingerprintRegistry>;
++  ProfileFingerprintRegistry();
++  ~ProfileFingerprintRegistry();
++
++  mutable base::Lock lock_;
++  std::map<std::string, ProfileFingerprintConfig> entries_ GUARDED_BY(lock_);
++};
++
++}  // namespace titanium
++
++#endif  // CHROME_BROWSER_PROFILES_PROFILE_FINGERPRINT_REGISTRY_H_
 diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
+index 86b2cde..06ef3a8 100644
 --- a/chrome/browser/profiles/profile_manager_android.cc
 +++ b/chrome/browser/profiles/profile_manager_android.cc
-@@ -24,6 +24,10 @@
+@@ -24,6 +24,9 @@
  #include "chrome/browser/profiles/profile_attributes_storage.h"
  #include "chrome/browser/profiles/profile_destroyer.h"
  #include "chrome/browser/profiles/profile_proxy_auth_registry.h"
 +#include "chrome/browser/profiles/profile_fingerprint_registry.h"
 +#include "chrome/browser/net/profile_network_context_service.h"
 +#include "chrome/browser/net/profile_network_context_service_factory.h"
-+#include "chrome/browser/ui/prefs/pref_watcher.h"
+ #include "chrome/browser/ui/prefs/pref_watcher.h"
  #include "chrome/common/chrome_constants.h"
  #include "chrome/common/pref_names.h"
- #include "components/prefs/pref_service.h"
-@@ -118,6 +122,8 @@
+@@ -119,6 +122,8 @@ void ProfileManagerAndroid::OnProfileAdded(Profile* profile) {
    if (profile && !profile->IsOffTheRecord()) {
      Java_ProfileManager_syncProfileProxyForDirectory(
          env, profile->GetBaseName().AsUTF8Unsafe());
@@ -271,10 +340,11 @@ diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser
    }
  }
  
-@@ -365,6 +371,74 @@
+@@ -393,6 +398,74 @@ static void JNI_ProfileManager_ApplyBrowserProfileProxy(
+   }
  }
  
- // static
++// static
 +static void JNI_ProfileManager_ApplyBrowserProfileFingerprint(
 +    JNIEnv* env,
 +    const std::string& dir_name,
@@ -342,32 +412,30 @@ diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser
 +  }
 +}
 +
-+// static
+ // static
  static jboolean JNI_ProfileManager_DeleteBrowserProfile(
      JNIEnv* env,
-     const std::string& dir_name) {
-@@ -392,6 +466,7 @@
-   }
+@@ -422,6 +495,7 @@ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
    storage.RemoveProfile(target_path);
    titanium::ProfileProxyAuthRegistry::GetInstance().Clear(dir_name);
+   titanium::ProfileProxyAuthRegistry::GetInstance().SetProxyEnabled(dir_name, false);
 +  titanium::ProfileFingerprintRegistry::GetInstance().Clear(dir_name);
    if (g_browser_process->local_state()) {
      g_browser_process->local_state()->CommitPendingWrite();
    }
 diff --git a/chrome/browser/renderer_preferences_util.cc b/chrome/browser/renderer_preferences_util.cc
+index e1cd773..590c514 100644
 --- a/chrome/browser/renderer_preferences_util.cc
 +++ b/chrome/browser/renderer_preferences_util.cc
-@@ -19,7 +19,9 @@
- #if BUILDFLAG(IS_CHROMEOS)
- #include "chrome/browser/ash/login/demo_mode/demo_session.h"
+@@ -24,6 +24,7 @@
+ #if BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/profiles/profile_proxy_auth_registry.h"
  #endif
-+#include "base/files/file_path.h"
- #include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_fingerprint_registry.h"
  #include "chrome/common/pref_names.h"
  #include "components/autofill/core/common/autofill_prefs.h"
  #include "components/language/core/browser/language_prefs.h"
-@@ -249,6 +251,39 @@
+@@ -260,6 +261,39 @@ void UpdateFromSystemSettings(blink::RendererPreferences* prefs,
    prefs->view_source_line_wrap_enabled =
        pref_service->GetBoolean(prefs::kViewSourceLineWrappingEnabled);
  
@@ -407,188 +475,11 @@ diff --git a/chrome/browser/renderer_preferences_util.cc b/chrome/browser/render
  #if BUILDFLAG(IS_LINUX)
    // Check the session type from the environment variable (XDG_SESSION_TYPE)
    // instead of the Ozone platform, because XWayland sessions still require
-diff --git a/chrome/browser/ui/prefs/pref_watcher.h b/chrome/browser/ui/prefs/pref_watcher.h
---- a/chrome/browser/ui/prefs/pref_watcher.h
-+++ b/chrome/browser/ui/prefs/pref_watcher.h
-@@ -33,6 +33,7 @@
-   void UnregisterHelper(PrefsTabHelper* helper);
-   void RegisterRendererPreferenceWatcher(
-       mojo::PendingRemote<blink::mojom::RendererPreferenceWatcher> watcher);
-+  void UpdateRendererPreferences();
- 
-  private:
-   // KeyedService overrides:
-@@ -41,7 +42,6 @@
-   // ui::NativeThemeObserver:
-   void OnNativeThemeUpdated(ui::NativeTheme* observed_theme) override;
- 
--  void UpdateRendererPreferences();
-   void OnWebPrefChanged(const std::string& pref_name);
-   void OnLiveCaptionEnabledPrefChanged(const std::string& pref_name);
- 
-diff --git a/content/public/browser/content_browser_client.h b/content/public/browser/content_browser_client.h
---- a/content/public/browser/content_browser_client.h
-+++ b/content/public/browser/content_browser_client.h
-@@ -2606,6 +2606,12 @@
-   // Returns user agent metadata. Content may cache this value.
-   virtual blink::UserAgentMetadata GetUserAgentMetadata();
- 
-+  // Per-BrowserContext User-Agent and Client Hints metadata hooks.
-+  virtual std::string GetUserAgentForBrowserContext(
-+      BrowserContext* browser_context);
-+  virtual blink::UserAgentMetadata GetUserAgentMetadataForBrowserContext(
-+      BrowserContext* browser_context);
-+
-   // Returns a 256x256 transparent background image of the product logo, i.e.
-   // the browser icon, if available.
-   virtual std::optional<gfx::ImageSkia> GetProductLogo();
-diff --git a/content/public/browser/content_browser_client.cc b/content/public/browser/content_browser_client.cc
---- a/content/public/browser/content_browser_client.cc
-+++ b/content/public/browser/content_browser_client.cc
-@@ -1488,6 +1488,17 @@
-   return blink::UserAgentMetadata();
- }
- 
-+std::string ContentBrowserClient::GetUserAgentForBrowserContext(
-+    BrowserContext* browser_context) {
-+  return GetUserAgent();
-+}
-+
-+blink::UserAgentMetadata
-+ContentBrowserClient::GetUserAgentMetadataForBrowserContext(
-+    BrowserContext* browser_context) {
-+  return GetUserAgentMetadata();
-+}
-+
- std::optional<gfx::ImageSkia> ContentBrowserClient::GetProductLogo() {
-   return std::nullopt;
- }
-diff --git a/chrome/browser/chrome_content_browser_client.h b/chrome/browser/chrome_content_browser_client.h
---- a/chrome/browser/chrome_content_browser_client.h
-+++ b/chrome/browser/chrome_content_browser_client.h
-@@ -898,6 +898,10 @@
-   std::string GetProduct() override;
-   std::string GetUserAgent() override;
-   blink::UserAgentMetadata GetUserAgentMetadata() override;
-+  std::string GetUserAgentForBrowserContext(
-+      content::BrowserContext* browser_context) override;
-+  blink::UserAgentMetadata GetUserAgentMetadataForBrowserContext(
-+      content::BrowserContext* browser_context) override;
- 
-   std::optional<gfx::ImageSkia> GetProductLogo() override;
- 
-diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
---- a/chrome/browser/chrome_content_browser_client.cc
-+++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -173,6 +173,7 @@
- #include "chrome/browser/profiles/profile.h"
- #if BUILDFLAG(IS_ANDROID)
- #include "chrome/browser/profiles/profile_proxy_auth_registry.h"
-+#include "chrome/browser/profiles/profile_fingerprint_registry.h"
- #endif
- #include "chrome/browser/profiles/profile_io_data.h"
- #include "chrome/browser/profiles/profile_manager.h"
-@@ -7620,7 +7621,7 @@
-       auto delegate =
-           titanium::ProfileProxyAuthRegistry::GetInstance()
-               .CreateLoginDelegateIfMatched(
--                  dir_name, auth_info, std::move(auth_required_callback));
-+                  dir_name, auth_info, &auth_required_callback);
-       if (delegate) {
-         return delegate;
-       }
-@@ -8154,6 +8155,36 @@
-   return embedder_support::GetUserAgentMetadata();
- }
- 
-+std::string ChromeContentBrowserClient::GetUserAgentForBrowserContext(
-+    content::BrowserContext* browser_context) {
-+#if BUILDFLAG(IS_ANDROID)
-+  if (Profile* profile = Profile::FromBrowserContext(browser_context)) {
-+    if (auto fp = titanium::ProfileFingerprintRegistry::GetInstance().Get(
-+            profile->GetBaseName().AsUTF8Unsafe());
-+        fp.has_value() && fp->enabled && !fp->user_agent.empty()) {
-+      return fp->user_agent;
-+    }
-+  }
-+#endif
-+  return GetUserAgent();
-+}
-+
-+blink::UserAgentMetadata
-+ChromeContentBrowserClient::GetUserAgentMetadataForBrowserContext(
-+    content::BrowserContext* browser_context) {
-+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M163);
-+#if BUILDFLAG(IS_ANDROID)
-+  if (Profile* profile = Profile::FromBrowserContext(browser_context)) {
-+    if (auto fp = titanium::ProfileFingerprintRegistry::GetInstance().Get(
-+            profile->GetBaseName().AsUTF8Unsafe());
-+        fp.has_value() && fp->enabled && !fp->user_agent.empty()) {
-+      return titanium::ProfileFingerprintRegistry::BuildUserAgentMetadata(*fp);
-+    }
-+  }
-+#endif
-+  return GetUserAgentMetadata();
-+}
-+
- std::optional<gfx::ImageSkia> ChromeContentBrowserClient::GetProductLogo() {
-   // This icon is available on Android, but adds 19KiB to the APK. Since it
-   // isn't used on Android we exclude it to avoid bloat.
-diff --git a/content/browser/renderer_host/navigation_request.cc b/content/browser/renderer_host/navigation_request.cc
---- a/content/browser/renderer_host/navigation_request.cc
-+++ b/content/browser/renderer_host/navigation_request.cc
-@@ -375,7 +375,8 @@
- // Computes the value that should be set for the User-Agent header, if
- // `user_agent_override` is non-empty, `user_agent_override` is returned as the
- // header value.
--std::string ComputeUserAgentValue(const std::string& user_agent_override) {
-+std::string ComputeUserAgentValue(const std::string& user_agent_override,
-+                                  BrowserContext* browser_context = nullptr) {
-   if (!user_agent_override.empty()) {
-     base::UmaHistogramEnumeration("Navigation.UserAgentStringType",
-                                   UserAgentStringType::kOverriden);
-@@ -389,6 +390,10 @@
-           ? UserAgentStringType::kReducedVersion
-           : UserAgentStringType::kFullVersion);
- 
-+  if (browser_context) {
-+    return GetContentClient()->browser()->GetUserAgentForBrowserContext(
-+        browser_context);
-+  }
-   return GetContentClient()->browser()->GetUserAgent();
- }
- 
-@@ -462,7 +467,7 @@
-   headers->SetHeaderIfMissing("Upgrade-Insecure-Requests", "1");
- 
-   headers->SetHeaderIfMissing(net::HttpRequestHeaders::kUserAgent,
--                              ComputeUserAgentValue(user_agent_override));
-+                              ComputeUserAgentValue(user_agent_override, browser_context));
- 
-   if (!render_prefs.enable_referrers) {
-     *referrer =
-@@ -7020,7 +7025,7 @@
-     if (!devtools_user_agent_override_) {
-       headers_update_params.modified_headers.SetHeader(
-           net::HttpRequestHeaders::kUserAgent,
--          ComputeUserAgentValue(GetUserAgentOverride()));
-+          ComputeUserAgentValue(GetUserAgentOverride(), GetNavigationController()->GetBrowserContext()));
-     }
-   }
- 
-@@ -11619,7 +11624,7 @@
-         common_params_->url);
-   }
-   headers.SetHeader(net::HttpRequestHeaders::kUserAgent,
--                    ComputeUserAgentValue(GetUserAgentOverride()));
-+                    ComputeUserAgentValue(GetUserAgentOverride(), GetNavigationController()->GetBrowserContext()));
-   begin_params_->headers = headers.ToString();
-   // |request_headers_| comes from |begin_params_|. Clear |request_headers_| now
-   // so that if |request_headers_| are needed, they will be updated.
 diff --git a/content/browser/client_hints/client_hints.cc b/content/browser/client_hints/client_hints.cc
+index 4c0a8d8..b66d651 100644
 --- a/content/browser/client_hints/client_hints.cc
 +++ b/content/browser/client_hints/client_hints.cc
-@@ -709,8 +709,21 @@
+@@ -709,8 +709,21 @@ void UpdateNavigationRequestClientUaHeadersImpl(
    }
  
    if (!disable_due_to_custom_ua) {
@@ -612,10 +503,63 @@ diff --git a/content/browser/client_hints/client_hints.cc b/content/browser/clie
  
      // The `Sec-CH-UA` client hint is attached to all outgoing requests. This is
      // (intentionally) different than other client hints.
+diff --git a/content/browser/renderer_host/navigation_request.cc b/content/browser/renderer_host/navigation_request.cc
+index 9be8534..10b2953 100644
+--- a/content/browser/renderer_host/navigation_request.cc
++++ b/content/browser/renderer_host/navigation_request.cc
+@@ -375,7 +375,8 @@ bool NeedsHTTPOrigin(const std::string& method) {
+ // Computes the value that should be set for the User-Agent header, if
+ // `user_agent_override` is non-empty, `user_agent_override` is returned as the
+ // header value.
+-std::string ComputeUserAgentValue(const std::string& user_agent_override) {
++std::string ComputeUserAgentValue(const std::string& user_agent_override,
++                                  BrowserContext* browser_context = nullptr) {
+   if (!user_agent_override.empty()) {
+     base::UmaHistogramEnumeration("Navigation.UserAgentStringType",
+                                   UserAgentStringType::kOverriden);
+@@ -389,6 +390,10 @@ std::string ComputeUserAgentValue(const std::string& user_agent_override) {
+           ? UserAgentStringType::kReducedVersion
+           : UserAgentStringType::kFullVersion);
+ 
++  if (browser_context) {
++    return GetContentClient()->browser()->GetUserAgentForBrowserContext(
++        browser_context);
++  }
+   return GetContentClient()->browser()->GetUserAgent();
+ }
+ 
+@@ -462,7 +467,7 @@ void AddAdditionalRequestHeaders(
+   headers->SetHeaderIfMissing("Upgrade-Insecure-Requests", "1");
+ 
+   headers->SetHeaderIfMissing(net::HttpRequestHeaders::kUserAgent,
+-                              ComputeUserAgentValue(user_agent_override));
++                              ComputeUserAgentValue(user_agent_override, browser_context));
+ 
+   if (!render_prefs.enable_referrers) {
+     *referrer =
+@@ -7020,7 +7025,7 @@ void NavigationRequest::OnRedirectChecksComplete(
+     if (!devtools_user_agent_override_) {
+       headers_update_params.modified_headers.SetHeader(
+           net::HttpRequestHeaders::kUserAgent,
+-          ComputeUserAgentValue(GetUserAgentOverride()));
++          ComputeUserAgentValue(GetUserAgentOverride(), GetNavigationController()->GetBrowserContext()));
+     }
+   }
+ 
+@@ -11619,7 +11624,7 @@ void NavigationRequest::SetIsOverridingUserAgent(bool override_ua) {
+         common_params_->url);
+   }
+   headers.SetHeader(net::HttpRequestHeaders::kUserAgent,
+-                    ComputeUserAgentValue(GetUserAgentOverride()));
++                    ComputeUserAgentValue(GetUserAgentOverride(), GetNavigationController()->GetBrowserContext()));
+   begin_params_->headers = headers.ToString();
+   // |request_headers_| comes from |begin_params_|. Clear |request_headers_| now
+   // so that if |request_headers_| are needed, they will be updated.
 diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
+index 4b4c8cd..d5c500b 100644
 --- a/content/browser/renderer_host/render_process_host_impl.cc
 +++ b/content/browser/renderer_host/render_process_host_impl.cc
-@@ -2087,8 +2087,10 @@
+@@ -2087,8 +2087,10 @@ bool RenderProcessHostImpl::Init() {
    TRACE_EVENT("navigation", "RenderProcessHostImpl::Init",
                perfetto::Flow::Global(trace_id));
    GetRendererInterface()->InitializeRenderer(
@@ -628,26 +572,11 @@ diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content
        storage_partition_impl_->cors_exempt_header_list(),
        GetContentClient()->browser()->GetOriginTrialsSettings(), cpu_tier,
        trace_id);
-diff --git a/content/browser/worker_host/shared_worker_host.cc b/content/browser/worker_host/shared_worker_host.cc
---- a/content/browser/worker_host/shared_worker_host.cc
-+++ b/content/browser/worker_host/shared_worker_host.cc
-@@ -484,8 +484,10 @@
-       std::move(info), token_, instance_.creator_storage_key(),
-       instance_.worker_storage_key().origin(),
-       creator_policy_container_host_->policies().is_web_secure_context,
--      GetContentClient()->browser()->GetUserAgent(),
--      GetContentClient()->browser()->GetUserAgentMetadata(),
-+      GetContentClient()->browser()->GetUserAgentForBrowserContext(
-+          GetProcessHost()->GetBrowserContext()),
-+      GetContentClient()->browser()->GetUserAgentMetadataForBrowserContext(
-+          GetProcessHost()->GetBrowserContext()),
-       devtools_handle_->pause_on_start(), devtools_handle_->dev_tools_token(),
-       std::move(renderer_preferences), std::move(preference_watcher_receiver),
-       std::move(content_settings), std::move(container_info),
 diff --git a/content/browser/service_worker/service_worker_version.cc b/content/browser/service_worker/service_worker_version.cc
+index 9baaa2d..00e8417 100644
 --- a/content/browser/service_worker/service_worker_version.cc
 +++ b/content/browser/service_worker/service_worker_version.cc
-@@ -2893,8 +2893,15 @@
+@@ -2893,8 +2893,15 @@ void ServiceWorkerVersion::StartWorkerInternal() {
        outside_fetch_client_settings_object_.Clone();
  
    ContentBrowserClient* browser_client = GetContentClient()->browser();
@@ -665,10 +594,67 @@ diff --git a/content/browser/service_worker/service_worker_version.cc b/content/
    params->is_installed = IsInstalled(status_);
    params->script_url_to_skip_throttling = updated_script_url_;
    params->main_script_load_params = std::move(main_script_load_params_);
+diff --git a/content/browser/worker_host/shared_worker_host.cc b/content/browser/worker_host/shared_worker_host.cc
+index bff93b8..31030ea 100644
+--- a/content/browser/worker_host/shared_worker_host.cc
++++ b/content/browser/worker_host/shared_worker_host.cc
+@@ -484,8 +484,10 @@ void SharedWorkerHost::Start(
+       std::move(info), token_, instance_.creator_storage_key(),
+       instance_.worker_storage_key().origin(),
+       creator_policy_container_host_->policies().is_web_secure_context,
+-      GetContentClient()->browser()->GetUserAgent(),
+-      GetContentClient()->browser()->GetUserAgentMetadata(),
++      GetContentClient()->browser()->GetUserAgentForBrowserContext(
++          GetProcessHost()->GetBrowserContext()),
++      GetContentClient()->browser()->GetUserAgentMetadataForBrowserContext(
++          GetProcessHost()->GetBrowserContext()),
+       devtools_handle_->pause_on_start(), devtools_handle_->dev_tools_token(),
+       std::move(renderer_preferences), std::move(preference_watcher_receiver),
+       std::move(content_settings), std::move(container_info),
+diff --git a/content/public/browser/content_browser_client.cc b/content/public/browser/content_browser_client.cc
+index 3b1deaf..1ce85da 100644
+--- a/content/public/browser/content_browser_client.cc
++++ b/content/public/browser/content_browser_client.cc
+@@ -1488,6 +1488,17 @@ blink::UserAgentMetadata ContentBrowserClient::GetUserAgentMetadata() {
+   return blink::UserAgentMetadata();
+ }
+ 
++std::string ContentBrowserClient::GetUserAgentForBrowserContext(
++    BrowserContext* browser_context) {
++  return GetUserAgent();
++}
++
++blink::UserAgentMetadata
++ContentBrowserClient::GetUserAgentMetadataForBrowserContext(
++    BrowserContext* browser_context) {
++  return GetUserAgentMetadata();
++}
++
+ std::optional<gfx::ImageSkia> ContentBrowserClient::GetProductLogo() {
+   return std::nullopt;
+ }
+diff --git a/content/public/browser/content_browser_client.h b/content/public/browser/content_browser_client.h
+index 41e8367..aa58eb2 100644
+--- a/content/public/browser/content_browser_client.h
++++ b/content/public/browser/content_browser_client.h
+@@ -2606,6 +2606,12 @@ class CONTENT_EXPORT ContentBrowserClient {
+   // Returns user agent metadata. Content may cache this value.
+   virtual blink::UserAgentMetadata GetUserAgentMetadata();
+ 
++  // Per-BrowserContext User-Agent and Client Hints metadata hooks.
++  virtual std::string GetUserAgentForBrowserContext(
++      BrowserContext* browser_context);
++  virtual blink::UserAgentMetadata GetUserAgentMetadataForBrowserContext(
++      BrowserContext* browser_context);
++
+   // Returns a 256x256 transparent background image of the product logo, i.e.
+   // the browser icon, if available.
+   virtual std::optional<gfx::ImageSkia> GetProductLogo();
 diff --git a/content/renderer/render_frame_impl.cc b/content/renderer/render_frame_impl.cc
+index 20628c6..2e8ab79 100644
 --- a/content/renderer/render_frame_impl.cc
 +++ b/content/renderer/render_frame_impl.cc
-@@ -5066,10 +5066,12 @@
+@@ -5066,10 +5066,12 @@ blink::WebEncryptedMediaClient* RenderFrameImpl::EncryptedMediaClient() {
  }
  
  blink::WebString RenderFrameImpl::UserAgentOverride() {
@@ -684,7 +670,7 @@ diff --git a/content/renderer/render_frame_impl.cc b/content/renderer/render_fra
    }
  
    return blink::WebString();
-@@ -5077,10 +5079,12 @@
+@@ -5077,10 +5079,12 @@ blink::WebString RenderFrameImpl::UserAgentOverride() {
  
  std::optional<blink::UserAgentMetadata>
  RenderFrameImpl::UserAgentMetadataOverride() {

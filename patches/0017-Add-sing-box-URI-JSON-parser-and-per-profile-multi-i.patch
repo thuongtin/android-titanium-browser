@@ -1,19 +1,15 @@
-From 02f953c7d36567564c3b8f2c9de043211dfd31a7 Mon Sep 17 00:00:00 2001
-From: Titanium Dev <dev@titanium.local>
-Date: Sun, 20 Dec 2026 20:29:16 +0700
-Subject: [PATCH 17/19] Add sing-box URI/JSON parser and per-profile
- multi-inbound config builder
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sun, 20 Dec 2026 21:45:00 +0700
+Subject: [PATCH] Add sing-box URI/JSON parser and per-profile multi-inbound config builder
 
 ---
- .../profiles/SingBoxConfigBuilder.java        | 647 ++++++++++++++++++
- 1 file changed, 647 insertions(+)
- create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
-
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 new file mode 100644
+index 0000000..8c3f33d
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
-@@ -0,0 +1,733 @@
+@@ -0,0 +1,767 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -43,37 +39,12 @@ new file mode 100644
 +@NullMarked
 +public final class SingBoxConfigBuilder {
 +    public static final int PORT_RANGE_START = 19100;
-+    private static final Set<String> SUPPORTED_RAW_OUTBOUND_TYPES =
-+            Collections.unmodifiableSet(
-+                    new HashSet<>(
-+                            Arrays.asList(
-+                                    "direct",
-+                                    "block",
-+                                    "socks",
-+                                    "http",
-+                                    "shadowsocks",
-+                                    "vmess",
-+                                    "trojan",
-+                                    "vless",
-+                                    "hysteria2",
-+                                    "tuic",
-+                                    "anytls",
-+                                    "selector",
-+                                    "urltest")));
-+
-+    private static final Set<String> SERVER_REQUIRED_OUTBOUND_TYPES =
-+            Collections.unmodifiableSet(
-+                    new HashSet<>(
-+                            Arrays.asList(
-+                                    "socks",
-+                                    "http",
-+                                    "shadowsocks",
-+                                    "vmess",
-+                                    "trojan",
-+                                    "vless",
-+                                    "hysteria2",
-+                                    "tuic",
-+                                    "anytls")));
++    private static final Set<String> SUPPORTED_RAW_OUTBOUND_TYPES = Collections.unmodifiableSet(
++            new HashSet<>(Arrays.asList("direct", "block", "socks", "http", "shadowsocks", "vmess",
++                    "trojan", "vless", "hysteria2", "tuic", "anytls", "selector", "urltest")));
++    private static final Set<String> SERVER_REQUIRED_OUTBOUND_TYPES = Collections.unmodifiableSet(
++            new HashSet<>(Arrays.asList("socks", "http", "shadowsocks", "vmess", "trojan", "vless",
++                    "hysteria2", "tuic", "anytls")));
 +
 +    /** Returns true if {@code type} is registered in our embedded libbox outbound registry. */
 +    public static boolean isSupportedOutboundType(@Nullable String type) {
@@ -274,6 +245,16 @@ new file mode 100644
 +        return cfg.toString();
 +    }
 +
++    public static boolean isValidUuid(@Nullable String s) {
++        if (s == null || s.length() != 36) return false;
++        for (int i = 0; i < 36; i++) {
++            char c = s.charAt(i);
++            if (i == 8 || i == 13 || i == 18 || i == 23) { if (c != '-') return false; continue; }
++            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
++        }
++        return true;
++    }
++
 +    private static @Nullable ParsedOutbound parseRawOutboundJson(String json, String tag) {
 +        if (!json.startsWith("{") || !json.endsWith("}") || !hasBalancedJsonBraces(json)) {
 +            return null;
@@ -287,15 +268,73 @@ new file mode 100644
 +        } else if ("selector".equals(type) || "urltest".equals(type)) {
 +            if (!json.contains("\"outbounds\"")) return null;
 +        }
-+        // Strip existing "tag":"..." if present, then prepend our profile outbound tag.
-+        String stripped = json.replaceFirst("\"tag\"\\s*:\\s*\"[^\"]*\"\\s*,?", "");
-+        String inner = stripped.substring(1).trim();
-+        String rewritten =
-+                inner.equals("}")
-+                        ? "{\"tag\":\"" + esc(tag) + "\"}"
-+                        : "{\"tag\":\"" + esc(tag) + "\"," + inner;
++        if ("vless".equals(type) || "vmess".equals(type) || "tuic".equals(type)) {
++            if (!isValidUuid(extractJsonString(json, "uuid"))) return null;
++        } else if ("shadowsocks".equals(type)) {
++            if (extractJsonString(json, "method").isEmpty()) return null;
++        } else if ("trojan".equals(type) || "hysteria2".equals(type)) {
++            if (extractJsonString(json, "password").isEmpty()) return null;
++        }
++        String rewritten = rewriteTopLevelTag(json, tag);
++        if (rewritten == null) return null;
 +        boolean detourOk = !"direct".equals(type) && !"block".equals(type);
 +        return new ParsedOutbound(type, server, port, rewritten, detourOk);
++    }
++
++    /**
++     * Rewrites the top-level {@code "tag"} property of a JSON object regardless of field order
++     * (first, middle, last, only field, or absent) without leaving trailing commas or altering
++     * nested {@code "tag"} keys.
++     */
++    static @Nullable String rewriteTopLevelTag(String json, String newTag) {
++        String trimmed = json.trim();
++        if (trimmed.length() < 2 || trimmed.charAt(0) != '{'
++                || trimmed.charAt(trimmed.length() - 1) != '}') {
++            return null;
++        }
++        String body = trimmed.substring(1, trimmed.length() - 1).trim();
++        StringBuilder out = new StringBuilder(trimmed.length() + newTag.length() + 16);
++        out.append("{\"tag\":\"").append(esc(newTag)).append('"');
++        if (body.isEmpty()) {
++            out.append('}');
++            return out.toString();
++        }
++        int depth = 0;
++        boolean inString = false;
++        boolean escaped = false;
++        int start = 0;
++        for (int i = 0; i <= body.length(); i++) {
++            boolean atEnd = (i == body.length());
++            char c = atEnd ? ',' : body.charAt(i);
++            if (!atEnd) {
++                if (inString) {
++                    if (escaped) escaped = false;
++                    else if (c == '\\') escaped = true;
++                    else if (c == '"') inString = false;
++                    continue;
++                }
++                if (c == '"') { inString = true; continue; }
++                if (c == '{' || c == '[') { depth++; continue; }
++                if (c == '}' || c == ']') { depth--; continue; }
++            }
++            if ((atEnd || (c == ',' && depth == 0))) {
++                String member = body.substring(start, i).trim();
++                start = i + 1;
++                if (member.isEmpty()) return null; // reject stray/trailing comma in input
++                if (!isTopLevelTagMember(member)) {
++                    out.append(',').append(member);
++                }
++            }
++        }
++        out.append('}');
++        return out.toString();
++    }
++
++    private static boolean isTopLevelTagMember(String member) {
++        if (!member.startsWith("\"tag\"")) return false;
++        int i = 5;
++        while (i < member.length() && Character.isWhitespace(member.charAt(i))) i++;
++        return i < member.length() && member.charAt(i) == ':';
 +    }
 +
 +    private static boolean hasBalancedJsonBraces(String json) {
@@ -305,23 +344,14 @@ new file mode 100644
 +        for (int i = 0; i < json.length(); i++) {
 +            char c = json.charAt(i);
 +            if (inString) {
-+                if (escaped) {
-+                    escaped = false;
-+                } else if (c == '\\') {
-+                    escaped = true;
-+                } else if (c == '"') {
-+                    inString = false;
-+                }
++                if (escaped) escaped = false;
++                else if (c == '\\') escaped = true;
++                else if (c == '"') inString = false;
 +                continue;
 +            }
-+            if (c == '"') {
-+                inString = true;
-+            } else if (c == '{' || c == '[') {
-+                depth++;
-+            } else if (c == '}' || c == ']') {
-+                depth--;
-+                if (depth < 0) return false;
-+            }
++            if (c == '"') inString = true;
++            else if (c == '{' || c == '[') depth++;
++            else if (c == '}' || c == ']') { depth--; if (depth < 0) return false; }
 +        }
 +        return !inString && depth == 0;
 +    }
@@ -332,7 +362,7 @@ new file mode 100644
 +        String uuid = urlDecode(uri.getRawUserInfo());
 +        String host = cleanHost(uri.getHost());
 +        int port = uri.getPort();
-+        if (uuid.isEmpty() || !validHostPort(host, port)) return null;
++        if (!isValidUuid(uuid) || !validHostPort(host, port)) return null;
 +        Map<String, String> q = parseQuery(uri.getRawQuery());
 +
 +        StringBuilder sb = new StringBuilder();
@@ -358,7 +388,7 @@ new file mode 100644
 +        int port = extractJsonInt(decoded, "port", 0);
 +        if (port <= 0) port = BrowserProfileProxyConfig.parsePort(extractJsonString(decoded, "port"));
 +        String uuid = extractJsonString(decoded, "id");
-+        if (uuid.isEmpty() || !validHostPort(host, port)) return null;
++        if (!isValidUuid(uuid) || !validHostPort(host, port)) return null;
 +        int aid = Math.max(0, extractJsonInt(decoded, "aid", 0));
 +        String security = extractJsonString(decoded, "scy");
 +        if (security.isEmpty()) security = "auto";
@@ -505,7 +535,7 @@ new file mode 100644
 +        String password = userInfo.substring(colon + 1);
 +        String host = cleanHost(uri.getHost());
 +        int port = uri.getPort();
-+        if (!validHostPort(host, port)) return null;
++        if (!isValidUuid(uuid) || !validHostPort(host, port)) return null;
 +        Map<String, String> q = parseQuery(uri.getRawQuery());
 +
 +        StringBuilder sb = new StringBuilder();

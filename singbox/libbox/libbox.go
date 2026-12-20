@@ -6,6 +6,8 @@ package libbox
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 
 	box "github.com/sagernet/sing-box"
@@ -36,8 +38,9 @@ import (
 )
 
 var (
-	mu       sync.Mutex
-	instance *box.Box
+	mu               sync.Mutex
+	instance         *box.Box
+	activeConfigJSON string
 )
 
 func buildContext() context.Context {
@@ -81,17 +84,98 @@ func parseOptions(ctx context.Context, configJSON string) (option.Options, error
 	return json.UnmarshalExtendedContext[option.Options](ctx, []byte(configJSON))
 }
 
-// CheckConfig validates a sing-box JSON configuration without starting sockets.
-func CheckConfig(configJSON string) error {
+func isValidUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < 36; i++ {
+		c := s[i]
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return false
+			}
+			continue
+		}
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateSemanticOptions(opts option.Options) error {
+	for _, ob := range opts.Outbounds {
+		switch o := ob.Options.(type) {
+		case *option.VLESSOutboundOptions:
+			if !isValidUUID(strings.TrimSpace(o.UUID)) {
+				return fmt.Errorf("outbound %q: invalid vless uuid", ob.Tag)
+			}
+			if strings.TrimSpace(o.Server) == "" || o.ServerPort == 0 {
+				return fmt.Errorf("outbound %q: missing server or server_port", ob.Tag)
+			}
+		case *option.VMessOutboundOptions:
+			if !isValidUUID(strings.TrimSpace(o.UUID)) {
+				return fmt.Errorf("outbound %q: invalid vmess uuid", ob.Tag)
+			}
+			if strings.TrimSpace(o.Server) == "" || o.ServerPort == 0 {
+				return fmt.Errorf("outbound %q: missing server or server_port", ob.Tag)
+			}
+		case *option.TUICOutboundOptions:
+			if !isValidUUID(strings.TrimSpace(o.UUID)) {
+				return fmt.Errorf("outbound %q: invalid tuic uuid", ob.Tag)
+			}
+			if strings.TrimSpace(o.Server) == "" || o.ServerPort == 0 {
+				return fmt.Errorf("outbound %q: missing server or server_port", ob.Tag)
+			}
+		case *option.ShadowsocksOutboundOptions:
+			if strings.TrimSpace(o.Server) == "" || o.ServerPort == 0 || strings.TrimSpace(o.Method) == "" {
+				return fmt.Errorf("outbound %q: invalid shadowsocks server/method", ob.Tag)
+			}
+		case *option.TrojanOutboundOptions:
+			if strings.TrimSpace(o.Server) == "" || o.ServerPort == 0 || o.Password == "" {
+				return fmt.Errorf("outbound %q: invalid trojan server/password", ob.Tag)
+			}
+		case *option.Hysteria2OutboundOptions:
+			if strings.TrimSpace(o.Server) == "" || o.ServerPort == 0 || o.Password == "" {
+				return fmt.Errorf("outbound %q: invalid hysteria2 server/password", ob.Tag)
+			}
+		}
+	}
+	return nil
+}
+
+func constructBox(configJSON string) (*box.Box, error) {
 	ctx := buildContext()
-	_, err := parseOptions(ctx, configJSON)
-	return err
+	opts, err := parseOptions(ctx, configJSON)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateSemanticOptions(opts); err != nil {
+		return nil, err
+	}
+	return box.New(box.Options{
+		Context: ctx,
+		Options: opts,
+	})
+}
+
+// CheckConfig validates both JSON syntax and full sing-box outbound/DNS/route
+// semantics by constructing (without starting) a box.Box instance.
+func CheckConfig(configJSON string) error {
+	b, err := constructBox(configJSON)
+	if err != nil {
+		return err
+	}
+	_ = b.Close()
+	return nil
 }
 
 // Start replaces any active sing-box instance with a fresh one using configJSON.
+// The replacement is constructed and semantically validated BEFORE closing the
+// existing healthy instance; if starting the replacement fails, the previous
+// healthy config is rolled back on a best-effort basis.
 func Start(configJSON string) error {
-	ctx := buildContext()
-	opts, err := parseOptions(ctx, configJSON)
+	next, err := constructBox(configJSON)
 	if err != nil {
 		return err
 	}
@@ -99,23 +183,29 @@ func Start(configJSON string) error {
 	mu.Lock()
 	defer mu.Unlock()
 
+	prevConfig := activeConfigJSON
 	if instance != nil {
 		_ = instance.Close()
 		instance = nil
+		activeConfigJSON = ""
 	}
 
-	next, err := box.New(box.Options{
-		Context: ctx,
-		Options: opts,
-	})
-	if err != nil {
-		return err
-	}
 	if err := next.Start(); err != nil {
 		_ = next.Close()
+		if prevConfig != "" {
+			if prevBox, prevErr := constructBox(prevConfig); prevErr == nil {
+				if startErr := prevBox.Start(); startErr == nil {
+					instance = prevBox
+					activeConfigJSON = prevConfig
+				} else {
+					_ = prevBox.Close()
+				}
+			}
+		}
 		return err
 	}
 	instance = next
+	activeConfigJSON = configJSON
 	return nil
 }
 
@@ -125,10 +215,12 @@ func Stop() error {
 	defer mu.Unlock()
 
 	if instance == nil {
+		activeConfigJSON = ""
 		return nil
 	}
 	err := instance.Close()
 	instance = nil
+	activeConfigJSON = ""
 	return err
 }
 

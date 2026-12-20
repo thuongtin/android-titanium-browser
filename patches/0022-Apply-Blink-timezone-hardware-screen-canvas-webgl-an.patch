@@ -1,155 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Titanium Builder <builder@titanium.local>
-Date: Sun, 20 Dec 2026 14:35:00 +0700
-Subject: [PATCH] Apply Blink timezone, locale, hardware, screen, canvas, WebGL, and audio fingerprint hooks
+Date: Sun, 20 Dec 2026 21:45:00 +0700
+Subject: [PATCH] Apply Blink page/worker timezone, locale, hardware, screen, canvas, WebGL2, and audio hooks
 
 ---
-diff --git a/third_party/blink/renderer/core/timezone/timezone_controller.h b/third_party/blink/renderer/core/timezone/timezone_controller.h
---- a/third_party/blink/renderer/core/timezone/timezone_controller.h
-+++ b/third_party/blink/renderer/core/timezone/timezone_controller.h
-@@ -75,6 +75,7 @@
-   // Atomically attempts to acquire the global timezone override, succeeding
-   // only if no other override is currently active.
-   static TimeZoneOverrideResult SetTimeZoneOverride(const String& timezone_id);
-+  static void SetProfileTimeZoneOverride(const String& timezone_id);
- 
-   static void ChangeTimeZoneForTesting(const String&);
- 
-@@ -100,6 +101,7 @@
- 
-   String host_timezone_id_ GUARDED_BY(lock_);
-   String override_timezone_id_ GUARDED_BY(lock_);
-+  String profile_override_timezone_id_ GUARDED_BY(lock_);
- };
- 
- }  // namespace blink
-diff --git a/third_party/blink/renderer/core/timezone/timezone_controller.cc b/third_party/blink/renderer/core/timezone/timezone_controller.cc
---- a/third_party/blink/renderer/core/timezone/timezone_controller.cc
-+++ b/third_party/blink/renderer/core/timezone/timezone_controller.cc
-@@ -192,11 +192,12 @@
- 
-   DCHECK(HasTimeZoneOverride());
- 
--  if (!CanonicalEquals(instance().GetHostTimezoneId(),
--                       instance().override_timezone_id_)) {
--    // Restore remembered timezone request.
--    // Only do so if the host timezone is now different.
--    SetIcuTimeZoneAndNotifyV8(instance().GetHostTimezoneId());
-+  const String& fallback_tz =
-+      !instance().profile_override_timezone_id_.empty()
-+          ? instance().profile_override_timezone_id_
-+          : instance().GetHostTimezoneId();
-+  if (!CanonicalEquals(fallback_tz, instance().override_timezone_id_)) {
-+    SetIcuTimeZoneAndNotifyV8(fallback_tz);
-   }
-   instance().override_timezone_id_ = String();
- }
-@@ -257,8 +258,10 @@
-   // override is removed.
-   instance().host_timezone_id_ = timezone_id;
- 
--  if (!HasTimeZoneOverride())
-+  if (!HasTimeZoneOverride() &&
-+      instance().profile_override_timezone_id_.empty()) {
-     SetIcuTimeZoneAndNotifyV8(timezone_id);
-+  }
- }
- 
- const String& TimeZoneController::GetHostTimezoneId() {
-@@ -271,6 +274,30 @@
- }
- 
- // static
-+void TimeZoneController::SetProfileTimeZoneOverride(const String& timezone_id) {
-+  base::AutoLock locker(instance().lock_);
-+  if (timezone_id == instance().profile_override_timezone_id_) {
-+    return;
-+  }
-+  if (timezone_id.empty()) {
-+    const String prev = instance().profile_override_timezone_id_;
-+    instance().profile_override_timezone_id_ = String();
-+    if (!HasTimeZoneOverride() &&
-+        !CanonicalEquals(instance().GetHostTimezoneId(), prev)) {
-+      SetIcuTimeZoneAndNotifyV8(instance().GetHostTimezoneId());
-+    }
-+    return;
-+  }
-+  if (!HasTimeZoneOverride()) {
-+    if (!SetIcuTimeZoneAndNotifyV8(timezone_id)) {
-+      VLOG(1) << "Invalid profile timezone override: " << timezone_id;
-+      return;
-+    }
-+  }
-+  instance().profile_override_timezone_id_ = timezone_id;
-+}
-+
-+// static
- void TimeZoneController::ChangeTimeZoneForTesting(const String& timezone) {
-   instance().OnTimeZoneChange(timezone);
- }
-diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
---- a/third_party/blink/renderer/core/exported/web_view_impl.cc
-+++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
-@@ -53,6 +53,11 @@
- #include "third_party/blink/public/common/page/color_provider_color_maps.h"
- #include "third_party/blink/public/common/page/page_zoom.h"
- #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
-+#include "base/no_destructor.h"
-+#include "base/synchronization/lock.h"
-+#include "third_party/icu/source/common/unicode/locid.h"
-+#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
-+#include "third_party/blink/renderer/core/timezone/timezone_controller.h"
- #include "third_party/blink/public/common/switches.h"
- #include "third_party/blink/public/common/view_source/rendering_preferences.h"
- #include "third_party/blink/public/common/web_preferences/web_preferences.h"
-@@ -3873,6 +3878,46 @@
-   std::string old_accept_languages = renderer_preferences_.accept_languages;
-   renderer_preferences_ = preferences;
- 
-+  ProfileFingerprintState::Get().UpdateFromRendererPreferences(preferences);
-+  {
-+    struct IcuLocaleOverrideState {
-+      base::Lock lock;
-+      std::optional<icu::Locale> host_locale;
-+      std::string active_override;
-+    };
-+    static base::NoDestructor<IcuLocaleOverrideState> locale_state;
-+    base::AutoLock locker(locale_state->lock);
-+    std::string desired_locale;
-+    if (preferences.fp_enabled && !preferences.accept_languages.empty()) {
-+      const size_t comma = preferences.accept_languages.find(',');
-+      desired_locale =
-+          comma == std::string::npos ? preferences.accept_languages
-+                                     : preferences.accept_languages.substr(0, comma);
-+    }
-+    if (!desired_locale.empty()) {
-+      if (!locale_state->host_locale.has_value()) {
-+        locale_state->host_locale = icu::Locale::getDefault();
-+      }
-+      if (locale_state->active_override != desired_locale) {
-+        UErrorCode icu_status = U_ZERO_ERROR;
-+        icu::Locale::setDefault(
-+            icu::Locale::createCanonical(desired_locale.c_str()), icu_status);
-+        if (U_SUCCESS(icu_status)) {
-+          locale_state->active_override = desired_locale;
-+        }
-+      }
-+    } else if (!locale_state->active_override.empty() &&
-+               locale_state->host_locale.has_value()) {
-+      UErrorCode icu_status = U_ZERO_ERROR;
-+      icu::Locale::setDefault(*locale_state->host_locale, icu_status);
-+      locale_state->active_override.clear();
-+    }
-+  }
-+  TimeZoneController::SetProfileTimeZoneOverride(
-+      preferences.fp_enabled && !preferences.fp_timezone.empty()
-+          ? String::FromUtf8(preferences.fp_timezone)
-+          : String());
-+
-   if (GetPage()) {
-     GetPage()->SetRendererPreferences(preferences);
-   }
 diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc b/third_party/blink/renderer/core/execution_context/navigator_base.cc
+index 83f427c..8bdcc44 100644
 --- a/third_party/blink/renderer/core/execution_context/navigator_base.cc
 +++ b/third_party/blink/renderer/core/execution_context/navigator_base.cc
 @@ -7,6 +7,7 @@
@@ -160,7 +16,7 @@ diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc
  #include "third_party/blink/renderer/core/execution_context/execution_context.h"
  #include "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.h"
  #include "third_party/blink/renderer/core/probe/core_probes.h"
-@@ -87,6 +88,10 @@
+@@ -87,6 +88,10 @@ void NavigatorBase::Trace(Visitor* visitor) const {
  unsigned int NavigatorBase::hardwareConcurrency() const {
    unsigned int hardware_concurrency =
        NavigatorConcurrentHardware::hardwareConcurrency();
@@ -171,7 +27,29 @@ diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc
  
    probe::ApplyHardwareConcurrencyOverride(
        probe::ToCoreProbeSink(GetExecutionContext()), hardware_concurrency);
+diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
+index 8f1bbc2..7210d40 100644
+--- a/third_party/blink/renderer/core/exported/web_view_impl.cc
++++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
+@@ -53,6 +53,7 @@
+ #include "third_party/blink/public/common/page/color_provider_color_maps.h"
+ #include "third_party/blink/public/common/page/page_zoom.h"
+ #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ #include "third_party/blink/public/common/switches.h"
+ #include "third_party/blink/public/common/view_source/rendering_preferences.h"
+ #include "third_party/blink/public/common/web_preferences/web_preferences.h"
+@@ -3873,6 +3874,8 @@ void WebViewImpl::UpdateRendererPreferences(
+   std::string old_accept_languages = renderer_preferences_.accept_languages;
+   renderer_preferences_ = preferences;
+ 
++  ProfileFingerprintState::Get().UpdateFromRendererPreferences(preferences);
++
+   if (GetPage()) {
+     GetPage()->SetRendererPreferences(preferences);
+   }
 diff --git a/third_party/blink/renderer/core/frame/navigator_device_memory.cc b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
+index 05fa33e..d5f304f 100644
 --- a/third_party/blink/renderer/core/frame/navigator_device_memory.cc
 +++ b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
 @@ -5,6 +5,7 @@
@@ -194,6 +72,7 @@ diff --git a/third_party/blink/renderer/core/frame/navigator_device_memory.cc b/
  }
  
 diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink/renderer/core/frame/screen.cc
+index ed50289..59afadb 100644
 --- a/third_party/blink/renderer/core/frame/screen.cc
 +++ b/third_party/blink/renderer/core/frame/screen.cc
 @@ -27,6 +27,7 @@
@@ -204,7 +83,7 @@ diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink
  
  #include "base/numerics/safe_conversions.h"
  #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-blink.h"
-@@ -109,6 +110,9 @@
+@@ -109,6 +110,9 @@ unsigned Screen::colorDepth() const {
    if (!DomWindow()) {
      return unknown_color_depth;
    }
@@ -214,7 +93,7 @@ diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink
    return GetScreenInfo().depth == 0
               ? unknown_color_depth
               : base::saturated_cast<unsigned>(GetScreenInfo().depth);
-@@ -172,6 +176,10 @@
+@@ -172,6 +176,10 @@ bool Screen::isExtended() const {
  gfx::Rect Screen::GetRect(bool available) const {
    if (!DomWindow())
      return gfx::Rect();
@@ -225,42 +104,8 @@ diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink
    LocalFrame* frame = DomWindow()->GetFrame();
    const display::ScreenInfo& screen_info = GetScreenInfo();
    gfx::Rect rect = available ? screen_info.available_rect : screen_info.rect;
-diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
---- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-+++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-@@ -3,6 +3,8 @@
- // found in the LICENSE file.
- 
- #include "third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.h"
-+#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
-+#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
- 
- #include <inttypes.h>
- 
-@@ -1516,6 +1518,22 @@
-       SkIRect bounds =
-           snapshot->PaintImageForCurrentFrame().GetSkImageInfo().bounds();
-       DCHECK(!bounds.intersect(SkIRect::MakeXYWH(sx, sy, sw, sh)));
-+    } else if (auto fp = ProfileFingerprintState::Get().Snapshot();
-+               fp.enabled && !fp.seed.empty() &&
-+               image_data_pixmap.colorType() == kRGBA_8888_SkColorType &&
-+               image_data_pixmap.writable_addr()) {
-+      std::string origin;
-+      if (auto* ctx = GetTopExecutionContext();
-+          ctx && ctx->GetSecurityOrigin()) {
-+        origin = ctx->GetSecurityOrigin()->ToString().Utf8();
-+      }
-+      blink::fingerprint::ApplyCanvasRgbaNoise(
-+          UNSAFE_TODO(base::span<uint8_t>(
-+              static_cast<uint8_t*>(image_data_pixmap.writable_addr()),
-+              image_data_pixmap.computeByteSize())),
-+          image_data_pixmap.width(), image_data_pixmap.height(),
-+          image_data_pixmap.rowBytes(), sx, sy, /*premultiplied=*/false,
-+          fp.seed, origin);
-     }
-   }
- 
 diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
+index 31dc363..7a8d41d 100644
 --- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 +++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 @@ -26,6 +26,10 @@
@@ -274,7 +119,7 @@ diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc 
  
  #include <math.h>
  
-@@ -1469,6 +1473,48 @@
+@@ -1469,6 +1473,48 @@ scoped_refptr<StaticBitmapImage> HTMLCanvasElement::Snapshot(
    return image_bitmap;
  }
  
@@ -323,7 +168,7 @@ diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc 
  String HTMLCanvasElement::ToDataURLInternal(
      const String& mime_type,
      const double& quality,
-@@ -1480,7 +1526,9 @@
+@@ -1480,7 +1526,9 @@ String HTMLCanvasElement::ToDataURLInternal(
    ImageEncodingMimeType encoding_mime_type =
        ImageEncoderUtils::ToEncodingMimeType(mime_type);
  
@@ -334,7 +179,7 @@ diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc 
    if (image_bitmap) {
      std::unique_ptr<ImageDataBuffer> data_buffer =
          ImageDataBuffer::Create(image_bitmap);
-@@ -1584,7 +1632,8 @@
+@@ -1584,7 +1632,8 @@ void HTMLCanvasElement::toBlob(V8BlobCallback* callback,
        ImageEncoderUtils::ToEncodingMimeType(mime_type);
  
    CanvasAsyncBlobCreator* async_creator = nullptr;
@@ -344,59 +189,226 @@ diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc 
    if (image_bitmap) {
      auto* options = ImageEncodeOptions::Create();
      options->setType(ImageEncoderUtils::MimeTypeName(encoding_mime_type));
-diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
---- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-+++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-@@ -24,6 +24,8 @@
-  */
+diff --git a/third_party/blink/renderer/core/timezone/timezone_controller.cc b/third_party/blink/renderer/core/timezone/timezone_controller.cc
+index 270c78b..0239d7d 100644
+--- a/third_party/blink/renderer/core/timezone/timezone_controller.cc
++++ b/third_party/blink/renderer/core/timezone/timezone_controller.cc
+@@ -3,6 +3,10 @@
+ // found in the LICENSE file.
  
- #include "third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h"
+ #include "third_party/blink/renderer/core/timezone/timezone_controller.h"
++#include "base/no_destructor.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
++#include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
++#include "third_party/icu/source/common/unicode/locid.h"
+ 
+ #include "base/command_line.h"
+ #include "base/feature_list.h"
+@@ -117,6 +121,8 @@ void TimeZoneController::Init() {
+   Platform::Current()->GetBrowserInterfaceBroker()->GetInterface(
+       monitor.BindNewPipeAndPassReceiver());
+   monitor->AddClient(instance().receiver_.BindNewPipeAndPassRemote());
++  ProfileFingerprintState::Get().SetRendererPreferencesObserver(
++      &TimeZoneController::ApplyProfileLocaleAndTimezone);
+ }
+ 
+ // static
+@@ -192,11 +198,12 @@ void TimeZoneController::ClearTimeZoneOverride() {
+ 
+   DCHECK(HasTimeZoneOverride());
+ 
+-  if (!CanonicalEquals(instance().GetHostTimezoneId(),
+-                       instance().override_timezone_id_)) {
+-    // Restore remembered timezone request.
+-    // Only do so if the host timezone is now different.
+-    SetIcuTimeZoneAndNotifyV8(instance().GetHostTimezoneId());
++  const String& fallback_tz =
++      !instance().profile_override_timezone_id_.empty()
++          ? instance().profile_override_timezone_id_
++          : instance().GetHostTimezoneId();
++  if (!CanonicalEquals(fallback_tz, instance().override_timezone_id_)) {
++    SetIcuTimeZoneAndNotifyV8(fallback_tz);
+   }
+   instance().override_timezone_id_ = String();
+ }
+@@ -257,8 +264,10 @@ void TimeZoneController::OnTimeZoneChange(const String& timezone_id) {
+   // override is removed.
+   instance().host_timezone_id_ = timezone_id;
+ 
+-  if (!HasTimeZoneOverride())
++  if (!HasTimeZoneOverride() &&
++      instance().profile_override_timezone_id_.empty()) {
+     SetIcuTimeZoneAndNotifyV8(timezone_id);
++  }
+ }
+ 
+ const String& TimeZoneController::GetHostTimezoneId() {
+@@ -270,6 +279,74 @@ const String& TimeZoneController::GetHostTimezoneId() {
+   return host_timezone_id_;
+ }
+ 
++// static
++void TimeZoneController::ApplyProfileLocaleAndTimezone(
++    const RendererPreferences& preferences) {
++  {
++    struct IcuLocaleOverrideState {
++      base::Lock lock;
++      std::optional<icu::Locale> host_locale;
++      std::string active_override;
++    };
++    static base::NoDestructor<IcuLocaleOverrideState> locale_state;
++    base::AutoLock locker(locale_state->lock);
++    std::string desired_locale;
++    if (preferences.fp_enabled && !preferences.accept_languages.empty()) {
++      const size_t comma = preferences.accept_languages.find(',');
++      desired_locale =
++          comma == std::string::npos
++              ? preferences.accept_languages
++              : preferences.accept_languages.substr(0, comma);
++    }
++    if (!desired_locale.empty()) {
++      if (!locale_state->host_locale.has_value()) {
++        locale_state->host_locale = icu::Locale::getDefault();
++      }
++      if (locale_state->active_override != desired_locale) {
++        UErrorCode icu_status = U_ZERO_ERROR;
++        icu::Locale::setDefault(
++            icu::Locale::createCanonical(desired_locale.c_str()), icu_status);
++        if (U_SUCCESS(icu_status)) {
++          locale_state->active_override = desired_locale;
++        }
++      }
++    } else if (!locale_state->active_override.empty() &&
++               locale_state->host_locale.has_value()) {
++      UErrorCode icu_status = U_ZERO_ERROR;
++      icu::Locale::setDefault(*locale_state->host_locale, icu_status);
++      locale_state->active_override.clear();
++    }
++  }
++  SetProfileTimeZoneOverride(
++      preferences.fp_enabled && !preferences.fp_timezone.empty()
++          ? String::FromUtf8(preferences.fp_timezone)
++          : String());
++}
++
++// static
++void TimeZoneController::SetProfileTimeZoneOverride(const String& timezone_id) {
++  base::AutoLock locker(instance().lock_);
++  if (timezone_id == instance().profile_override_timezone_id_) {
++    return;
++  }
++  if (timezone_id.empty()) {
++    const String prev = instance().profile_override_timezone_id_;
++    instance().profile_override_timezone_id_ = String();
++    if (!HasTimeZoneOverride() &&
++        !CanonicalEquals(instance().GetHostTimezoneId(), prev)) {
++      SetIcuTimeZoneAndNotifyV8(instance().GetHostTimezoneId());
++    }
++    return;
++  }
++  if (!HasTimeZoneOverride()) {
++    if (!SetIcuTimeZoneAndNotifyV8(timezone_id)) {
++      VLOG(1) << "Invalid profile timezone override: " << timezone_id;
++      return;
++    }
++  }
++  instance().profile_override_timezone_id_ = timezone_id;
++}
++
+ // static
+ void TimeZoneController::ChangeTimeZoneForTesting(const String& timezone) {
+   instance().OnTimeZoneChange(timezone);
+diff --git a/third_party/blink/renderer/core/timezone/timezone_controller.h b/third_party/blink/renderer/core/timezone/timezone_controller.h
+index 3a64ead..4e86c16 100644
+--- a/third_party/blink/renderer/core/timezone/timezone_controller.h
++++ b/third_party/blink/renderer/core/timezone/timezone_controller.h
+@@ -75,6 +75,8 @@ class CORE_EXPORT TimeZoneController final
+   // Atomically attempts to acquire the global timezone override, succeeding
+   // only if no other override is currently active.
+   static TimeZoneOverrideResult SetTimeZoneOverride(const String& timezone_id);
++  static void SetProfileTimeZoneOverride(const String& timezone_id);
++  static void ApplyProfileLocaleAndTimezone(const struct RendererPreferences& prefs);
+ 
+   static void ChangeTimeZoneForTesting(const String&);
+ 
+@@ -100,6 +102,7 @@ class CORE_EXPORT TimeZoneController final
+ 
+   String host_timezone_id_ GUARDED_BY(lock_);
+   String override_timezone_id_ GUARDED_BY(lock_);
++  String profile_override_timezone_id_ GUARDED_BY(lock_);
+ };
+ 
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+index aa563c4..fea2b16 100644
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.h"
 +#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
 +#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
  
  #include <inttypes.h>
  
-@@ -4355,6 +4357,10 @@
-       return ScriptValue::CreateNull(script_state->GetIsolate());
-     case WebGLDebugRendererInfo::kUnmaskedRendererWebgl:
-       if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
-+        if (auto fp = ProfileFingerprintState::Get().Snapshot();
-+            fp.enabled && !fp.webgl_renderer.empty()) {
-+          return WebGLAny(script_state, String::FromUtf8(fp.webgl_renderer));
-+        }
-         return WebGLAny(script_state,
-                         String(ContextGL()->GetString(GL_RENDERER)));
-       }
-@@ -4364,6 +4370,10 @@
-       return ScriptValue::CreateNull(script_state->GetIsolate());
-     case WebGLDebugRendererInfo::kUnmaskedVendorWebgl:
-       if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
-+        if (auto fp = ProfileFingerprintState::Get().Snapshot();
-+            fp.enabled && !fp.webgl_vendor.empty()) {
-+          return WebGLAny(script_state, String::FromUtf8(fp.webgl_vendor));
-+        }
-         return WebGLAny(script_state,
-                         String(ContextGL()->GetString(GL_VENDOR)));
-       }
-@@ -5504,6 +5514,17 @@
+@@ -1516,6 +1518,22 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
+       SkIRect bounds =
+           snapshot->PaintImageForCurrentFrame().GetSkImageInfo().bounds();
+       DCHECK(!bounds.intersect(SkIRect::MakeXYWH(sx, sy, sw, sh)));
++    } else if (auto fp = ProfileFingerprintState::Get().Snapshot();
++               fp.enabled && !fp.seed.empty() &&
++               image_data_pixmap.colorType() == kRGBA_8888_SkColorType &&
++               image_data_pixmap.writable_addr()) {
++      std::string origin;
++      if (auto* ctx = GetTopExecutionContext();
++          ctx && ctx->GetSecurityOrigin()) {
++        origin = ctx->GetSecurityOrigin()->ToString().Utf8();
++      }
++      blink::fingerprint::ApplyCanvasRgbaNoise(
++          UNSAFE_TODO(base::span<uint8_t>(
++              static_cast<uint8_t*>(image_data_pixmap.writable_addr()),
++              image_data_pixmap.computeByteSize())),
++          image_data_pixmap.width(), image_data_pixmap.height(),
++          image_data_pixmap.rowBytes(), sx, sy, /*premultiplied=*/false,
++          fp.seed, origin);
      }
-     ContextGL()->ReadPixels(x, y, width, height, format, type, data);
    }
-+  if (auto fp = ProfileFingerprintState::Get().Snapshot();
-+      fp.enabled && !fp.seed.empty() && data && width > 0 && height > 0) {
-+    std::string origin;
-+    if (auto* ctx = Host() ? Host()->GetTopExecutionContext() : nullptr;
-+        ctx && ctx->GetSecurityOrigin()) {
-+      origin = ctx->GetSecurityOrigin()->ToString().Utf8();
-+    }
-+    blink::fingerprint::ApplyWebGLReadPixelsNoise(
-+        UNSAFE_TODO(base::span<uint8_t>(data, buffer_size.ValueOrDie())), width,
-+        height, format, type, fp.seed, origin);
-+  }
+ 
+diff --git a/third_party/blink/renderer/modules/service_worker/web_service_worker_fetch_context_impl.cc b/third_party/blink/renderer/modules/service_worker/web_service_worker_fetch_context_impl.cc
+index fba29a7..730cae5 100644
+--- a/third_party/blink/renderer/modules/service_worker/web_service_worker_fetch_context_impl.cc
++++ b/third_party/blink/renderer/modules/service_worker/web_service_worker_fetch_context_impl.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "third_party/blink/renderer/modules/service_worker/web_service_worker_fetch_context_impl.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ 
+ #include <algorithm>
+ 
+@@ -98,7 +99,10 @@ WebServiceWorkerFetchContextImpl::WebServiceWorkerFetchContextImpl(
+       pending_subresource_loader_updater_(
+           std::move(pending_subresource_loader_updater)),
+       cors_exempt_header_list_(std::move(cors_exempt_header_list)),
+-      is_third_party_context_(is_third_party_context) {}
++      is_third_party_context_(is_third_party_context) {
++  ProfileFingerprintState::Get().UpdateFromRendererPreferences(
++      renderer_preferences_);
++}
+ 
+ WebServiceWorkerFetchContextImpl::~WebServiceWorkerFetchContextImpl() = default;
+ 
+@@ -264,6 +268,7 @@ void WebServiceWorkerFetchContextImpl::NotifyUpdate(
+     watcher->NotifyUpdate();
+   }
+   renderer_preferences_ = new_prefs;
++  ProfileFingerprintState::Get().UpdateFromRendererPreferences(new_prefs);
  }
  
- void WebGLRenderingContextBase::RenderbufferStorageImpl(
+ WebString WebServiceWorkerFetchContextImpl::GetAcceptLanguages() const {
 diff --git a/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc b/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
+index 3200c45..f5b1d0c 100644
 --- a/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
 +++ b/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
 @@ -24,6 +24,8 @@
@@ -408,7 +420,7 @@ diff --git a/third_party/blink/renderer/modules/webaudio/offline_audio_context.c
  
  #include <optional>
  
-@@ -651,6 +653,22 @@
+@@ -651,6 +653,22 @@ void OfflineAudioContext::FireCompletionEvent(AudioBuffer* rendered_buffer) {
        return;
      }
  
@@ -430,4 +442,91 @@ diff --git a/third_party/blink/renderer/modules/webaudio/offline_audio_context.c
 +
      // Call the offline rendering completion event listener.
      DispatchEvent(*OfflineAudioCompletionEvent::Create(rendered_buffer));
+   }
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+index afc9879..d92c624 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -24,6 +24,8 @@
+  */
+ 
+ #include "third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
++#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
+ 
+ #include <inttypes.h>
+ 
+@@ -4355,6 +4357,10 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+       return ScriptValue::CreateNull(script_state->GetIsolate());
+     case WebGLDebugRendererInfo::kUnmaskedRendererWebgl:
+       if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
++        if (auto fp = ProfileFingerprintState::Get().Snapshot();
++            fp.enabled && !fp.webgl_renderer.empty()) {
++          return WebGLAny(script_state, String::FromUtf8(fp.webgl_renderer));
++        }
+         return WebGLAny(script_state,
+                         String(ContextGL()->GetString(GL_RENDERER)));
+       }
+@@ -4364,6 +4370,10 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+       return ScriptValue::CreateNull(script_state->GetIsolate());
+     case WebGLDebugRendererInfo::kUnmaskedVendorWebgl:
+       if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
++        if (auto fp = ProfileFingerprintState::Get().Snapshot();
++            fp.enabled && !fp.webgl_vendor.empty()) {
++          return WebGLAny(script_state, String::FromUtf8(fp.webgl_vendor));
++        }
+         return WebGLAny(script_state,
+                         String(ContextGL()->GetString(GL_VENDOR)));
+       }
+@@ -5504,6 +5514,19 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+     }
+     ContextGL()->ReadPixels(x, y, width, height, format, type, data);
+   }
++  if (auto fp = ProfileFingerprintState::Get().Snapshot();
++      fp.enabled && !fp.seed.empty() && data && width > 0 && height > 0) {
++    std::string origin;
++    if (auto* ctx = Host() ? Host()->GetTopExecutionContext() : nullptr;
++        ctx && ctx->GetSecurityOrigin()) {
++      origin = ctx->GetSecurityOrigin()->ToString().Utf8();
++    }
++    const auto pack_params = GetPackPixelStoreParams();
++    blink::fingerprint::ApplyWebGLReadPixelsNoise(
++        UNSAFE_TODO(base::span<uint8_t>(data, buffer_size.ValueOrDie())), width,
++        height, format, type, pack_params.alignment, pack_params.row_length,
++        pack_params.skip_pixels, pack_params.skip_rows, fp.seed, origin);
++  }
+ }
+ 
+ void WebGLRenderingContextBase::RenderbufferStorageImpl(
+diff --git a/third_party/blink/renderer/platform/loader/fetch/url_loader/dedicated_or_shared_worker_global_scope_context_impl.cc b/third_party/blink/renderer/platform/loader/fetch/url_loader/dedicated_or_shared_worker_global_scope_context_impl.cc
+index 96e26be..c7ec364 100644
+--- a/third_party/blink/renderer/platform/loader/fetch/url_loader/dedicated_or_shared_worker_global_scope_context_impl.cc
++++ b/third_party/blink/renderer/platform/loader/fetch/url_loader/dedicated_or_shared_worker_global_scope_context_impl.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "third_party/blink/renderer/platform/loader/fetch/url_loader/dedicated_or_shared_worker_global_scope_context_impl.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ 
+ #include <algorithm>
+ #include <utility>
+@@ -219,7 +220,10 @@ DedicatedOrSharedWorkerGlobalScopeContextImpl::
+       pending_resource_load_info_notifier_(
+           std::move(pending_resource_load_info_notifier)),
+       service_worker_provider_context_(
+-          std::move(service_worker_provider_context)) {}
++          std::move(service_worker_provider_context)) {
++  ProfileFingerprintState::Get().UpdateFromRendererPreferences(
++      renderer_preferences_);
++}
+ 
+ scoped_refptr<WebDedicatedOrSharedWorkerGlobalScopeContext>
+ DedicatedOrSharedWorkerGlobalScopeContextImpl::CloneForNestedWorker(
+@@ -653,6 +657,7 @@ void DedicatedOrSharedWorkerGlobalScopeContextImpl::NotifyUpdate(
+     accept_languages_watcher->NotifyUpdate();
+   }
+   renderer_preferences_ = new_prefs;
++  ProfileFingerprintState::Get().UpdateFromRendererPreferences(new_prefs);
+   for (auto& watcher : child_preference_watchers_) {
+     watcher->NotifyUpdate(new_prefs);
    }

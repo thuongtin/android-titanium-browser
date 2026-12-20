@@ -61,19 +61,139 @@ SH
 ' _ "$REPO_ROOT/build-local.sh"
 echo "PASS: shell scripts syntax valid & build-local.sh trap regression passed"
 
-echo "=== 2b. Patch regression assertions (Codex findings #1, #2, #3) ==="
+echo "=== 2b. Patch regression assertions (Codex R1 #1-#3 & R2 #1, #3, #4, #5, #6) ==="
 python3 - "$REPO_ROOT" <<'PY'
 from pathlib import Path
 import sys
 repo = Path(sys.argv[1])
 p13 = (repo / "patches/0013-Apply-per-profile-proxy-prefs-leak-guards-and-HTTP-p.patch").read_text()
-assert "&auth_required_callback" in p13 and "std::move(auth_required_callback)" not in p13, "Finding #1 regression"
+assert "&auth_required_callback" in p13 and "std::move(auth_required_callback)" not in p13, "R1 #1 regression"
+assert "ClearPref(prefs::kWebRTCIPHandlingPolicy)" not in p13, "R2 #4: Direct must not clear user WebRTC pref"
+assert "IsProxyEnabled(" in p13 and "SaveUserPreloadingPrefIfUnset(" in p13, "R2 #4: non-destructive proxy guards missing"
+
+p20 = (repo / "patches/0020-Add-per-profile-fingerprint-config-state-and-noise-h.patch").read_text()
+assert "pack_alignment" in p20 and "pack_row_length" in p20 and "pack_skip_pixels" in p20 and "pack_skip_rows" in p20, "R2 #5: pack params missing in 0020"
+assert "SetRendererPreferencesObserver" in p20, "R2 #3: renderer prefs observer missing in 0020"
+
 p21 = (repo / "patches/0021-Wire-per-profile-fingerprint-registry-UA-CH-and-pref.patch").read_text()
-assert "ClearPref(language::prefs::kAcceptLanguages)" not in p21, "Finding #2 regression"
+assert "ClearPref(language::prefs::kAcceptLanguages)" not in p21, "R1 #2 regression"
+assert "std::move(auth_required_callback)" not in p21, "R2 #1: stale auth_required_callback hunk in 0021"
+
 p22 = (repo / "patches/0022-Apply-Blink-timezone-hardware-screen-canvas-webgl-an.patch").read_text()
-assert "host_locale" in p22 and "icu::Locale::setDefault(*locale_state->host_locale" in p22, "Finding #3 regression"
-print("PASS: C++ patch regression assertions (0013, 0021, 0022)")
+assert "host_locale" in p22 and "icu::Locale::setDefault(*locale_state->host_locale" in p22, "R1 #3 regression"
+assert "web_service_worker_fetch_context_impl.cc" in p22, "R2 #3: ServiceWorker prefs hook missing"
+assert "dedicated_or_shared_worker_global_scope_context_impl.cc" in p22, "R2 #3: Dedicated/SharedWorker prefs hook missing"
+assert "ApplyProfileLocaleAndTimezone" in p22, "R2 #3: centralized TZ/locale observer missing"
+assert "GetPackPixelStoreParams()" in p22, "R2 #5: WebGL pack store params not passed"
+
+libbox_go = (repo / "singbox/libbox/libbox.go").read_text()
+assert "validateSemanticOptions" in libbox_go and "box.New(" in libbox_go, "R2 #6: semantic validation missing in libbox.go"
+print("PASS: C++/Go patch regression assertions (0013, 0020, 0021, 0022, libbox.go)")
 PY
+
+echo "=== 2c. Host C++ unit test for WebGL2 PACK_* readPixels noise stride (Codex R2 #5) ==="
+TMP_CPP="$(mktemp -d)"
+cat > "$TMP_CPP/webgl_pack_test.cc" <<'CPP'
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <vector>
+
+namespace {
+uint64_t SplitMix64(uint64_t x) {
+  x += 0x9e3779b97f4a7c15ULL;
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+  return x ^ (x >> 31);
+}
+
+void ApplyWebGLReadPixelsNoiseRef(uint8_t* data,
+                                  size_t byte_length,
+                                  int width,
+                                  int height,
+                                  int bytes_per_pixel,
+                                  int pack_alignment,
+                                  int pack_row_length,
+                                  int pack_skip_pixels,
+                                  int pack_skip_rows,
+                                  uint64_t seed) {
+  if (!data || width <= 0 || height <= 0 || bytes_per_pixel < 3) return;
+  const int alignment = std::max(1, pack_alignment);
+  const size_t bpp = static_cast<size_t>(bytes_per_pixel);
+  const size_t row_pixels =
+      pack_row_length > 0 ? static_cast<size_t>(pack_row_length) : static_cast<size_t>(width);
+  const size_t unaligned_row_bytes = row_pixels * bpp;
+  const size_t row_stride =
+      ((unaligned_row_bytes + static_cast<size_t>(alignment) - 1) /
+       static_cast<size_t>(alignment)) *
+      static_cast<size_t>(alignment);
+  const size_t base_offset =
+      static_cast<size_t>(std::max(0, pack_skip_rows)) * row_stride +
+      static_cast<size_t>(std::max(0, pack_skip_pixels)) * bpp;
+  const size_t active_row_bytes = static_cast<size_t>(width) * bpp;
+  const int channels = std::min(3, bytes_per_pixel);
+  for (int y = 0; y < height; ++y) {
+    const size_t row_start = base_offset + static_cast<size_t>(y) * row_stride;
+    if (row_start + active_row_bytes > byte_length) break;
+    for (int x = 0; x < width; ++x) {
+      const size_t idx = row_start + static_cast<size_t>(x) * bpp;
+      if (bytes_per_pixel >= 4 && data[idx + 3] == 0) continue;
+      for (int c = 0; c < channels; ++c) {
+        uint64_t h = SplitMix64(seed ^ (static_cast<uint64_t>(y) << 32) ^
+                                (static_cast<uint64_t>(x) << 8) ^ static_cast<uint64_t>(c));
+        int delta = static_cast<int>(h % 3) - 1;
+        int val = std::clamp(static_cast<int>(data[idx + c]) + delta, 0, 255);
+        data[idx + c] = static_cast<uint8_t>(val);
+      }
+    }
+  }
+}
+}  // namespace
+
+int main() {
+  // Case 1: RGB8 (3 bpp), width=2, height=2, PACK_ROW_LENGTH=4, PACK_ALIGNMENT=4,
+  // PACK_SKIP_PIXELS=1, PACK_SKIP_ROWS=1.
+  // row_stride = align4(4 * 3) = 12. Total 4 rows = 48 bytes.
+  // Active pixels: rows 1..2, cols 1..2 => byte offsets:
+  //   row 1: [12+3 .. 12+8] = [15..20]
+  //   row 2: [24+3 .. 24+8] = [27..32]
+  std::vector<uint8_t> buf(48, 0x5A);
+  std::vector<uint8_t> orig = buf;
+  ApplyWebGLReadPixelsNoiseRef(buf.data(), buf.size(), 2, 2, 3, 4, 4, 1, 1, 0x123456789ABCDEF0ULL);
+  int active_changed = 0;
+  for (size_t i = 0; i < buf.size(); ++i) {
+    bool is_active = (i >= 15 && i <= 20) || (i >= 27 && i <= 32);
+    if (!is_active) {
+      assert(buf[i] == orig[i] && "padding/skipped byte was corrupted!");
+    } else {
+      int diff = static_cast<int>(buf[i]) - static_cast<int>(orig[i]);
+      assert(diff >= -1 && diff <= 1);
+      if (diff != 0) active_changed++;
+    }
+  }
+  assert(active_changed > 0);
+
+  // Case 2: RGB8 (3 bpp), width=1, height=2, PACK_ROW_LENGTH=0, PACK_ALIGNMENT=4 -> stride=4
+  // Active bytes: [0..2], [4..6]; padding bytes [3], [7] MUST stay intact.
+  std::vector<uint8_t> buf2(8, 0x80);
+  buf2[3] = 0xAA;
+  buf2[7] = 0xBB;
+  ApplyWebGLReadPixelsNoiseRef(buf2.data(), buf2.size(), 1, 2, 3, 4, 0, 0, 0, 0xCAFEBABE11223344ULL);
+  assert(buf2[3] == 0xAA && buf2[7] == 0xBB);
+
+  // Case 3: RGBA8 with alpha == 0 skipped
+  std::vector<uint8_t> buf3 = {100, 100, 100, 0, 100, 100, 100, 255};
+  ApplyWebGLReadPixelsNoiseRef(buf3.data(), buf3.size(), 2, 1, 4, 4, 0, 0, 0, 0xDEADBEEF00112233ULL);
+  assert(buf3[0] == 100 && buf3[1] == 100 && buf3[2] == 100 && buf3[3] == 0);
+  std::cout << "PASS: WebGL2 PACK_* stride & padding preservation unit test" << std::endl;
+  return 0;
+}
+CPP
+clang++ -std=c++20 -Wall -Wextra -Werror "$TMP_CPP/webgl_pack_test.cc" -o "$TMP_CPP/webgl_pack_test"
+"$TMP_CPP/webgl_pack_test"
+rm -rf "$TMP_CPP"
 
 echo "=== 3. JVM unit tests extracted directly from patches/0011, 0012, 0017, 0018, 0023 ==="
 TMP_DIR="$(mktemp -d)"
@@ -130,19 +250,30 @@ package libbox;
 public final class Libbox {
     public static String sRejectSubstring;
     public static String sLastStartedConfig;
+    public static boolean sFailStartKeepRunning;
+    public static int sStopCalls;
     private static boolean sRunning;
-    public static void resetForTest() { sRejectSubstring = null; sLastStartedConfig = null; sRunning = false; }
+    public static void resetForTest() {
+        sRejectSubstring = null;
+        sLastStartedConfig = null;
+        sFailStartKeepRunning = false;
+        sStopCalls = 0;
+        sRunning = false;
+    }
     public static void checkConfig(String json) throws Exception {
         if (sRejectSubstring != null && json != null && json.contains(sRejectSubstring)) {
             throw new IllegalArgumentException("rejected by mock libbox");
         }
     }
     public static void start(String json) throws Exception {
+        if (sFailStartKeepRunning) {
+            throw new IllegalArgumentException("replacement rejected; previous core kept alive");
+        }
         checkConfig(json);
         sLastStartedConfig = json;
         sRunning = true;
     }
-    public static void stop() { sRunning = false; }
+    public static void stop() { sStopCalls++; sRunning = false; }
     public static boolean isRunning() { return sRunning; }
     public static String version() { return "1.12.22-mock"; }
 }

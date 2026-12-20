@@ -1,18 +1,9 @@
-From 265ea36b8a3012c46b494b5dee07d3945cbece1c Mon Sep 17 00:00:00 2001
-From: Titanium Dev <dev@titanium.local>
-Date: Sun, 20 Dec 2026 20:29:16 +0700
-Subject: [PATCH 18/19] Add single-core SingBoxCoreManager and per-profile
- loopback wiring
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sun, 20 Dec 2026 21:45:00 +0700
+Subject: [PATCH] Add single-core SingBoxCoreManager and per-profile loopback wiring
 
 ---
- chrome/browser/profiles/android/BUILD.gn      |   3 +
- .../profiles/BrowserProfileProxyConfig.java   |  62 ++++-
- .../profiles/BrowserProfileProxyStore.java    |  21 ++
- .../browser/profiles/ProfileManager.java      |  23 ++
- .../browser/profiles/SingBoxCoreManager.java  | 219 ++++++++++++++++++
- 5 files changed, 321 insertions(+), 7 deletions(-)
- create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java
-
 diff --git a/chrome/browser/profiles/android/BUILD.gn b/chrome/browser/profiles/android/BUILD.gn
 index 9e535e4..f135932 100644
 --- a/chrome/browser/profiles/android/BUILD.gn
@@ -246,7 +237,7 @@ index 7ad43cc..b7608f3 100644
 +    }
  }
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
-index d1bf004..7faba98 100644
+index d1bf004..83e2af6 100644
 --- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
 @@ -289,6 +289,10 @@ public class ProfileManager {
@@ -303,9 +294,10 @@ index d1bf004..7faba98 100644
      }
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java
 new file mode 100644
+index 0000000..0866091
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,259 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -427,9 +419,13 @@ new file mode 100644
 +                sLastError = null;
 +                return true;
 +            } catch (Throwable t) {
-+                sActiveConfigJson = null;
 +                sLastError = sanitizeError(t);
-+                stopCoreLocked();
++                // libbox.Start validates and constructs the replacement before closing the
++                // healthy core (and rolls back on start failure). Only clear active state if
++                // the core actually stopped; never tear down a still-healthy core.
++                if (!isLibboxRunningSafe()) {
++                    sActiveConfigJson = null;
++                }
 +                return false;
 +            }
 +        }

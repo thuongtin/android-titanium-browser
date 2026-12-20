@@ -1,217 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Titanium Builder <builder@titanium.local>
-Date: Sun, 20 Dec 2026 14:15:00 +0700
+Date: Sun, 20 Dec 2026 21:45:00 +0700
 Subject: [PATCH] Add per-profile fingerprint config state and deterministic noise helpers
 
 ---
-diff --git a/third_party/blink/public/common/BUILD.gn b/third_party/blink/public/common/BUILD.gn
---- a/third_party/blink/public/common/BUILD.gn
-+++ b/third_party/blink/public/common/BUILD.gn
-@@ -270,6 +270,7 @@
-     "permissions_policy/policy_helper_public.h",
-     "permissions_policy/policy_value.h",
-     "renderer_preferences/renderer_preferences.h",
-+    "renderer_preferences/profile_fingerprint_state.h",
-     "responsiveness_metrics/user_interaction_latency.h",
-     "safe_url_pattern.h",
-     "scheduler/task_attribution_id.h",
-diff --git a/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h b/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
-new file mode 100644
---- /dev/null
-+++ b/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
-@@ -0,0 +1,91 @@
-+// Copyright 2026 The Chromium Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
-+#ifndef THIRD_PARTY_BLINK_PUBLIC_COMMON_RENDERER_PREFERENCES_PROFILE_FINGERPRINT_STATE_H_
-+#define THIRD_PARTY_BLINK_PUBLIC_COMMON_RENDERER_PREFERENCES_PROFILE_FINGERPRINT_STATE_H_
-+
-+#include <cstddef>
-+#include <cstdint>
-+#include <string>
-+#include <string_view>
-+
-+#include "base/containers/span.h"
-+#include "base/no_destructor.h"
-+#include "base/synchronization/lock.h"
-+#include "third_party/blink/public/common/common_export.h"
-+
-+namespace blink {
-+
-+struct RendererPreferences;
-+
-+struct BLINK_COMMON_EXPORT ProfileFingerprintSnapshot {
-+  bool enabled = false;
-+  std::string seed;
-+  uint32_t hardware_concurrency = 0;
-+  float device_memory = 0.0f;
-+  int32_t screen_width = 0;
-+  int32_t screen_height = 0;
-+  std::string webgl_vendor;
-+  std::string webgl_renderer;
-+
-+  ProfileFingerprintSnapshot();
-+  ProfileFingerprintSnapshot(const ProfileFingerprintSnapshot&);
-+  ProfileFingerprintSnapshot(ProfileFingerprintSnapshot&&);
-+  ~ProfileFingerprintSnapshot();
-+  ProfileFingerprintSnapshot& operator=(const ProfileFingerprintSnapshot&);
-+  ProfileFingerprintSnapshot& operator=(ProfileFingerprintSnapshot&&);
-+};
-+
-+// Thread-safe per-renderer-process snapshot of the active profile's
-+// deterministic fingerprint settings (updated from RendererPreferences).
-+class BLINK_COMMON_EXPORT ProfileFingerprintState {
-+ public:
-+  static ProfileFingerprintState& Get();
-+
-+  void UpdateFromRendererPreferences(const RendererPreferences& prefs);
-+  ProfileFingerprintSnapshot Snapshot() const;
-+
-+ private:
-+  friend class base::NoDestructor<ProfileFingerprintState>;
-+  ProfileFingerprintState();
-+  ~ProfileFingerprintState() = default;
-+
-+  mutable base::Lock lock_;
-+  ProfileFingerprintSnapshot state_ GUARDED_BY(lock_);
-+};
-+
-+namespace fingerprint {
-+
-+BLINK_COMMON_EXPORT uint64_t DeriveNoiseSeed(std::string_view profile_seed,
-+                                             std::string_view origin,
-+                                             std::string_view surface);
-+
-+BLINK_COMMON_EXPORT void ApplyCanvasRgbaNoise(base::span<uint8_t> pixels,
-+                                              int width,
-+                                              int height,
-+                                              size_t row_bytes,
-+                                              int origin_x,
-+                                              int origin_y,
-+                                              bool premultiplied,
-+                                              std::string_view profile_seed,
-+                                              std::string_view origin);
-+
-+BLINK_COMMON_EXPORT void ApplyWebGLReadPixelsNoise(
-+    base::span<uint8_t> data,
-+    int width,
-+    int height,
-+    uint32_t format,
-+    uint32_t type,
-+    std::string_view profile_seed,
-+    std::string_view origin);
-+
-+BLINK_COMMON_EXPORT void ApplyAudioChannelNoise(base::span<float> samples,
-+                                                uint32_t channel_index,
-+                                                std::string_view profile_seed,
-+                                                std::string_view origin);
-+
-+}  // namespace fingerprint
-+}  // namespace blink
-+
-+#endif  // THIRD_PARTY_BLINK_PUBLIC_COMMON_RENDERER_PREFERENCES_PROFILE_FINGERPRINT_STATE_H_
-diff --git a/third_party/blink/public/common/renderer_preferences/renderer_preferences.h b/third_party/blink/public/common/renderer_preferences/renderer_preferences.h
---- a/third_party/blink/public/common/renderer_preferences/renderer_preferences.h
-+++ b/third_party/blink/public/common/renderer_preferences/renderer_preferences.h
-@@ -108,6 +108,18 @@
-   int autofill_shortcut_modifiers = 0;
-   bool autofill_at_memory_double_ctrl_trigger_enabled = false;
- 
-+  // Deterministic per-profile fingerprint overrides (Titanium).
-+  bool fp_enabled{false};
-+  std::string fp_seed;
-+  std::string fp_timezone;
-+  UserAgentOverride fp_ua_override;
-+  uint32_t fp_hardware_concurrency{0};
-+  float fp_device_memory{0.0f};
-+  int32_t fp_screen_width{0};
-+  int32_t fp_screen_height{0};
-+  std::string fp_webgl_vendor;
-+  std::string fp_webgl_renderer;
-+
-   RendererPreferences();
-   RendererPreferences(const RendererPreferences& other);
-   RendererPreferences(RendererPreferences&& other);
-diff --git a/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h b/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h
---- a/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h
-+++ b/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h
-@@ -310,6 +310,51 @@
-     return data.global_privacy_control_devtools_override;
-   }
- 
-+  static bool fp_enabled(const ::blink::RendererPreferences& data) {
-+    return data.fp_enabled;
-+  }
-+
-+  static const std::string& fp_seed(const ::blink::RendererPreferences& data) {
-+    return data.fp_seed;
-+  }
-+
-+  static const std::string& fp_timezone(
-+      const ::blink::RendererPreferences& data) {
-+    return data.fp_timezone;
-+  }
-+
-+  static const ::blink::UserAgentOverride& fp_ua_override(
-+      const ::blink::RendererPreferences& data) {
-+    return data.fp_ua_override;
-+  }
-+
-+  static uint32_t fp_hardware_concurrency(
-+      const ::blink::RendererPreferences& data) {
-+    return data.fp_hardware_concurrency;
-+  }
-+
-+  static float fp_device_memory(const ::blink::RendererPreferences& data) {
-+    return data.fp_device_memory;
-+  }
-+
-+  static int32_t fp_screen_width(const ::blink::RendererPreferences& data) {
-+    return data.fp_screen_width;
-+  }
-+
-+  static int32_t fp_screen_height(const ::blink::RendererPreferences& data) {
-+    return data.fp_screen_height;
-+  }
-+
-+  static const std::string& fp_webgl_vendor(
-+      const ::blink::RendererPreferences& data) {
-+    return data.fp_webgl_vendor;
-+  }
-+
-+  static const std::string& fp_webgl_renderer(
-+      const ::blink::RendererPreferences& data) {
-+    return data.fp_webgl_renderer;
-+  }
-+
-   static bool Read(blink::mojom::RendererPreferencesDataView,
-                    ::blink::RendererPreferences* out);
- };
-diff --git a/third_party/blink/public/mojom/renderer_preferences.mojom b/third_party/blink/public/mojom/renderer_preferences.mojom
---- a/third_party/blink/public/mojom/renderer_preferences.mojom
-+++ b/third_party/blink/public/mojom/renderer_preferences.mojom
-@@ -229,4 +229,16 @@
-   // `is_global_privacy_control_setting_enabled`. If null, no override is set
-   // and the embedder's setting applies.
-   bool? global_privacy_control_devtools_override;
-+
-+  // Deterministic per-profile fingerprint overrides (Titanium).
-+  bool fp_enabled = false;
-+  string fp_seed;
-+  string fp_timezone;
-+  UserAgentOverride fp_ua_override;
-+  uint32 fp_hardware_concurrency = 0;
-+  float fp_device_memory = 0;
-+  int32 fp_screen_width = 0;
-+  int32 fp_screen_height = 0;
-+  string fp_webgl_vendor;
-+  string fp_webgl_renderer;
- };
 diff --git a/third_party/blink/common/BUILD.gn b/third_party/blink/common/BUILD.gn
+index 1ee8ee0..cf7739d 100644
 --- a/third_party/blink/common/BUILD.gn
 +++ b/third_party/blink/common/BUILD.gn
-@@ -253,6 +253,7 @@
+@@ -253,6 +253,7 @@ source_set("common") {
      "permissions_policy/policy_value.cc",
      "renderer_preferences/renderer_preferences.cc",
      "renderer_preferences/renderer_preferences_mojom_traits.cc",
@@ -221,9 +18,10 @@ diff --git a/third_party/blink/common/BUILD.gn b/third_party/blink/common/BUILD.
      "scheduler/web_scheduler_tracked_feature.cc",
 diff --git a/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
 new file mode 100644
+index 0000000..7b88b9f
 --- /dev/null
 +++ b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,245 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -297,17 +95,30 @@ new file mode 100644
 +  return *instance;
 +}
 +
++void ProfileFingerprintState::SetRendererPreferencesObserver(
++    RendererPrefsObserver observer) {
++  base::AutoLock lock(lock_);
++  observer_ = observer;
++}
++
 +void ProfileFingerprintState::UpdateFromRendererPreferences(
 +    const RendererPreferences& prefs) {
-+  base::AutoLock lock(lock_);
-+  state_.enabled = prefs.fp_enabled;
-+  state_.seed = prefs.fp_seed;
-+  state_.hardware_concurrency = prefs.fp_hardware_concurrency;
-+  state_.device_memory = prefs.fp_device_memory;
-+  state_.screen_width = prefs.fp_screen_width;
-+  state_.screen_height = prefs.fp_screen_height;
-+  state_.webgl_vendor = prefs.fp_webgl_vendor;
-+  state_.webgl_renderer = prefs.fp_webgl_renderer;
++  RendererPrefsObserver obs = nullptr;
++  {
++    base::AutoLock lock(lock_);
++    state_.enabled = prefs.fp_enabled;
++    state_.seed = prefs.fp_seed;
++    state_.hardware_concurrency = prefs.fp_hardware_concurrency;
++    state_.device_memory = prefs.fp_device_memory;
++    state_.screen_width = prefs.fp_screen_width;
++    state_.screen_height = prefs.fp_screen_height;
++    state_.webgl_vendor = prefs.fp_webgl_vendor;
++    state_.webgl_renderer = prefs.fp_webgl_renderer;
++    obs = observer_;
++  }
++  if (obs) {
++    obs(prefs);
++  }
 +}
 +
 +ProfileFingerprintSnapshot ProfileFingerprintState::Snapshot() const {
@@ -349,7 +160,8 @@ new file mode 100644
 +  const uint64_t base_seed = DeriveNoiseSeed(profile_seed, origin, "canvas2d");
 +  for (int y = 0; y < height; ++y) {
 +    const size_t row_off = static_cast<size_t>(y) * row_bytes;
-+    const uint64_t cy = static_cast<uint64_t>(static_cast<int64_t>(y) + origin_y);
++    const uint64_t cy =
++        static_cast<uint64_t>(static_cast<int64_t>(y) + origin_y);
 +    for (int x = 0; x < width; ++x) {
 +      const size_t off = row_off + static_cast<size_t>(x) * 4u;
 +      const uint8_t alpha = pixels[off + 3];
@@ -375,33 +187,50 @@ new file mode 100644
 +                               int height,
 +                               uint32_t format,
 +                               uint32_t type,
++                               int pack_alignment,
++                               int pack_row_length,
++                               int pack_skip_pixels,
++                               int pack_skip_rows,
 +                               std::string_view profile_seed,
 +                               std::string_view origin) {
 +  if (profile_seed.empty() || width <= 0 || height <= 0 ||
-+      type != kGlUnsignedByte) {
++      type != kGlUnsignedByte || pack_skip_pixels < 0 || pack_skip_rows < 0) {
 +    return;
 +  }
 +  const size_t bpp = (format == kGlRgba) ? 4u : (format == kGlRgb ? 3u : 0u);
 +  if (bpp == 0u) {
 +    return;
 +  }
-+  const size_t total =
-+      static_cast<size_t>(width) * static_cast<size_t>(height) * bpp;
-+  if (data.size() < total) {
++  const size_t align =
++      (pack_alignment == 1 || pack_alignment == 2 || pack_alignment == 4 ||
++       pack_alignment == 8)
++          ? static_cast<size_t>(pack_alignment)
++          : 4u;
++  const size_t pixels_per_row =
++      (pack_row_length > 0) ? static_cast<size_t>(pack_row_length)
++                            : static_cast<size_t>(width);
++  const size_t unaligned_row_bytes = pixels_per_row * bpp;
++  const size_t row_stride =
++      ((unaligned_row_bytes + align - 1u) / align) * align;
++  const size_t start_offset =
++      static_cast<size_t>(pack_skip_rows) * row_stride +
++      static_cast<size_t>(pack_skip_pixels) * bpp;
++  const size_t last_row_end =
++      start_offset + static_cast<size_t>(height - 1) * row_stride +
++      static_cast<size_t>(width) * bpp;
++  if (last_row_end > data.size()) {
 +    return;
 +  }
 +  const uint64_t base_seed = DeriveNoiseSeed(profile_seed, origin, "webgl");
 +  for (int y = 0; y < height; ++y) {
++    const size_t row_base = start_offset + static_cast<size_t>(y) * row_stride;
 +    for (int x = 0; x < width; ++x) {
-+      const size_t off =
-+          (static_cast<size_t>(y) * static_cast<size_t>(width) +
-+           static_cast<size_t>(x)) *
-+          bpp;
++      const size_t off = row_base + static_cast<size_t>(x) * bpp;
 +      if (bpp == 4u && data[off + 3] == 0) {
 +        continue;
 +      }
-+      const uint64_t h =
-+          MixCoord(base_seed, static_cast<uint64_t>(x), static_cast<uint64_t>(y));
++      const uint64_t h = MixCoord(base_seed, static_cast<uint64_t>(x),
++                                  static_cast<uint64_t>(y));
 +      if ((h & 7ULL) != 0ULL) {
 +        continue;
 +      }
@@ -439,9 +268,10 @@ new file mode 100644
 +}  // namespace fingerprint
 +}  // namespace blink
 diff --git a/third_party/blink/common/renderer_preferences/renderer_preferences_mojom_traits.cc b/third_party/blink/common/renderer_preferences/renderer_preferences_mojom_traits.cc
+index 85d0e3e..7de2104 100644
 --- a/third_party/blink/common/renderer_preferences/renderer_preferences_mojom_traits.cc
 +++ b/third_party/blink/common/renderer_preferences/renderer_preferences_mojom_traits.cc
-@@ -141,6 +141,27 @@
+@@ -141,6 +141,27 @@ bool StructTraits<blink::mojom::RendererPreferencesDataView,
    out->global_privacy_control_devtools_override =
        data.global_privacy_control_devtools_override();
  
@@ -469,3 +299,221 @@ diff --git a/third_party/blink/common/renderer_preferences/renderer_preferences_
    return true;
  }
  
+diff --git a/third_party/blink/public/common/BUILD.gn b/third_party/blink/public/common/BUILD.gn
+index f836542..e546d5b 100644
+--- a/third_party/blink/public/common/BUILD.gn
++++ b/third_party/blink/public/common/BUILD.gn
+@@ -270,6 +270,7 @@ source_set("headers") {
+     "permissions_policy/policy_helper_public.h",
+     "permissions_policy/policy_value.h",
+     "renderer_preferences/renderer_preferences.h",
++    "renderer_preferences/profile_fingerprint_state.h",
+     "responsiveness_metrics/user_interaction_latency.h",
+     "safe_url_pattern.h",
+     "scheduler/task_attribution_id.h",
+diff --git a/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h b/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
+new file mode 100644
+index 0000000..d742295
+--- /dev/null
++++ b/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
+@@ -0,0 +1,100 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_PUBLIC_COMMON_RENDERER_PREFERENCES_PROFILE_FINGERPRINT_STATE_H_
++#define THIRD_PARTY_BLINK_PUBLIC_COMMON_RENDERER_PREFERENCES_PROFILE_FINGERPRINT_STATE_H_
++
++#include <cstddef>
++#include <cstdint>
++#include <string>
++#include <string_view>
++
++#include "base/containers/span.h"
++#include "base/no_destructor.h"
++#include "base/synchronization/lock.h"
++#include "third_party/blink/public/common/common_export.h"
++
++namespace blink {
++
++struct RendererPreferences;
++
++struct BLINK_COMMON_EXPORT ProfileFingerprintSnapshot {
++  bool enabled = false;
++  std::string seed;
++  uint32_t hardware_concurrency = 0;
++  float device_memory = 0.0f;
++  int32_t screen_width = 0;
++  int32_t screen_height = 0;
++  std::string webgl_vendor;
++  std::string webgl_renderer;
++
++  ProfileFingerprintSnapshot();
++  ProfileFingerprintSnapshot(const ProfileFingerprintSnapshot&);
++  ProfileFingerprintSnapshot(ProfileFingerprintSnapshot&&);
++  ~ProfileFingerprintSnapshot();
++  ProfileFingerprintSnapshot& operator=(const ProfileFingerprintSnapshot&);
++  ProfileFingerprintSnapshot& operator=(ProfileFingerprintSnapshot&&);
++};
++
++// Thread-safe per-renderer-process snapshot of the active profile's
++// deterministic fingerprint settings (updated from RendererPreferences in
++// pages as well as Dedicated, Shared, and Service Worker contexts).
++class BLINK_COMMON_EXPORT ProfileFingerprintState {
++ public:
++  using RendererPrefsObserver = void (*)(const RendererPreferences&);
++
++  static ProfileFingerprintState& Get();
++
++  void SetRendererPreferencesObserver(RendererPrefsObserver observer);
++  void UpdateFromRendererPreferences(const RendererPreferences& prefs);
++  ProfileFingerprintSnapshot Snapshot() const;
++
++ private:
++  friend class base::NoDestructor<ProfileFingerprintState>;
++  ProfileFingerprintState();
++  ~ProfileFingerprintState() = default;
++
++  mutable base::Lock lock_;
++  ProfileFingerprintSnapshot state_ GUARDED_BY(lock_);
++  RendererPrefsObserver observer_ GUARDED_BY(lock_) = nullptr;
++};
++
++namespace fingerprint {
++
++BLINK_COMMON_EXPORT uint64_t DeriveNoiseSeed(std::string_view profile_seed,
++                                             std::string_view origin,
++                                             std::string_view surface);
++
++BLINK_COMMON_EXPORT void ApplyCanvasRgbaNoise(base::span<uint8_t> pixels,
++                                              int width,
++                                              int height,
++                                              size_t row_bytes,
++                                              int origin_x,
++                                              int origin_y,
++                                              bool premultiplied,
++                                              std::string_view profile_seed,
++                                              std::string_view origin);
++
++BLINK_COMMON_EXPORT void ApplyWebGLReadPixelsNoise(
++    base::span<uint8_t> data,
++    int width,
++    int height,
++    uint32_t format,
++    uint32_t type,
++    int pack_alignment,
++    int pack_row_length,
++    int pack_skip_pixels,
++    int pack_skip_rows,
++    std::string_view profile_seed,
++    std::string_view origin);
++
++BLINK_COMMON_EXPORT void ApplyAudioChannelNoise(base::span<float> samples,
++                                                uint32_t channel_index,
++                                                std::string_view profile_seed,
++                                                std::string_view origin);
++
++}  // namespace fingerprint
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_PUBLIC_COMMON_RENDERER_PREFERENCES_PROFILE_FINGERPRINT_STATE_H_
+diff --git a/third_party/blink/public/common/renderer_preferences/renderer_preferences.h b/third_party/blink/public/common/renderer_preferences/renderer_preferences.h
+index c6b9d9c..7f3eee8 100644
+--- a/third_party/blink/public/common/renderer_preferences/renderer_preferences.h
++++ b/third_party/blink/public/common/renderer_preferences/renderer_preferences.h
+@@ -108,6 +108,18 @@ struct BLINK_COMMON_EXPORT RendererPreferences {
+   int autofill_shortcut_modifiers = 0;
+   bool autofill_at_memory_double_ctrl_trigger_enabled = false;
+ 
++  // Deterministic per-profile fingerprint overrides (Titanium).
++  bool fp_enabled{false};
++  std::string fp_seed;
++  std::string fp_timezone;
++  UserAgentOverride fp_ua_override;
++  uint32_t fp_hardware_concurrency{0};
++  float fp_device_memory{0.0f};
++  int32_t fp_screen_width{0};
++  int32_t fp_screen_height{0};
++  std::string fp_webgl_vendor;
++  std::string fp_webgl_renderer;
++
+   RendererPreferences();
+   RendererPreferences(const RendererPreferences& other);
+   RendererPreferences(RendererPreferences&& other);
+diff --git a/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h b/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h
+index 3066545..c179a11 100644
+--- a/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h
++++ b/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h
+@@ -310,6 +310,51 @@ struct BLINK_COMMON_EXPORT
+     return data.global_privacy_control_devtools_override;
+   }
+ 
++  static bool fp_enabled(const ::blink::RendererPreferences& data) {
++    return data.fp_enabled;
++  }
++
++  static const std::string& fp_seed(const ::blink::RendererPreferences& data) {
++    return data.fp_seed;
++  }
++
++  static const std::string& fp_timezone(
++      const ::blink::RendererPreferences& data) {
++    return data.fp_timezone;
++  }
++
++  static const ::blink::UserAgentOverride& fp_ua_override(
++      const ::blink::RendererPreferences& data) {
++    return data.fp_ua_override;
++  }
++
++  static uint32_t fp_hardware_concurrency(
++      const ::blink::RendererPreferences& data) {
++    return data.fp_hardware_concurrency;
++  }
++
++  static float fp_device_memory(const ::blink::RendererPreferences& data) {
++    return data.fp_device_memory;
++  }
++
++  static int32_t fp_screen_width(const ::blink::RendererPreferences& data) {
++    return data.fp_screen_width;
++  }
++
++  static int32_t fp_screen_height(const ::blink::RendererPreferences& data) {
++    return data.fp_screen_height;
++  }
++
++  static const std::string& fp_webgl_vendor(
++      const ::blink::RendererPreferences& data) {
++    return data.fp_webgl_vendor;
++  }
++
++  static const std::string& fp_webgl_renderer(
++      const ::blink::RendererPreferences& data) {
++    return data.fp_webgl_renderer;
++  }
++
+   static bool Read(blink::mojom::RendererPreferencesDataView,
+                    ::blink::RendererPreferences* out);
+ };
+diff --git a/third_party/blink/public/mojom/renderer_preferences.mojom b/third_party/blink/public/mojom/renderer_preferences.mojom
+index 2c3e229..dca011d 100644
+--- a/third_party/blink/public/mojom/renderer_preferences.mojom
++++ b/third_party/blink/public/mojom/renderer_preferences.mojom
+@@ -229,4 +229,16 @@ struct RendererPreferences {
+   // `is_global_privacy_control_setting_enabled`. If null, no override is set
+   // and the embedder's setting applies.
+   bool? global_privacy_control_devtools_override;
++
++  // Deterministic per-profile fingerprint overrides (Titanium).
++  bool fp_enabled = false;
++  string fp_seed;
++  string fp_timezone;
++  UserAgentOverride fp_ua_override;
++  uint32 fp_hardware_concurrency = 0;
++  float fp_device_memory = 0;
++  int32 fp_screen_width = 0;
++  int32 fp_screen_height = 0;
++  string fp_webgl_vendor;
++  string fp_webgl_renderer;
+ };

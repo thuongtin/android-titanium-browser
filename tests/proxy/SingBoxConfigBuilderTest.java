@@ -120,17 +120,65 @@ public final class SingBoxConfigBuilderTest {
         checkEq("http", pHttp.protocol, "http protocol");
         check(pHttp.outboundJson.contains("\"username\":\"beta\""), "http user");
 
-        // 9. Raw JSON outbound rewrites tag cleanly
-        String rawJson = "{\"type\":\"socks\",\"tag\":\"old\",\"server\":\"127.0.0.1\",\"server_port\":18081}";
-        SingBoxConfigBuilder.ParsedOutbound pRaw =
-                SingBoxConfigBuilder.parseOutbound(rawJson, "out-Custom");
-        check(pRaw != null, "raw json parsed");
-        check(pRaw.outboundJson.contains("\"tag\":\"out-Custom\""), "raw json rewrites tag");
-        check(!pRaw.outboundJson.contains("\"tag\":\"old\""), "old tag stripped");
+        // 9. Raw JSON outbound rewrites tag cleanly regardless of field position (Codex R2 #2)
+        String[] rawCases = {
+            // Tag in middle
+            "{\"type\":\"socks\",\"tag\":\"old\",\"server\":\"127.0.0.1\",\"server_port\":18081}",
+            // Tag at start
+            "{\"tag\":\"old\",\"type\":\"socks\",\"server\":\"127.0.0.1\",\"server_port\":18081}",
+            // Tag at end (previously left trailing comma ,})
+            "{\"type\":\"socks\",\"server\":\"127.0.0.1\",\"server_port\":18081,\"tag\":\"old\"}",
+            // Tag absent
+            "{\"type\":\"socks\",\"server\":\"127.0.0.1\",\"server_port\":18081}",
+            // Tag with spaces around colon and nested object containing its own "tag"
+            "{\"type\":\"socks\",\"server\":\"127.0.0.1\",\"server_port\":18081,"
+                    + "\"nested\":{\"tag\":\"keep-nested\"},\"tag\" : \"old\" }"
+        };
+        for (int i = 0; i < rawCases.length; i++) {
+            SingBoxConfigBuilder.ParsedOutbound pRaw =
+                    SingBoxConfigBuilder.parseOutbound(rawCases[i], "out-Custom");
+            check(pRaw != null, "raw json case " + i + " parsed");
+            check(pRaw.outboundJson.contains("\"tag\":\"out-Custom\""), "case " + i + " new tag");
+            check(!pRaw.outboundJson.contains("\"tag\":\"old\""), "case " + i + " old tag removed");
+            check(!pRaw.outboundJson.contains(",}"), "case " + i + " no trailing comma");
+            check(!pRaw.outboundJson.contains(",,"), "case " + i + " no double comma");
+            if (i == 4) {
+                check(
+                        pRaw.outboundJson.contains("\"tag\":\"keep-nested\""),
+                        "nested tag preserved");
+            }
+        }
+        // Tag as only other field beside type (start or end)
+        SingBoxConfigBuilder.ParsedOutbound pDirEnd =
+                SingBoxConfigBuilder.parseOutbound("{\"type\":\"direct\",\"tag\":\"old\"}", "o-d1");
+        check(pDirEnd != null && !pDirEnd.outboundJson.contains(",}"), "direct tag at end valid");
+        check(pDirEnd.outboundJson.contains("\"tag\":\"o-d1\""), "direct tag at end rewritten");
+        SingBoxConfigBuilder.ParsedOutbound pDirStart =
+                SingBoxConfigBuilder.parseOutbound("{\"tag\":\"old\",\"type\":\"direct\"}", "o-d2");
+        check(pDirStart != null && !pDirStart.outboundJson.contains(",}"), "direct tag start ok");
+        // Tag as literally the only field (still rejected because type is required)
+        check(
+                SingBoxConfigBuilder.parseOutbound("{\"tag\":\"only\"}", "o-only") == null,
+                "tag-only JSON without type rejected");
 
-        // 10. Invalid & unregistered raw JSON outbound configs rejected (Codex finding #5)
+        // 10. Invalid & unregistered raw JSON outbound configs + invalid UUIDs rejected
         check(SingBoxConfigBuilder.parseOutbound("", "x") == null, "empty rejected");
         check(SingBoxConfigBuilder.parseOutbound("ftp://1.2.3.4:21", "x") == null, "ftp rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound("vless://not-a-uuid@example.com:443", "x")
+                        == null,
+                "vless non-UUID rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound("tuic://not-a-uuid:pass@example.com:443", "x")
+                        == null,
+                "tuic non-UUID rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "{\"type\":\"vless\",\"server\":\"example.com\","
+                                        + "\"server_port\":443,\"uuid\":\"not-a-uuid\"}",
+                                "x")
+                        == null,
+                "raw json vless non-UUID rejected");
         check(SingBoxConfigBuilder.parseOutbound("{\"foo\":1}", "x") == null, "no type rejected");
         check(
                 SingBoxConfigBuilder.parseOutbound("{\"type\":\"not-a-protocol\"}", "x") == null,
@@ -176,7 +224,7 @@ public final class SingBoxConfigBuilderTest {
         // Regression test (Codex finding #5): one bad/rejected profile must NOT kill healthy
         // sing-box profiles sharing the single embedded core.
         libbox.Libbox.resetForTest();
-        libbox.Libbox.sRejectSubstring = "poison-uuid";
+        libbox.Libbox.sRejectSubstring = "deadbeef-1111-2222-3333-444444444444";
         try {
             Map<String, BrowserProfileProxyConfig> map = new LinkedHashMap<>();
             map.put(
@@ -185,7 +233,7 @@ public final class SingBoxConfigBuilderTest {
             map.put(
                     "Profile 2",
                     BrowserProfileProxyConfig.singBox(
-                            "vless://poison-uuid@edge.example.com:443?security=tls"));
+                            "vless://deadbeef-1111-2222-3333-444444444444@edge.example.com:443?security=tls"));
             boolean ok = SingBoxCoreManager.syncAllProfiles(map);
             check(ok, "healthy profile still starts shared core despite one broken profile");
             check(SingBoxCoreManager.isCoreRunning(), "shared core stays running");
@@ -199,13 +247,31 @@ public final class SingBoxConfigBuilderTest {
                     "validateSingleConfig rejects unregistered type");
             check(
                     SingBoxCoreManager.validateSingleConfig(
-                                    "vless://poison-uuid@edge.example.com:443?security=tls")
+                                    "vless://deadbeef-1111-2222-3333-444444444444@edge.example.com:443?security=tls")
                             != null,
                     "validateSingleConfig surfaces Libbox.checkConfig error");
             check(
                     SingBoxCoreManager.validateSingleConfig("socks5://gamma:pass3@127.0.0.1:18083")
                             == null,
                     "validateSingleConfig accepts valid socks5");
+
+            // Regression test (Codex R2 #6): when Libbox.start throws on a replacement config
+            // while keeping the existing core alive, SingBoxCoreManager must NOT call Libbox.stop().
+            libbox.Libbox.sRejectSubstring = null;
+            libbox.Libbox.sFailStartKeepRunning = true;
+            int stopCountBefore = libbox.Libbox.sStopCalls;
+            Map<String, BrowserProfileProxyConfig> map2 = new LinkedHashMap<>();
+            map2.put(
+                    "Profile 1",
+                    BrowserProfileProxyConfig.singBox("socks5://gamma:pass3@127.0.0.1:18083"));
+            map2.put(
+                    "Profile 3",
+                    BrowserProfileProxyConfig.singBox("http://beta:pass2@127.0.0.1:18082"));
+            boolean ok2 = SingBoxCoreManager.syncAllProfiles(map2);
+            check(!ok2, "failed replacement sync returns false");
+            check(SingBoxCoreManager.isCoreRunning(), "healthy core preserved on failed replacement");
+            checkEq(stopCountBefore, libbox.Libbox.sStopCalls, "Libbox.stop not called when core kept alive");
+            libbox.Libbox.sFailStartKeepRunning = false;
         } finally {
             libbox.Libbox.resetForTest();
             SingBoxCoreManager.syncAllProfiles(new LinkedHashMap<>());
