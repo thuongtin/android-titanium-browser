@@ -555,23 +555,6 @@ index 9be8534..10b2953 100644
    begin_params_->headers = headers.ToString();
    // |request_headers_| comes from |begin_params_|. Clear |request_headers_| now
    // so that if |request_headers_| are needed, they will be updated.
-diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
-index 4b4c8cd..d5c500b 100644
---- a/content/browser/renderer_host/render_process_host_impl.cc
-+++ b/content/browser/renderer_host/render_process_host_impl.cc
-@@ -2087,8 +2087,10 @@ bool RenderProcessHostImpl::Init() {
-   TRACE_EVENT("navigation", "RenderProcessHostImpl::Init",
-               perfetto::Flow::Global(trace_id));
-   GetRendererInterface()->InitializeRenderer(
--      GetContentClient()->browser()->GetUserAgent(),
--      GetContentClient()->browser()->GetUserAgentMetadata(),
-+      GetContentClient()->browser()->GetUserAgentForBrowserContext(
-+          GetBrowserContext()),
-+      GetContentClient()->browser()->GetUserAgentMetadataForBrowserContext(
-+          GetBrowserContext()),
-       storage_partition_impl_->cors_exempt_header_list(),
-       GetContentClient()->browser()->GetOriginTrialsSettings(), cpu_tier,
-       trace_id);
 diff --git a/content/browser/service_worker/service_worker_version.cc b/content/browser/service_worker/service_worker_version.cc
 index 9baaa2d..00e8417 100644
 --- a/content/browser/service_worker/service_worker_version.cc

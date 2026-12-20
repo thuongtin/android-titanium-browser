@@ -1,8 +1,8 @@
-From 7421a47cef91362b190b2e6ec208b78467ba1735 Mon Sep 17 00:00:00 2001
+From bf01bac4ff8d22bc6cf4350b474ca21ba514d625 Mon Sep 17 00:00:00 2001
 From: Titanium <titanium@local>
-Date: Sun, 20 Dec 2026 14:57:59 -0800
+Date: Sun, 20 Dec 2026 15:13:47 -0800
 Subject: [PATCH] Apply Blink page/worker timezone, locale, hardware, screen,
- canvas, OffscreenCanvas, WebGL2, and audio hooks
+ canvas, OffscreenCanvas, WebGL2/PBO, and audio hooks
 
 ---
  .../core/execution_context/navigator_base.cc  |   5 +
@@ -16,9 +16,10 @@ Subject: [PATCH] Apply Blink page/worker timezone, locale, hardware, screen,
  .../canvas2d/base_rendering_context_2d.cc     |  18 +++
  .../web_service_worker_fetch_context_impl.cc  |   7 +-
  .../modules/webaudio/offline_audio_context.cc |  20 +++
+ .../webgl/webgl2_rendering_context_base.cc    |  66 +++++++++
  .../webgl/webgl_rendering_context_base.cc     |  23 ++++
  ...shared_worker_global_scope_context_impl.cc |   7 +-
- 13 files changed, 303 insertions(+), 11 deletions(-)
+ 14 files changed, 369 insertions(+), 11 deletions(-)
 
 diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc b/third_party/blink/renderer/core/execution_context/navigator_base.cc
 index 83f427c..8bdcc44 100644
@@ -566,6 +567,91 @@ index 3200c45..74e0ac6 100644
    // Keep the target queued across `Resolve()` so synchronous thenable getters
    // can enqueue more chunks without starting a duplicate render.
    resolver->Resolve(rendered_buffer.Get());
+diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+index e1a2649..2719664 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+@@ -12,7 +12,12 @@
+ #include "base/numerics/checked_math.h"
+ #include "base/numerics/safe_conversions.h"
+ #include "gpu/command_buffer/client/gles2_interface.h"
++#include <algorithm>
++#include <string>
++
+ #include "third_party/blink/public/common/features.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
++#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
+ #include "third_party/blink/public/platform/web_graphics_context_3d_provider.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/webgl_any.h"
+ #include "third_party/blink/renderer/core/dom/document.h"
+@@ -927,6 +932,67 @@ void WebGL2RenderingContextBase::readPixels(GLint x,
+     ContextGL()->ReadPixels(x, y, width, height, format, type,
+                             reinterpret_cast<void*>(offset));
+   }
++
++  // Perturb PBO-backed readback in-place (preserving offset, PACK_ROW_LENGTH,
++  // PACK_ALIGNMENT, PACK_SKIP_PIXELS, PACK_SKIP_ROWS, and all untouched bytes)
++  // so getBufferSubData()/copyBufferSubData() match direct readPixels().
++  if (auto fp = ProfileFingerprintState::Get().Snapshot();
++      fp.enabled && !fp.seed.empty() && width > 0 && height > 0 &&
++      type == GL_UNSIGNED_BYTE && (format == GL_RGBA || format == GL_RGB)) {
++    const WebGLImageConversion::PixelStoreParams pack_params =
++        GetPackPixelStoreParams();
++    const size_t bpp = (format == GL_RGBA) ? 4u : 3u;
++    const size_t align =
++        (pack_params.alignment == 1 || pack_params.alignment == 2 ||
++         pack_params.alignment == 4 || pack_params.alignment == 8)
++            ? static_cast<size_t>(pack_params.alignment)
++            : 4u;
++    const size_t pixels_per_row =
++        pack_params.row_length > 0 ? static_cast<size_t>(pack_params.row_length)
++                                   : static_cast<size_t>(width);
++    base::CheckedNumeric<size_t> row_stride = pixels_per_row;
++    row_stride *= bpp;
++    row_stride = ((row_stride + (align - 1u)) / align) * align;
++    base::CheckedNumeric<size_t> start_offset =
++        static_cast<size_t>(std::max(0, pack_params.skip_rows));
++    start_offset *= row_stride;
++    start_offset += base::CheckMul(
++        static_cast<size_t>(std::max(0, pack_params.skip_pixels)), bpp);
++    base::CheckedNumeric<size_t> active_span =
++        base::CheckMul(static_cast<size_t>(height - 1), row_stride) +
++        base::CheckMul(static_cast<size_t>(width), bpp);
++    base::CheckedNumeric<size_t> end_offset = start_offset + active_span;
++    size_t start_bytes = 0;
++    size_t span_bytes = 0;
++    size_t end_bytes = 0;
++    if (start_offset.AssignIfValid(&start_bytes) &&
++        active_span.AssignIfValid(&span_bytes) &&
++        end_offset.AssignIfValid(&end_bytes) && span_bytes > 0 &&
++        static_cast<int64_t>(end_bytes) <= size) {
++      std::string origin;
++      if (auto* host = Host();
++          host && host->GetTopExecutionContext() &&
++          host->GetTopExecutionContext()->GetSecurityOrigin()) {
++        origin = host->GetTopExecutionContext()
++                     ->GetSecurityOrigin()
++                     ->ToString()
++                     .Utf8();
++      }
++      const GLintptr pbo_start =
++          static_cast<GLintptr>(offset + static_cast<int64_t>(start_bytes));
++      auto tmp = base::HeapArray<uint8_t>::Uninit(span_bytes);
++      ContextGL()->GetBufferSubDataCHROMIUM(
++          GL_PIXEL_PACK_BUFFER, pbo_start,
++          static_cast<GLsizeiptr>(span_bytes), tmp.data());
++      blink::fingerprint::ApplyWebGLReadPixelsNoise(
++          tmp.as_span(), width, height, format, type, pack_params.alignment,
++          pack_params.row_length, /*pack_skip_pixels=*/0,
++          /*pack_skip_rows=*/0, fp.seed, origin);
++      ContextGL()->BufferSubData(
++          GL_PIXEL_PACK_BUFFER, pbo_start,
++          static_cast<GLsizeiptr>(span_bytes), tmp.data());
++    }
++  }
+ }
+ 
+ void WebGL2RenderingContextBase::RenderbufferStorageHelper(
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 index afc9879..d92c624 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc

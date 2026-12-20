@@ -116,6 +116,7 @@ assert "SetRendererPreferencesObserver" in p20, "R2 #3: renderer prefs observer 
 p21 = (repo / "patches/0021-Wire-per-profile-fingerprint-registry-UA-CH-and-pref.patch").read_text()
 assert "ClearPref(language::prefs::kAcceptLanguages)" not in p21, "R1 #2 regression"
 assert "std::move(auth_required_callback)" not in p21, "R2 #1: stale auth_required_callback hunk in 0021"
+assert "render_process_host_impl.cc" not in p21, "R7 #1: must not bake preset UA/metadata into renderer process default"
 
 p22 = (repo / "patches/0022-Apply-Blink-timezone-hardware-screen-canvas-webgl-an.patch").read_text()
 assert "host_locale" in p22 and "icu::Locale::setDefault(*locale_state->host_locale" in p22, "R1 #3 regression"
@@ -125,6 +126,7 @@ assert "ApplyProfileLocaleAndTimezone" in p22, "R2 #3: centralized TZ/locale obs
 assert "GetPackPixelStoreParams()" in p22, "R2 #5: WebGL pack store params not passed"
 assert "LocaleConfigurationChangeNotification()" in p22 and "NotifyLocaleChangeOnMainThread" in p22 and "NotifyLocaleChangeOnWorkerThread" in p22, "R5 #2: V8 locale cache invalidation missing in 0022"
 assert "offscreen_canvas.cc" in p22 and "ApplyCanvasRgbaNoise" in p22, "R6 #4: OffscreenCanvas::convertToBlob noise missing in 0022"
+assert "webgl2_rendering_context_base.cc" in p22 and "GetBufferSubDataCHROMIUM" in p22 and "BufferSubData" in p22, "R7 #2: WebGL2 PBO readPixels noise missing in 0022"
 audio_section = p22[p22.index("offline_audio_context.cc"):]
 assert audio_section.index("ApplyAudioChannelNoise") < audio_section.index("resolver->Resolve(rendered_buffer.Get())"), "R6 #5: audio noise must run BEFORE resolver->Resolve()"
 
@@ -229,7 +231,28 @@ int main() {
   std::vector<uint8_t> buf3 = {100, 100, 100, 0, 100, 100, 100, 255};
   ApplyWebGLReadPixelsNoiseRef(buf3.data(), buf3.size(), 2, 1, 4, 4, 0, 0, 0, 0xDEADBEEF00112233ULL);
   assert(buf3[0] == 100 && buf3[1] == 100 && buf3[2] == 100 && buf3[3] == 0);
-  std::cout << "PASS: WebGL2 PACK_* stride & padding preservation unit test" << std::endl;
+
+  // Case 4 (Codex R7 #2): PBO offset=16 + PACK_ROW_LENGTH=4, PACK_ALIGNMENT=4,
+  // PACK_SKIP_PIXELS=1, PACK_SKIP_ROWS=1 -> in-place sub-span perturbation at
+  // [offset + start_bytes, offset + start_bytes + span_bytes) with skip=0 MUST match
+  // direct readPixels bit-for-bit and leave prefix/skipped/padding/trailing bytes untouched.
+  const size_t pbo_offset = 16;
+  const size_t start_bytes = 1 * 12 + 1 * 3;  // 15
+  const size_t span_bytes = (2 - 1) * 12 + 2 * 3;  // 18
+  std::vector<uint8_t> pbo(pbo_offset + 48 + 8, 0x5A);
+  std::vector<uint8_t> pbo_orig = pbo;
+  ApplyWebGLReadPixelsNoiseRef(
+      pbo.data() + pbo_offset + start_bytes, span_bytes,
+      2, 2, 3, 4, 4, 0, 0, 0x123456789ABCDEF0ULL);
+  // Every byte inside [pbo_offset .. pbo_offset + 48) MUST equal direct Case 1 `buf`!
+  for (size_t i = 0; i < 48; ++i) {
+    assert(pbo[pbo_offset + i] == buf[i] && "PBO readback diverged from direct readPixels!");
+  }
+  // Prefix [0..16) and trailing [64..72) bytes MUST stay untouched!
+  for (size_t i = 0; i < pbo_offset; ++i) assert(pbo[i] == pbo_orig[i]);
+  for (size_t i = pbo_offset + 48; i < pbo.size(); ++i) assert(pbo[i] == pbo_orig[i]);
+
+  std::cout << "PASS: WebGL2 PACK_* & PBO offset parity unit test" << std::endl;
   return 0;
 }
 CPP
