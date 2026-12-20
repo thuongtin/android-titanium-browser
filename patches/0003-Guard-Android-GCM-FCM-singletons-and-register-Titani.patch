@@ -1,0 +1,222 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 14:47:30 +0700
+Subject: [PATCH 03/10] Guard Android GCM/FCM singletons and register Titanium
+ shared prefs
+
+---
+ .../StrictPreferenceKeyChecker.java           |  4 --
+ chrome/browser/fcm/fcm_service_factory.cc     |  8 +++-
+ .../AllPreferenceKeyRegistries.java           |  4 +-
+ components/gcm_driver/gcm_driver_android.cc   | 44 +++++++++++++++++--
+ components/gcm_driver/gcm_driver_android.h    |  3 ++
+ .../shared_preferences/SharedPrefsUtils.java  | 23 +++++++---
+ 6 files changed, 69 insertions(+), 17 deletions(-)
+
+diff --git a/base/android/java/src/org/chromium/base/shared_preferences/StrictPreferenceKeyChecker.java b/base/android/java/src/org/chromium/base/shared_preferences/StrictPreferenceKeyChecker.java
+index a5a93c3..4485af1 100644
+--- a/base/android/java/src/org/chromium/base/shared_preferences/StrictPreferenceKeyChecker.java
++++ b/base/android/java/src/org/chromium/base/shared_preferences/StrictPreferenceKeyChecker.java
+@@ -63,10 +63,6 @@ class StrictPreferenceKeyChecker implements PreferenceKeyChecker {
+      * @return Whether |key| is in use.
+      */
+     private boolean isKeyInUse(String key) {
+-        if (SharedPrefsUtils.isKeyInUse(key)) {
+-            return true;
+-        }
+-
+         // For non-dynamic legacy keys, a simple map check is enough.
+         if (mRegistry.mLegacyFormatKeys.contains(key)) {
+             return true;
+diff --git a/chrome/browser/fcm/fcm_service_factory.cc b/chrome/browser/fcm/fcm_service_factory.cc
+index 5df69d8..885983c 100644
+--- a/chrome/browser/fcm/fcm_service_factory.cc
++++ b/chrome/browser/fcm/fcm_service_factory.cc
+@@ -45,7 +45,13 @@ FcmServiceFactory::BuildServiceInstanceForBrowserContext(
+ 
+ #if BUILDFLAG(IS_ANDROID)
+   // On Android, FCM messages and Installation IDs are managed through the
+-  // platform Firebase SDK via FcmDriverAndroid.
++  // process-wide platform Firebase SDK singleton via FcmDriverAndroid.
++  // Only bind it to the first regular profile initialized in this process.
++  static bool s_android_fcm_bound = false;
++  if (s_android_fcm_bound) {
++    return nullptr;
++  }
++  s_android_fcm_bound = true;
+   auto driver = std::make_unique<fcm::FcmDriverAndroid>();
+   return std::make_unique<fcm::FcmService>(std::move(driver));
+ #else
+diff --git a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/AllPreferenceKeyRegistries.java b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/AllPreferenceKeyRegistries.java
+index 6e88313..5c1909f 100644
+--- a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/AllPreferenceKeyRegistries.java
++++ b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/AllPreferenceKeyRegistries.java
+@@ -10,6 +10,7 @@ import androidx.annotation.VisibleForTesting;
+ 
+ import org.chromium.base.shared_preferences.KnownPreferenceKeyRegistries;
+ import org.chromium.base.shared_preferences.PreferenceKeyRegistry;
++import org.chromium.base.shared_preferences.SharedPrefsUtils;
+ import org.chromium.build.BuildConfig;
+ import org.chromium.build.annotations.CheckDiscard;
+ import org.chromium.build.annotations.NullMarked;
+@@ -26,7 +27,8 @@ public class AllPreferenceKeyRegistries {
+             BuildConfig.ENABLE_ASSERTS
+                     ? Set.of(
+                             assertNonNull(ChromeSharedPreferences.REGISTRY),
+-                            assertNonNull(CachedFlagsSharedPreferences.REGISTRY))
++                            assertNonNull(CachedFlagsSharedPreferences.REGISTRY),
++                            assertNonNull(SharedPrefsUtils.REGISTRY))
+                     : null;
+ 
+     public static void initializeKnownRegistries() {
+diff --git a/components/gcm_driver/gcm_driver_android.cc b/components/gcm_driver/gcm_driver_android.cc
+index 1553514..f292962 100644
+--- a/components/gcm_driver/gcm_driver_android.cc
++++ b/components/gcm_driver/gcm_driver_android.cc
+@@ -25,17 +25,34 @@ using base::android::JavaRef;
+ 
+ namespace gcm {
+ 
++namespace {
++// Java GCMDriver is a process-wide singleton on Android; only the first
++// regular profile binds to it so secondary profiles do not crash with
++// IllegalStateException("Already instantiated").
++GCMDriverAndroid* g_platform_bound_driver = nullptr;
++}  // namespace
++
+ GCMDriverAndroid::GCMDriverAndroid(
+     const base::FilePath& store_path,
+     const scoped_refptr<base::SequencedTaskRunner>& blocking_task_runner)
+     : GCMDriver(store_path, blocking_task_runner), recorder_(this) {
+-  JNIEnv* env = AttachCurrentThread();
+-  java_ref_.Reset(Java_GCMDriver_create(env, reinterpret_cast<intptr_t>(this)));
++  if (!g_platform_bound_driver) {
++    JNIEnv* env = AttachCurrentThread();
++    java_ref_.Reset(
++        Java_GCMDriver_create(env, reinterpret_cast<intptr_t>(this)));
++    g_platform_bound_driver = this;
++    is_platform_bound_ = true;
++  }
+ }
+ 
+ GCMDriverAndroid::~GCMDriverAndroid() {
+-  JNIEnv* env = AttachCurrentThread();
+-  Java_GCMDriver_destroy(env, java_ref_);
++  if (is_platform_bound_) {
++    JNIEnv* env = AttachCurrentThread();
++    Java_GCMDriver_destroy(env, java_ref_);
++    if (g_platform_bound_driver == this) {
++      g_platform_bound_driver = nullptr;
++    }
++  }
+ }
+ 
+ void GCMDriverAndroid::OnRegisterFinished(JNIEnv* env,
+@@ -114,6 +131,9 @@ void GCMDriverAndroid::ValidateRegistration(
+ void GCMDriverAndroid::AddAppHandler(const std::string& app_id,
+                                      GCMAppHandler* handler) {
+   GCMDriver::AddAppHandler(app_id, handler);
++  if (!is_platform_bound_) {
++    return;
++  }
+   JNIEnv* env = AttachCurrentThread();
+   // TODO(melandory, mamir): check if messages were persisted
+   // and only then go to java.
+@@ -183,6 +203,14 @@ void GCMDriverAndroid::RegisterImpl(
+     const std::string& app_id,
+     const std::vector<std::string>& sender_ids) {
+   DCHECK_EQ(1u, sender_ids.size());
++  if (!is_platform_bound_) {
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(&GCMDriverAndroid::RegisterFinished,
++                       weak_ptr_factory_.GetWeakPtr(), app_id, std::string(),
++                       GCMClient::GCM_DISABLED));
++    return;
++  }
+   JNIEnv* env = AttachCurrentThread();
+ 
+   recorder_.RecordRegistrationSent(app_id);
+@@ -197,6 +225,14 @@ void GCMDriverAndroid::UnregisterImpl(const std::string& app_id) {
+ void GCMDriverAndroid::UnregisterWithSenderIdImpl(
+     const std::string& app_id,
+     const std::string& sender_id) {
++  if (!is_platform_bound_) {
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(&GCMDriverAndroid::RemoveEncryptionInfoAfterUnregister,
++                       weak_ptr_factory_.GetWeakPtr(), app_id,
++                       GCMClient::GCM_DISABLED));
++    return;
++  }
+   JNIEnv* env = AttachCurrentThread();
+ 
+   recorder_.RecordUnregistrationSent(app_id);
+diff --git a/components/gcm_driver/gcm_driver_android.h b/components/gcm_driver/gcm_driver_android.h
+index abd4ae4..abf5463 100644
+--- a/components/gcm_driver/gcm_driver_android.h
++++ b/components/gcm_driver/gcm_driver_android.h
+@@ -12,6 +12,7 @@
+ #include <vector>
+ 
+ #include "base/android/scoped_java_ref.h"
++#include "base/memory/weak_ptr.h"
+ #include "base/compiler_specific.h"
+ #include "base/functional/bind.h"
+ #include "base/memory/scoped_refptr.h"
+@@ -88,6 +89,8 @@ class GCMDriverAndroid : public GCMDriver,
+ 
+  private:
+   base::android::ScopedJavaGlobalRef<jobject> java_ref_;
++  bool is_platform_bound_ = false;
++  base::WeakPtrFactory<GCMDriverAndroid> weak_ptr_factory_{this};
+ 
+   // Callback for SetGCMRecording.
+   GCMStatisticsRecordingCallback gcm_statistics_recording_callback_;
+diff --git a/titanium/chromium_src/base/android/java/src/org/chromium/base/shared_preferences/SharedPrefsUtils.java b/titanium/chromium_src/base/android/java/src/org/chromium/base/shared_preferences/SharedPrefsUtils.java
+index e9f9abe..1069c2a 100644
+--- a/titanium/chromium_src/base/android/java/src/org/chromium/base/shared_preferences/SharedPrefsUtils.java
++++ b/titanium/chromium_src/base/android/java/src/org/chromium/base/shared_preferences/SharedPrefsUtils.java
+@@ -1,8 +1,11 @@
+ package org.chromium.base.shared_preferences;
+ 
++import org.chromium.build.BuildConfig;
+ import org.chromium.build.annotations.CheckDiscard;
++import org.chromium.build.annotations.Nullable;
+ 
+ import java.util.Arrays;
++import java.util.Collections;
+ 
+ /**
+  * Wrapper utility class for both (Base)ChromePreferenceKeys and SharedPreferencesManager,
+@@ -125,17 +128,23 @@ public final class SharedPrefsUtils {
+                 new BoolSharedPref("open_links_in_incognito", false);
+     }
+ 
++    public static final @Nullable PreferenceKeyRegistry REGISTRY =
++            BuildConfig.ENABLE_ASSERTS
++                    ? new PreferenceKeyRegistry(
++                            "titanium_shared_prefs",
++                            Collections.emptyList(),
++                            Arrays.asList(
++                                    SharedPrefsExt.CLOSE_TABS_ON_EXIT.getKey(),
++                                    SharedPrefsExt.OPEN_LINKS_IN_INCOGNITO.getKey()),
++                            Collections.emptyList())
++                    : null;
++
+     static SharedPreferencesManager getSharedPrefManager() {
+-        return SharedPreferencesManager.getInstanceForRegistry(null);
++        return SharedPreferencesManager.getInstanceForRegistry(REGISTRY);
+     }
+ 
+     @CheckDiscard("Validation is performed in tests and in debug builds.")
+     static boolean isKeyInUse(String key) {
+-        // clang-format off
+-        return Arrays.asList(
+-            SharedPrefsExt.CLOSE_TABS_ON_EXIT.getKey(),
+-            SharedPrefsExt.OPEN_LINKS_IN_INCOGNITO.getKey()
+-        ).contains(key);
+-        // clang-format on
++        return REGISTRY != null && REGISTRY.mLegacyFormatKeys.contains(key);
+     }
+ }

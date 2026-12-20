@@ -1,0 +1,149 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 14:47:42 +0700
+Subject: [PATCH 10/10] Report external download manager launch result on
+ Android
+
+---
+ .../chromium/chrome/browser/tab/TabImpl.java  | 36 +++++++++++++++++++
+ chrome/browser/android/tab_android.cc         | 12 +++++++
+ chrome/browser/android/tab_android.h          |  4 +++
+ .../browser/extensions/api/tabs/tabs_api.cc   | 17 +++++++++
+ 4 files changed, 69 insertions(+)
+
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.java b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.java
+index 31f8c30..422aaa7 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.java
+@@ -9,8 +9,11 @@ import static org.chromium.chrome.browser.url_constants.UrlConstantResolver.getO
+ 
+ import android.annotation.SuppressLint;
+ import android.app.Activity;
++import android.content.ActivityNotFoundException;
+ import android.content.ComponentName;
+ import android.content.Context;
++import android.content.Intent;
++import android.content.pm.PackageManager;
+ import android.net.Uri;
+ import android.os.Build;
+ import android.os.SystemClock;
+@@ -139,6 +142,7 @@ import java.lang.annotation.Retention;
+ import java.lang.annotation.RetentionPolicy;
+ import java.lang.annotation.Target;
+ import java.lang.ref.WeakReference;
++import java.net.URISyntaxException;
+ import java.nio.ByteBuffer;
+ import java.util.Map;
+ import java.util.Objects;
+@@ -1131,6 +1135,38 @@ class TabImpl implements Tab {
+         }
+     }
+ 
++    @CalledByNative
++    private boolean launchExternalDownloadIntent(@JniType("std::string") String intentUrl) {
++        if (TextUtils.isEmpty(intentUrl) || !intentUrl.startsWith("intent:")) {
++            return false;
++        }
++        Context context = getContext();
++        if (context == null) {
++            context = ContextUtils.getApplicationContext();
++        }
++        try {
++            Intent intent = Intent.parseUri(intentUrl, Intent.URI_INTENT_SCHEME);
++            String targetPackage = intent.getPackage();
++            if (TextUtils.isEmpty(targetPackage)
++                    || targetPackage.equals(context.getPackageName())) {
++                return false;
++            }
++            intent.setComponent(null);
++            intent.setSelector(null);
++            intent.addCategory(Intent.CATEGORY_BROWSABLE);
++            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++            PackageManager pm = context.getPackageManager();
++            if (pm == null || pm.resolveActivity(intent, 0) == null) {
++                return false;
++            }
++            context.startActivity(intent);
++            return true;
++        } catch (URISyntaxException | ActivityNotFoundException | SecurityException e) {
++            Log.w(TAG, "Failed to launch external download manager intent", e);
++            return false;
++        }
++    }
++
+     private LoadUrlResult loadUrlInternal(LoadUrlParams params, GURL fixedUrl) {
+         if (mWebContents == null) return new LoadUrlResult(TabLoadStatus.PAGE_LOAD_FAILED, null);
+ 
+diff --git a/chrome/browser/android/tab_android.cc b/chrome/browser/android/tab_android.cc
+index 5f19f60..a07f803 100644
+--- a/chrome/browser/android/tab_android.cc
++++ b/chrome/browser/android/tab_android.cc
+@@ -1081,6 +1081,18 @@ void TabAndroid::UpdateProperties() {
+                                                 tab_group_token);
+ }
+ 
++bool TabAndroid::LaunchExternalDownloadIntent(const GURL& url) const {
++  if (!url.is_valid() || !url.SchemeIs("intent")) {
++    return false;
++  }
++  JNIEnv* env = base::android::AttachCurrentThread();
++  ScopedJavaLocalRef<jobject> jobj = GetJavaObject(env);
++  if (jobj.is_null()) {
++    return false;
++  }
++  return Java_TabImpl_launchExternalDownloadIntent(env, jobj, url.spec());
++}
++
+ ScopedJavaLocalRef<jobject> TabAndroid::GetJavaObject(JNIEnv* env) const {
+   return Java_TabImpl_getJavaObject(env, reinterpret_cast<intptr_t>(this));
+ }
+diff --git a/chrome/browser/android/tab_android.h b/chrome/browser/android/tab_android.h
+index 6646ebc..757d8ff 100644
+--- a/chrome/browser/android/tab_android.h
++++ b/chrome/browser/android/tab_android.h
+@@ -153,6 +153,10 @@ class TabAndroid : public tabs::TabInterface,
+   content::NavigationController::UserAgentOverrideOption
+   CalculateUserAgentOverrideOption(const GURL& url) const;
+ 
++  // Attempts to resolve and launch an explicit external download manager
++  // intent URI on Android, returning true only when the target app launched.
++  bool LaunchExternalDownloadIntent(const GURL& url) const;
++
+   // Return whether the tab is currently visible and the user can interact with
+   // it.
+   bool IsUserInteractable() const;
+diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
+index aabe403..3b907b2 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -30,6 +30,10 @@
+ #include "chrome/browser/extensions/window_controller.h"
+ #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
+ #include "chrome/browser/profiles/profile.h"
++#if BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/android/tab_android.h"
++#include "extensions/common/mojom/manifest.mojom-shared.h"
++#endif
+ #include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom-forward.h"
+ #include "chrome/browser/resource_coordinator/utils.h"
+ #include "chrome/browser/tab_list/tab_list_interface.h"
+@@ -1732,6 +1736,19 @@ bool TabsUpdateFunction::UpdateURL(content::WebContents* web_contents,
+             static_cast<int64_t>(ExtensionSearchRedirectedByApi::kTabsUpdate))
+         .Record(ukm::UkmRecorder::Get());
+   }
++#if BUILDFLAG(IS_ANDROID)
++  if (extension() &&
++      extension()->location() == mojom::ManifestLocation::kExternalPref &&
++      url->SchemeIs("intent")) {
++    TabAndroid* tab_android = TabAndroid::FromWebContents(web_contents);
++    if (!tab_android || !tab_android->LaunchExternalDownloadIntent(*url)) {
++      *error = "External download manager launch failed.";
++      return false;
++    }
++    return true;
++  }
++#endif
++
+   content::NavigationController::LoadURLParams load_params(*url);
+ 
+   // Treat extension-initiated navigations as renderer-initiated so that the URL

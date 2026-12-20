@@ -33,7 +33,10 @@ fetch_chromium() {
     replace "$SCRIPT_DIR/vanadium/patches" "VANADIUM" "TITANIUM"
     replace "$SCRIPT_DIR/vanadium/patches" "Vanadium" "Titanium"
     replace "$SCRIPT_DIR/vanadium/patches" "vanadium" "titanium"
-    git am --whitespace=nowarn --keep-non-patch $SCRIPT_DIR/vanadium/patches/*.patch
+    git am --whitespace=nowarn --keep-non-patch $SCRIPT_DIR/vanadium/patches/*.patch || return
+    if compgen -G "$SCRIPT_DIR/patches/*.patch" > /dev/null; then
+        git am --whitespace=nowarn --keep-non-patch "$SCRIPT_DIR"/patches/*.patch || return
+    fi
 }
 
 sync_chromium() {

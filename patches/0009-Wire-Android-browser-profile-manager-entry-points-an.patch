@@ -1,0 +1,405 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 14:47:42 +0700
+Subject: [PATCH 09/10] Wire Android browser profile manager entry points and
+ strings
+
+---
+ chrome/android/java/res/values/ids.xml        |   1 +
+ .../android/java/res/xml/main_preferences.xml |   5 +
+ .../chrome/browser/ChromeTabbedActivity.java  |  59 +++++++++-
+ .../chrome/browser/settings/MainSettings.java |  72 ++++++++++++
+ .../TabbedAppMenuPropertiesDelegate.java      |  18 +++
+ .../strings/android_chrome_strings.grd        | 104 ++++++++++++++++++
+ 6 files changed, 257 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/android/java/res/values/ids.xml b/chrome/android/java/res/values/ids.xml
+index 7714c85..4510ee0 100644
+--- a/chrome/android/java/res/values/ids.xml
++++ b/chrome/android/java/res/values/ids.xml
+@@ -228,6 +228,7 @@ found in the LICENSE file.
+     <item type="id" name="default_browser_promo_menu_id" />
+     <item type="id" name="direct_share_menu_id" />
+     <item type="id" name="disable_price_tracking_menu_id" />
++    <item type="id" name="browser_profiles_menu_id" />
+     <item type="id" name="divider_line_id" />
+     <item type="id" name="download_page_id" />
+     <item type="id" name="downloads_menu_id" />
+diff --git a/chrome/android/java/res/xml/main_preferences.xml b/chrome/android/java/res/xml/main_preferences.xml
+index 17f7871..ad87313 100644
+--- a/chrome/android/java/res/xml/main_preferences.xml
++++ b/chrome/android/java/res/xml/main_preferences.xml
+@@ -30,6 +30,11 @@ found in the LICENSE file.
+         android:key="basics_section"
+         android:order="5"
+         android:title="@string/prefs_section_basics"/>
++    <org.chromium.components.browser_ui.settings.ChromeBasePreference
++        android:key="browser_profiles"
++        android:order="6"
++        android:icon="@drawable/ic_browser_profiles_24dp"
++        android:title="@string/browser_profiles_title"/>
+     <org.chromium.components.browser_ui.settings.ChromeBasePreference
+         android:fragment="org.chromium.chrome.browser.search_engines.settings.SearchEngineSettings"
+         android:key="search_engine"
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+index a1413a0..12b78c5 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+@@ -239,7 +239,12 @@ import org.chromium.chrome.browser.price_change.PriceChangeModuleBuilder;
+ import org.chromium.chrome.browser.price_tracking.PriceDropNotificationManagerFactory;
+ import org.chromium.chrome.browser.profiles.OtrProfileId;
+ import org.chromium.chrome.browser.profiles.Profile;
++import org.chromium.chrome.browser.multiwindow.MultiInstancePersistentStore;
++import org.chromium.chrome.browser.profiles.BrowserProfileManagerSheet;
+ import org.chromium.chrome.browser.profiles.ProfileManager;
++import org.chromium.chrome.browser.profiles.ProfileManagerUtils;
++import org.chromium.chrome.browser.tabpersistence.TabStateDirectory;
++import org.chromium.chrome.browser.ui.bottombar.BottomBarProfileSwitcherDelegate;
+ import org.chromium.chrome.browser.profiles.ProfileProvider;
+ import org.chromium.chrome.browser.quick_delete.QuickDeleteController;
+ import org.chromium.chrome.browser.quick_delete.QuickDeleteControllerProvider;
+@@ -453,7 +458,8 @@ import java.util.function.Supplier;
+  * accessible via a chrome specific tab switching UI.
+  */
+ @NullMarked
+-public class ChromeTabbedActivity extends ChromeActivity implements PreAttachIntentObserver {
++public class ChromeTabbedActivity extends ChromeActivity
++        implements PreAttachIntentObserver, BottomBarProfileSwitcherDelegate {
+     // Name of the ChromeTabbedActivity alias that handles MAIN intents.
+     public static final String MAIN_LAUNCHER_ACTIVITY_NAME = "com.google.android.apps.chrome.Main";
+ 
+@@ -668,6 +674,7 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+     private @MonotonicNonNull ViewGroup mContentContainer;
+     private @Nullable ToolbarControlContainer mControlContainer;
+     private TabbedModeTabModelOrchestrator mTabModelOrchestrator;
++    private boolean mIsSwitchingBrowserProfile;
+     private @Nullable PrefChangeRegistrar mPrefChangeRegistrar;
+     private TabModelSelectorBase mTabModelSelector;
+     private @Nullable TabModelSelectorObserver mTabModelSelectorObserver;
+@@ -4528,7 +4535,10 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+             @Nullable MotionEventInfo triggeringMotion) {
+         final Tab currentTab = getActivityTab();
+         boolean currentTabIsNtp = isTabNtp(currentTab);
+-        if (id == R.id.new_tab_menu_id) {
++        if (id == R.id.browser_profiles_menu_id) {
++            openBrowserProfileManager();
++            return true;
++        } else if (id == R.id.new_tab_menu_id) {
+             if (!mTabModelSelector.isTabStateInitialized()) {
+                 RecordUserAction.record("MobileMenuNewTab.BeforeTabRestore");
+             }
+@@ -6295,6 +6305,51 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+         return mSupportedProfileType == SupportedProfileType.OFF_THE_RECORD;
+     }
+ 
++    @Override
++    public void switchToBrowserProfile(String dirName) {
++        if (mIsSwitchingBrowserProfile || isFinishing() || isDestroyed()) return;
++        if (dirName.equals(TabStateDirectory.getActiveProfileDirectoryName())) return;
++        mIsSwitchingBrowserProfile = true;
++        if (mTabModelOrchestrator != null) {
++            mTabModelOrchestrator.saveState();
++        }
++        ProfileManagerUtils.flushPersistentDataForAllProfiles();
++        ProfileManager.switchToBrowserProfile(
++                dirName,
++                (Boolean success) -> {
++                    mIsSwitchingBrowserProfile = false;
++                    if (!Boolean.TRUE.equals(success) || isFinishing() || isDestroyed()) {
++                        return;
++                    }
++                    TabStateDirectory.setActiveProfileDirectoryName(dirName);
++                    MultiInstancePersistentStore.reloadForProfileChange();
++                    recreate();
++                    overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
++                });
++    }
++
++    @Override
++    public void openBrowserProfileManager() {
++        if (isFinishing() || isDestroyed() || !ProfileManager.isInitialized()) return;
++        new BrowserProfileManagerSheet(
++                        this,
++                        new BrowserProfileManagerSheet.Delegate() {
++                            @Override
++                            public void onSwitchToProfile(String dirName) {
++                                switchToBrowserProfile(dirName);
++                            }
++
++                            @Override
++                            public void onProfilesChanged() {
++                                ToolbarManager tm = getToolbarManager();
++                                if (tm != null) {
++                                    tm.refreshBottomBarProfileSwitcher();
++                                }
++                            }
++                        })
++                .show();
++    }
++
+     private void initializeSuggestionMetricsTracker() {
+         ProfileProvider profileProvider = getProfileProviderSupplier().get();
+         assert profileProvider != null;
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java b/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java
+index 7f97678..64c906c 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java
+@@ -51,7 +51,14 @@ import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
+ import org.chromium.chrome.browser.password_manager.PasswordExportLauncher;
+ import org.chromium.chrome.browser.password_manager.PasswordManagerHelper;
+ import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
++import org.chromium.chrome.browser.ChromeTabbedActivity;
++import org.chromium.chrome.browser.multiwindow.MultiInstancePersistentStore;
++import org.chromium.chrome.browser.profiles.BrowserProfileInfo;
++import org.chromium.chrome.browser.profiles.BrowserProfileManagerSheet;
+ import org.chromium.chrome.browser.profiles.Profile;
++import org.chromium.chrome.browser.profiles.ProfileManager;
++import org.chromium.chrome.browser.profiles.ProfileManagerUtils;
++import org.chromium.chrome.browser.tabpersistence.TabStateDirectory;
+ import org.chromium.chrome.browser.safety_hub.SafetyHubMetricUtils;
+ import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
+ import org.chromium.chrome.browser.settings.search.ChromeBaseSearchIndexProvider;
+@@ -117,6 +124,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
+     public static final String PREF_SIGN_IN = "sign_in";
+     public static final String PREF_GOOGLE_SERVICES = "google_services";
+     public static final String PREF_BASICS_SECTION = "basics_section";
++    public static final String PREF_BROWSER_PROFILES = "browser_profiles";
+     public static final String PREF_SEARCH_ENGINE = "search_engine";
+     public static final String PREF_TABS = "tabs";
+     public static final String PREF_HOMEPAGE = "homepage";
+@@ -697,6 +705,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
+             removePreferenceIfPresent(PREF_SIGN_IN);
+         }
+ 
++        updateBrowserProfilesPreference();
+         updateSearchEnginePreference();
+         updateAutofillPreferences();
+         updateAddressBarPreference();
+@@ -764,6 +773,69 @@ public class MainSettings extends ChromeBaseSettingsFragment
+         if (preference != null) getPreferenceScreen().removePreference(preference);
+     }
+ 
++    private void updateBrowserProfilesPreference() {
++        Preference pref = findPreference(PREF_BROWSER_PROFILES);
++        if (pref == null) return;
++        List<BrowserProfileInfo> profiles = ProfileManager.getBrowserProfiles();
++        String activeName = ProfileManager.getActiveProfileDirectoryName();
++        for (BrowserProfileInfo info : profiles) {
++            if (info.isActive) {
++                activeName = info.displayName;
++                break;
++            }
++        }
++        if (profiles.size() > 1) {
++            pref.setSummary(
++                    getString(
++                            R.string.browser_profiles_settings_summary_plural,
++                            activeName,
++                            profiles.size()));
++        } else {
++            pref.setSummary(activeName);
++        }
++        pref.setOnPreferenceClickListener(
++                preference -> {
++                    Context ctx = getContext();
++                    if (ctx == null || !ProfileManager.isInitialized()) return true;
++                    new BrowserProfileManagerSheet(
++                                    ctx,
++                                    new BrowserProfileManagerSheet.Delegate() {
++                                        @Override
++                                        public void onSwitchToProfile(String dirName) {
++                                            ProfileManagerUtils.flushPersistentDataForAllProfiles();
++                                            ProfileManager.switchToBrowserProfile(
++                                                    dirName,
++                                                    (Boolean ok) -> {
++                                                        if (!Boolean.TRUE.equals(ok)) return;
++                                                        TabStateDirectory
++                                                                .setActiveProfileDirectoryName(
++                                                                        dirName);
++                                                        MultiInstancePersistentStore
++                                                                .reloadForProfileChange();
++                                                        Intent relaunch =
++                                                                new Intent(
++                                                                        ctx,
++                                                                        ChromeTabbedActivity.class);
++                                                        relaunch.addFlags(
++                                                                Intent.FLAG_ACTIVITY_NEW_TASK
++                                                                        | Intent.FLAG_ACTIVITY_CLEAR_TOP);
++                                                        ctx.startActivity(relaunch);
++                                                        if (getActivity() != null) {
++                                                            getActivity().finish();
++                                                        }
++                                                    });
++                                        }
++
++                                        @Override
++                                        public void onProfilesChanged() {
++                                            updateBrowserProfilesPreference();
++                                        }
++                                    })
++                            .show();
++                    return true;
++                });
++    }
++
+     private void updateSearchEnginePreference() {
+         TemplateUrlService templateUrlService =
+                 TemplateUrlServiceFactory.getForProfile(getProfile());
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java
+index 1902d3e..a37d3bc 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java
+@@ -554,6 +554,9 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
+         // Divider Line
+         AppMenuItemUtils.maybeAddDividerLine(modelList, R.id.divider_line_id);
+ 
++        // Profiles
++        modelList.add(buildBrowserProfilesItem());
++
+         // Settings
+         modelList.add(buildSettingsItem());
+ 
+@@ -757,6 +760,7 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
+         AppMenuItemUtils.maybeAddDividerLine(modelList, R.id.divider_line_id);
+ 
+         // Settings
++        modelList.add(buildBrowserProfilesItem());
+         modelList.add(buildSettingsItem());
+ 
+         // Help
+@@ -1379,6 +1383,20 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
+         return new ListItem(AppMenuHandler.AppMenuItemType.STANDARD, model);
+     }
+ 
++    private ListItem buildBrowserProfilesItem() {
++        return new ListItem(
++                AppMenuHandler.AppMenuItemType.STANDARD,
++                AppMenuItemUtils.buildModelForStandardMenuItem(
++                        mContext,
++                        getAppMenuItemTheme(),
++                        R.id.browser_profiles_menu_id,
++                        R.string.menu_browser_profiles,
++                        shouldShowIconBeforeItem()
++                                ? R.drawable.ic_browser_profiles_24dp
++                                : Resources.ID_NULL,
++                        isMenuIconAtStart()));
++    }
++
+     private ListItem buildSettingsItem() {
+         return new ListItem(
+                 AppMenuHandler.AppMenuItemType.STANDARD,
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index bf828e0..df135c0 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -8326,6 +8326,110 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+         Enterprise signals disclaimer bottom sheet is closed
+       </message>
+ 
++      <!-- Multi-profile bottom bar switcher strings -->
++      <message name="IDS_BROWSER_PROFILE_PREVIOUS" desc="Content description for switching to the previous browser profile in the bottom bar.">
++        Previous profile
++      </message>
++      <message name="IDS_BROWSER_PROFILE_NEXT" desc="Content description for switching to the next browser profile in the bottom bar.">
++        Next profile
++      </message>
++      <message name="IDS_BROWSER_PROFILE_CHIP_CONTENT_DESCRIPTION" desc="Content description for the active browser profile pill button in the bottom bar.">
++        Profile <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>. Tap to manage profiles, hold to quick-switch.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_POSITION_TOAST" desc="Toast showing the full active profile name and its index among all profiles.">
++        <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph> (<ph name="INDEX">%2$d<ex>2</ex></ph>/<ph name="TOTAL">%3$d<ex>3</ex></ph>)
++      </message>
++      <message name="IDS_BROWSER_PROFILE_MANAGE_ACTION" desc="Menu action label to open the browser profile manager.">
++        Manage profiles…
++      </message>
++      <message name="IDS_MENU_BROWSER_PROFILES" desc="App menu entry to open the browser profile manager.">
++        Profiles
++      </message>
++      <message name="IDS_BROWSER_PROFILES_TITLE" desc="Title for browser profiles settings and manager sheet.">
++        Profiles
++      </message>
++      <message name="IDS_BROWSER_PROFILES_SETTINGS_SUMMARY_PLURAL" desc="Summary in Settings showing the active profile and total number of profiles.">
++        <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph> · <ph name="COUNT">%2$d<ex>3</ex></ph> profiles
++      </message>
++      <message name="IDS_BROWSER_PROFILE_COUNT_SINGLE" desc="Subtitle in profile manager when one profile exists.">
++        1 profile
++      </message>
++      <message name="IDS_BROWSER_PROFILE_COUNT_PLURAL" desc="Subtitle in profile manager showing total profile count.">
++        <ph name="COUNT">%1$d<ex>3</ex></ph> profiles
++      </message>
++      <message name="IDS_BROWSER_PROFILE_NEW_BUTTON" desc="Primary button in profile manager header to create a new profile.">
++        + New
++      </message>
++      <message name="IDS_BROWSER_PROFILE_EMPTY_TITLE" desc="Title of onboarding card when only the default profile exists.">
++        Keep browsing separate
++      </message>
++      <message name="IDS_BROWSER_PROFILE_EMPTY_DESCRIPTION" desc="Description of onboarding card explaining profile isolation.">
++        Each profile has its own tabs, cookies, history, and site data. Switch anytime from the bottom bar.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_CREATE_FIRST_BUTTON" desc="Button on onboarding card to create the first additional profile.">
++        Create profile
++      </message>
++      <message name="IDS_BROWSER_PROFILE_STATUS_ACTIVE" desc="Status label for the currently active profile.">
++        Active
++      </message>
++      <message name="IDS_BROWSER_PROFILE_STATUS_DEFAULT" desc="Status label for the default profile.">
++        Default
++      </message>
++      <message name="IDS_BROWSER_PROFILE_STATUS_ACTIVE_DEFAULT" desc="Status label when the default profile is active.">
++        Active · Default
++      </message>
++      <message name="IDS_BROWSER_PROFILE_STATUS_TAP_TO_SWITCH" desc="Subtitle hint on inactive non-default profile rows.">
++        Tap to switch
++      </message>
++      <message name="IDS_BROWSER_PROFILE_CREATE_DIALOG_TITLE" desc="Title of dialog for creating a new browser profile.">
++        New profile
++      </message>
++      <message name="IDS_BROWSER_PROFILE_EDIT_DIALOG_TITLE" desc="Title of dialog for renaming or recoloring a browser profile.">
++        Edit profile
++      </message>
++      <message name="IDS_BROWSER_PROFILE_CREATE_CONFIRM" desc="Confirm button label when creating a new browser profile.">
++        Create
++      </message>
++      <message name="IDS_BROWSER_PROFILE_NAME_HINT" desc="Input field hint for browser profile display name.">
++        Profile name
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PREVIEW_PLACEHOLDER" desc="Placeholder shown in the live profile chip preview before a name is typed.">
++        New profile
++      </message>
++      <message name="IDS_BROWSER_PROFILE_COLOR_LABEL" desc="Section label above the profile color swatch picker.">
++        Badge color
++      </message>
++      <message name="IDS_BROWSER_PROFILE_SWITCH_IMMEDIATELY" desc="Checkbox label to switch to a newly created profile immediately.">
++        Switch to this profile now
++      </message>
++      <message name="IDS_BROWSER_PROFILE_EDIT_ACTION" desc="Accessibility label for editing a browser profile.">
++        Edit profile
++      </message>
++      <message name="IDS_BROWSER_PROFILE_DELETE_ACTION" desc="Button and accessibility label for deleting a browser profile.">
++        Delete
++      </message>
++      <message name="IDS_BROWSER_PROFILE_DELETE_CONFIRM_TITLE" desc="Title of confirmation dialog before deleting a browser profile.">
++        Delete profile?
++      </message>
++      <message name="IDS_BROWSER_PROFILE_DELETE_CONFIRM_MESSAGE" desc="Warning body before deleting a browser profile.">
++        Permanently delete “<ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>” and all of its tabs, cookies, history, and site data? This cannot be undone.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_ERROR_DUPLICATE" desc="Inline validation error when profile name duplicates an existing profile.">
++        A profile with this name already exists
++      </message>
++      <message name="IDS_BROWSER_PROFILE_ERROR_TOO_LONG" desc="Inline validation error when profile name exceeds max length.">
++        Name must be 40 characters or fewer
++      </message>
++      <message name="IDS_BROWSER_PROFILE_ERROR_CREATE_FAILED" desc="Toast shown when profile creation fails.">
++        Couldn’t create profile
++      </message>
++      <message name="IDS_BROWSER_PROFILE_ERROR_UPDATE_FAILED" desc="Toast shown when profile update fails.">
++        Couldn’t update profile
++      </message>
++      <message name="IDS_BROWSER_PROFILE_ERROR_DELETE_FAILED" desc="Toast shown when profile deletion fails.">
++        Couldn’t delete profile
++      </message>
++
+       <!-- Loading modal dialog strings -->
+       <message name="IDS_LOADING_MODAL_DIALOG_CONTENT_DESCRIPTION" desc="Accessibility content description for the fullscreen loading modal dialog.">
+         Loading…

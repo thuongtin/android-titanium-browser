@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 14:47:30 +0700
+Subject: [PATCH 06/10] Track Android Safe Browsing telemetry per profile
+
+---
+ .../android/services_delegate_android.cc         | 16 ++++++++++------
+ .../android/services_delegate_android.h          |  7 +++++--
+ 2 files changed, 15 insertions(+), 8 deletions(-)
+
+diff --git a/chrome/browser/safe_browsing/android/services_delegate_android.cc b/chrome/browser/safe_browsing/android/services_delegate_android.cc
+index 3fa08d5..6d8bdb4 100644
+--- a/chrome/browser/safe_browsing/android/services_delegate_android.cc
++++ b/chrome/browser/safe_browsing/android/services_delegate_android.cc
+@@ -79,7 +79,7 @@ void ServicesDelegateAndroid::SetDatabaseManagerForTest(
+ }
+ 
+ void ServicesDelegateAndroid::ShutdownServices() {
+-  telemetry_service_.reset();
++  telemetry_services_.clear();
+   download_service_.reset();
+   ServicesDelegate::ShutdownServices();
+ }
+@@ -120,17 +120,20 @@ void ServicesDelegateAndroid::CreateTelemetryService(Profile* profile) {
+   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M162);
+   CHECK(profile, base::NotFatalUntil::M162);
+ 
+-  if (profile->IsOffTheRecord())
++  if (profile->IsOffTheRecord()) {
+     return;
++  }
+ 
+-  CHECK(!telemetry_service_, base::NotFatalUntil::M162);
+-  telemetry_service_ = std::make_unique<AndroidTelemetryService>(profile);
++  if (telemetry_services_.contains(profile)) {
++    return;
++  }
++  telemetry_services_.emplace(
++      profile, std::make_unique<AndroidTelemetryService>(profile));
+ }
+ 
+ void ServicesDelegateAndroid::RemoveTelemetryService(Profile* profile) {
+   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M162);
+-  if (telemetry_service_ && telemetry_service_->profile() == profile)
+-    telemetry_service_.reset();
++  telemetry_services_.erase(profile);
+ }
+ 
+ DownloadProtectionService*
+@@ -142,6 +145,7 @@ ServicesDelegateAndroid::CreateDownloadProtectionService() {
+ }
+ 
+ void ServicesDelegateAndroid::OnProfileWillBeDestroyed(Profile* profile) {
++  telemetry_services_.erase(profile);
+   if (download_service_) {
+     download_service_->RemovePendingDownloadRequests(profile);
+   }
+diff --git a/chrome/browser/safe_browsing/android/services_delegate_android.h b/chrome/browser/safe_browsing/android/services_delegate_android.h
+index 6f09d8e..6d85e5d 100644
+--- a/chrome/browser/safe_browsing/android/services_delegate_android.h
++++ b/chrome/browser/safe_browsing/android/services_delegate_android.h
+@@ -5,6 +5,8 @@
+ #ifndef CHROME_BROWSER_SAFE_BROWSING_ANDROID_SERVICES_DELEGATE_ANDROID_H_
+ #define CHROME_BROWSER_SAFE_BROWSING_ANDROID_SERVICES_DELEGATE_ANDROID_H_
+ 
++#include "base/containers/flat_map.h"
++#include "base/memory/raw_ptr.h"
+ #include "chrome/browser/safe_browsing/services_delegate.h"
+ #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
+ 
+@@ -60,8 +62,9 @@ class ServicesDelegateAndroid : public ServicesDelegate {
+   // Notifies DownloadProtectionService of profile shutdown.
+   void OnProfileWillBeDestroyed(Profile* profile) override;
+ 
+-  // The telemetry service tied to the current profile.
+-  std::unique_ptr<AndroidTelemetryService> telemetry_service_;
++  // Telemetry services tracked independently per regular profile.
++  base::flat_map<raw_ptr<Profile>, std::unique_ptr<AndroidTelemetryService>>
++      telemetry_services_;
+ 
+   std::unique_ptr<DownloadProtectionService> download_service_;
+ 

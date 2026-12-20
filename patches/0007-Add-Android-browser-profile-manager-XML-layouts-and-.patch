@@ -1,0 +1,435 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 14:47:42 +0700
+Subject: [PATCH 07/10] Add Android browser profile manager XML layouts and
+ icons
+
+---
+ chrome/android/chrome_java_resources.gni      |   6 +
+ .../res/drawable/ic_browser_profiles_24dp.xml |  16 +++
+ .../res/drawable/ic_profile_delete_20dp.xml   |  16 +++
+ .../res/drawable/ic_profile_edit_20dp.xml     |  16 +++
+ .../layout/browser_profile_editor_dialog.xml  |  94 +++++++++++++
+ .../res/layout/browser_profile_list_item.xml  |  83 ++++++++++++
+ .../layout/browser_profile_manager_sheet.xml  | 128 ++++++++++++++++++
+ 7 files changed, 359 insertions(+)
+ create mode 100644 chrome/android/java/res/drawable/ic_browser_profiles_24dp.xml
+ create mode 100644 chrome/android/java/res/drawable/ic_profile_delete_20dp.xml
+ create mode 100644 chrome/android/java/res/drawable/ic_profile_edit_20dp.xml
+ create mode 100644 chrome/android/java/res/layout/browser_profile_editor_dialog.xml
+ create mode 100644 chrome/android/java/res/layout/browser_profile_list_item.xml
+ create mode 100644 chrome/android/java/res/layout/browser_profile_manager_sheet.xml
+
+diff --git a/chrome/android/chrome_java_resources.gni b/chrome/android/chrome_java_resources.gni
+index e4aec7d..dc76fe2 100644
+--- a/chrome/android/chrome_java_resources.gni
++++ b/chrome/android/chrome_java_resources.gni
+@@ -291,6 +291,9 @@ chrome_java_resources = [
+   "java/res/drawable/ic_auto_awesome.xml",
+   "java/res/drawable/ic_autofill_cc.xml",
+   "java/res/drawable/ic_block_red.xml",
++  "java/res/drawable/ic_browser_profiles_24dp.xml",
++  "java/res/drawable/ic_profile_delete_20dp.xml",
++  "java/res/drawable/ic_profile_edit_20dp.xml",
+   "java/res/drawable/ic_checkmark_24dp.xml",
+   "java/res/drawable/ic_cloud_off_24dp.xml",
+   "java/res/drawable/ic_cloud_offline_24dp.xml",
+@@ -426,6 +429,9 @@ chrome_java_resources = [
+   "java/res/font/reader_mode_lexend.xml",
+   "java/res/layout-sw600dp/find_toolbar.xml",
+   "java/res/layout/account_chooser_dialog_item.xml",
++  "java/res/layout/browser_profile_editor_dialog.xml",
++  "java/res/layout/browser_profile_list_item.xml",
++  "java/res/layout/browser_profile_manager_sheet.xml",
+   "java/res/layout/account_chooser_dialog_title.xml",
+   "java/res/layout/account_management_account_row.xml",
+   "java/res/layout/account_management_account_row_with_ai_tier_ring.xml",
+diff --git a/chrome/android/java/res/drawable/ic_browser_profiles_24dp.xml b/chrome/android/java/res/drawable/ic_browser_profiles_24dp.xml
+new file mode 100644
+index 0000000..1e6ae9c
+--- /dev/null
++++ b/chrome/android/java/res/drawable/ic_browser_profiles_24dp.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,6c1.93,0 3.5,1.57 3.5,3.5S13.93,13 12,13s-3.5,-1.57 -3.5,-3.5S10.07,6 12,6zM12,20c-2.03,0 -4.43,-0.82 -6.14,-2.88C7.55,15.8 9.68,15 12,15s4.45,0.8 6.14,2.12C16.43,19.18 14.03,20 12,20z" />
++</vector>
+diff --git a/chrome/android/java/res/drawable/ic_profile_delete_20dp.xml b/chrome/android/java/res/drawable/ic_profile_delete_20dp.xml
+new file mode 100644
+index 0000000..2f76a00
+--- /dev/null
++++ b/chrome/android/java/res/drawable/ic_profile_delete_20dp.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z" />
++</vector>
+diff --git a/chrome/android/java/res/drawable/ic_profile_edit_20dp.xml b/chrome/android/java/res/drawable/ic_profile_edit_20dp.xml
+new file mode 100644
+index 0000000..90f5342
+--- /dev/null
++++ b/chrome/android/java/res/drawable/ic_profile_edit_20dp.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c0.39,-0.39 0.39,-1.02 0,-1.41l-2.34,-2.34c-0.39,-0.39 -1.02,-0.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z" />
++</vector>
+diff --git a/chrome/android/java/res/layout/browser_profile_editor_dialog.xml b/chrome/android/java/res/layout/browser_profile_editor_dialog.xml
+new file mode 100644
+index 0000000..259f814
+--- /dev/null
++++ b/chrome/android/java/res/layout/browser_profile_editor_dialog.xml
+@@ -0,0 +1,94 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:paddingHorizontal="22dp"
++    android:paddingTop="14dp"
++    android:paddingBottom="8dp">
++
++    <!-- Live pill preview -->
++    <LinearLayout
++        android:layout_width="wrap_content"
++        android:layout_height="38dp"
++        android:layout_gravity="center_horizontal"
++        android:layout_marginBottom="16dp"
++        android:background="#14808080"
++        android:gravity="center_vertical"
++        android:orientation="horizontal"
++        android:paddingStart="8dp"
++        android:paddingEnd="14dp">
++
++        <TextView
++            android:id="@+id/profile_preview_avatar"
++            android:layout_width="24dp"
++            android:layout_height="24dp"
++            android:gravity="center"
++            android:includeFontPadding="false"
++            android:textColor="@android:color/white"
++            android:textSize="12sp"
++            android:textStyle="bold" />
++
++        <TextView
++            android:id="@+id/profile_preview_name"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginStart="8dp"
++            android:ellipsize="end"
++            android:maxLines="1"
++            android:maxWidth="180dp"
++            android:textSize="14sp"
++            android:textStyle="bold" />
++    </LinearLayout>
++
++    <com.google.android.material.textfield.TextInputLayout
++        android:id="@+id/profile_name_input_layout"
++        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:hint="@string/browser_profile_name_hint"
++        app:counterEnabled="true"
++        app:counterMaxLength="40"
++        app:errorEnabled="true">
++
++        <com.google.android.material.textfield.TextInputEditText
++            android:id="@+id/profile_name_input"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:imeOptions="actionDone"
++            android:inputType="textCapWords|textPersonName"
++            android:maxLength="40"
++            android:maxLines="1" />
++    </com.google.android.material.textfield.TextInputLayout>
++
++    <TextView
++        android:layout_width="wrap_content"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="8dp"
++        android:layout_marginBottom="8dp"
++        android:text="@string/browser_profile_color_label"
++        android:textColor="?android:attr/textColorSecondary"
++        android:textSize="13sp"
++        android:textStyle="bold" />
++
++    <LinearLayout
++        android:id="@+id/profile_color_swatch_row"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:gravity="center"
++        android:orientation="horizontal" />
++
++    <CheckBox
++        android:id="@+id/profile_switch_now_checkbox"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        android:checked="true"
++        android:text="@string/browser_profile_switch_immediately" />
++</LinearLayout>
+diff --git a/chrome/android/java/res/layout/browser_profile_list_item.xml b/chrome/android/java/res/layout/browser_profile_list_item.xml
+new file mode 100644
+index 0000000..9f01923
+--- /dev/null
++++ b/chrome/android/java/res/layout/browser_profile_list_item.xml
+@@ -0,0 +1,83 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/profile_item_root"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:layout_marginBottom="8dp"
++    android:background="?attr/selectableItemBackground"
++    android:clickable="true"
++    android:focusable="true"
++    android:gravity="center_vertical"
++    android:minHeight="60dp"
++    android:orientation="horizontal"
++    android:paddingHorizontal="12dp"
++    android:paddingVertical="10dp">
++
++    <TextView
++        android:id="@+id/profile_item_avatar"
++        android:layout_width="38dp"
++        android:layout_height="38dp"
++        android:gravity="center"
++        android:includeFontPadding="false"
++        android:textColor="@android:color/white"
++        android:textSize="16sp"
++        android:textStyle="bold" />
++
++    <LinearLayout
++        android:layout_width="0dp"
++        android:layout_height="wrap_content"
++        android:layout_marginStart="12dp"
++        android:layout_marginEnd="8dp"
++        android:layout_weight="1"
++        android:orientation="vertical">
++
++        <TextView
++            android:id="@+id/profile_item_name"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:ellipsize="end"
++            android:maxLines="1"
++            android:textSize="15sp"
++            android:textStyle="bold" />
++
++        <TextView
++            android:id="@+id/profile_item_meta"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="2dp"
++            android:ellipsize="end"
++            android:maxLines="1"
++            android:textColor="?android:attr/textColorSecondary"
++            android:textSize="12sp" />
++    </LinearLayout>
++
++    <ImageView
++        android:id="@+id/profile_item_active_check"
++        android:layout_width="22dp"
++        android:layout_height="22dp"
++        android:layout_marginEnd="6dp"
++        android:contentDescription="@string/browser_profile_status_active"
++        android:src="@drawable/ic_checkmark_24dp"
++        android:visibility="gone" />
++
++    <ImageButton
++        android:id="@+id/profile_item_edit"
++        android:layout_width="40dp"
++        android:layout_height="40dp"
++        android:background="?attr/selectableItemBackgroundBorderless"
++        android:contentDescription="@string/browser_profile_edit_action"
++        android:src="@drawable/ic_profile_edit_20dp" />
++
++    <ImageButton
++        android:id="@+id/profile_item_delete"
++        android:layout_width="40dp"
++        android:layout_height="40dp"
++        android:background="?attr/selectableItemBackgroundBorderless"
++        android:contentDescription="@string/browser_profile_delete_action"
++        android:src="@drawable/ic_profile_delete_20dp" />
++</LinearLayout>
+diff --git a/chrome/android/java/res/layout/browser_profile_manager_sheet.xml b/chrome/android/java/res/layout/browser_profile_manager_sheet.xml
+new file mode 100644
+index 0000000..b61c681
+--- /dev/null
++++ b/chrome/android/java/res/layout/browser_profile_manager_sheet.xml
+@@ -0,0 +1,128 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:paddingTop="10dp"
++    android:paddingBottom="20dp">
++
++    <!-- Drag handle -->
++    <View
++        android:layout_width="36dp"
++        android:layout_height="4dp"
++        android:layout_gravity="center_horizontal"
++        android:layout_marginBottom="14dp"
++        android:alpha="0.35"
++        android:background="?android:attr/textColorSecondary" />
++
++    <!-- Header: Title + Count + New button -->
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:gravity="center_vertical"
++        android:orientation="horizontal"
++        android:paddingHorizontal="20dp"
++        android:paddingBottom="12dp">
++
++        <LinearLayout
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:orientation="vertical">
++
++            <TextView
++                android:id="@+id/profile_sheet_title"
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:text="@string/browser_profiles_title"
++                android:textAppearance="?attr/textAppearanceHeadline6"
++                android:textStyle="bold" />
++
++            <TextView
++                android:id="@+id/profile_sheet_subtitle"
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:layout_marginTop="2dp"
++                android:textColor="?android:attr/textColorSecondary"
++                android:textSize="13sp" />
++        </LinearLayout>
++
++        <com.google.android.material.button.MaterialButton
++            android:id="@+id/profile_sheet_add_button"
++            style="@style/Widget.MaterialComponents.Button.UnelevatedButton"
++            android:layout_width="wrap_content"
++            android:layout_height="40dp"
++            android:insetTop="0dp"
++            android:insetBottom="0dp"
++            android:paddingHorizontal="14dp"
++            android:text="@string/browser_profile_new_button"
++            android:textAllCaps="false" />
++    </LinearLayout>
++
++    <View
++        android:layout_width="match_parent"
++        android:layout_height="1dp"
++        android:alpha="0.12"
++        android:background="?android:attr/textColorSecondary" />
++
++    <androidx.core.widget.NestedScrollView
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:maxHeight="420dp">
++
++        <LinearLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="vertical"
++            android:paddingHorizontal="16dp"
++            android:paddingTop="12dp">
++
++            <LinearLayout
++                android:id="@+id/profile_list_container"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:orientation="vertical" />
++
++            <!-- Helpful empty/single-profile onboarding card -->
++            <LinearLayout
++                android:id="@+id/profile_empty_state_card"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:layout_marginTop="8dp"
++                android:background="#12808080"
++                android:orientation="vertical"
++                android:padding="16dp"
++                android:visibility="gone">
++
++                <TextView
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:text="@string/browser_profile_empty_title"
++                    android:textSize="15sp"
++                    android:textStyle="bold" />
++
++                <TextView
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:layout_marginTop="4dp"
++                    android:text="@string/browser_profile_empty_description"
++                    android:textColor="?android:attr/textColorSecondary"
++                    android:textSize="13sp" />
++
++                <com.google.android.material.button.MaterialButton
++                    android:id="@+id/profile_empty_create_button"
++                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
++                    android:layout_width="wrap_content"
++                    android:layout_height="wrap_content"
++                    android:layout_marginTop="10dp"
++                    android:text="@string/browser_profile_create_first_button"
++                    android:textAllCaps="false" />
++            </LinearLayout>
++        </LinearLayout>
++    </androidx.core.widget.NestedScrollView>
++</LinearLayout>
