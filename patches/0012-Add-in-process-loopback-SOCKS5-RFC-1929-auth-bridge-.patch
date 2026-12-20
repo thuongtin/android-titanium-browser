@@ -1,0 +1,370 @@
+From b5b52bf4814dabef07200334036f990f9a5196c6 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 19:54:57 +0700
+Subject: [PATCH 12/15] Add in-process loopback SOCKS5 RFC 1929 auth bridge for
+ Android profiles
+
+---
+ chrome/browser/profiles/android/BUILD.gn      |   3 +
+ .../profiles/LocalSocks5AuthBridge.java       | 338 ++++++++++++++++++
+ 2 files changed, 341 insertions(+)
+ create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java
+
+diff --git a/chrome/browser/profiles/android/BUILD.gn b/chrome/browser/profiles/android/BUILD.gn
+index 7155b7d..9e535e4 100644
+--- a/chrome/browser/profiles/android/BUILD.gn
++++ b/chrome/browser/profiles/android/BUILD.gn
+@@ -22,6 +22,9 @@ android_library("java") {
+   srcjar_deps = [ ":jni_headers" ]
+   sources = [
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java",
++    "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java",
++    "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java",
++    "java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java",
+     "java/src/org/chromium/chrome/browser/profiles/OtrProfileId.java",
+     "java/src/org/chromium/chrome/browser/profiles/Profile.java",
+     "java/src/org/chromium/chrome/browser/profiles/ProfileIntentUtils.java",
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java
+new file mode 100644
+index 0000000..398d9f1
+--- /dev/null
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java
+@@ -0,0 +1,338 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++
++import java.io.ByteArrayOutputStream;
++import java.io.EOFException;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.net.InetAddress;
++import java.net.InetSocketAddress;
++import java.net.ServerSocket;
++import java.net.Socket;
++import java.nio.charset.StandardCharsets;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++import java.util.concurrent.ThreadFactory;
++
++/**
++ * Lightweight in-process loopback SOCKS5 bridge adding RFC 1929 username/password authentication
++ * for profiles configured with authenticated SOCKS5 proxies. Preserves ATYP=0x03 domain requests so
++ * DNS resolution remains strictly remote at the upstream proxy.
++ */
++@NullMarked
++public final class LocalSocks5AuthBridge {
++    private static final int UPSTREAM_CONNECT_TIMEOUT_MS = 15_000;
++    private static final int RELAY_BUFFER_BYTES = 16_384;
++
++    private static final ConcurrentHashMap<String, BridgeInstance> sBridges =
++            new ConcurrentHashMap<>();
++
++    private static final ExecutorService sRelayExecutor =
++            Executors.newCachedThreadPool(
++                    new ThreadFactory() {
++                        @Override
++                        public Thread newThread(Runnable r) {
++                            Thread t = new Thread(r, "TitaniumSocks5Bridge");
++                            t.setDaemon(true);
++                            return t;
++                        }
++                    });
++
++    /** Result of a quick proxy reachability/handshake check. */
++    public static final class TestResult {
++        public final boolean ok;
++        public final long latencyMs;
++        public final String errorDetail;
++
++        public TestResult(boolean ok, long latencyMs, String errorDetail) {
++            this.ok = ok;
++            this.latencyMs = latencyMs;
++            this.errorDetail = errorDetail;
++        }
++    }
++
++    private LocalSocks5AuthBridge() {}
++
++    /** Starts or updates the loopback SOCKS5 auth bridge for {@code dirName}. */
++    public static int startOrUpdate(String dirName, BrowserProfileProxyConfig config) {
++        if (!config.requiresLocalSocks5AuthBridge() || !config.hasValidCredentialLengths()) {
++            stop(dirName);
++            return -1;
++        }
++        BridgeInstance existing = sBridges.get(dirName);
++        if (existing != null && existing.isRunning() && existing.mConfig.equals(config)) {
++            return existing.mLocalPort;
++        }
++        stop(dirName);
++        try {
++            BridgeInstance fresh = new BridgeInstance(config);
++            fresh.start();
++            sBridges.put(dirName, fresh);
++            return fresh.mLocalPort;
++        } catch (IOException e) {
++            return -1;
++        }
++    }
++
++    /** Stops and releases the loopback bridge for {@code dirName}, if any. */
++    public static void stop(@Nullable String dirName) {
++        if (dirName == null || dirName.isEmpty()) return;
++        BridgeInstance removed = sBridges.remove(dirName);
++        if (removed != null) {
++            removed.close();
++        }
++    }
++
++    /** Stops all active loopback bridges (used in tests/shutdown). */
++    public static void stopAll() {
++        for (String key : sBridges.keySet()) {
++            stop(key);
++        }
++    }
++
++    /** Performs a synchronous reachability (and SOCKS5 auth handshake) check on a worker thread. */
++    public static TestResult testConnection(BrowserProfileProxyConfig config, int timeoutMs) {
++        if (!config.isEnabled()) {
++            return new TestResult(true, 0L, "");
++        }
++        long startNs = System.nanoTime();
++        try (Socket sock = new Socket()) {
++            sock.connect(new InetSocketAddress(config.host, config.port), timeoutMs);
++            sock.setSoTimeout(timeoutMs);
++            if (config.type == BrowserProfileProxyConfig.TYPE_SOCKS5) {
++                performUpstreamSocks5Handshake(sock, config);
++            }
++            long latencyMs = Math.max(1L, (System.nanoTime() - startNs) / 1_000_000L);
++            return new TestResult(true, latencyMs, "");
++        } catch (IOException e) {
++            long latencyMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
++            String msg = e.getMessage();
++            return new TestResult(false, latencyMs, msg != null ? msg : e.getClass().getSimpleName());
++        }
++    }
++
++    private static void performUpstreamSocks5Handshake(
++            Socket upstream, BrowserProfileProxyConfig config) throws IOException {
++        OutputStream out = upstream.getOutputStream();
++        InputStream in = upstream.getInputStream();
++
++        if (config.hasAuth()) {
++            out.write(new byte[] {0x05, 0x02, 0x00, 0x02});
++        } else {
++            out.write(new byte[] {0x05, 0x01, 0x00});
++        }
++        out.flush();
++
++        byte[] resp = readExact(in, 2);
++        if (resp[0] != 0x05) {
++            throw new IOException("Invalid SOCKS5 version: " + (resp[0] & 0xFF));
++        }
++        int method = resp[1] & 0xFF;
++        if (method == 0x00) {
++            return;
++        }
++        if (method == 0x02 && config.hasAuth()) {
++            byte[] userBytes = config.username.getBytes(StandardCharsets.UTF_8);
++            byte[] passBytes = config.password.getBytes(StandardCharsets.UTF_8);
++            if (userBytes.length > 255 || passBytes.length > 255) {
++                throw new IOException("SOCKS5 credentials exceed 255 bytes");
++            }
++            ByteArrayOutputStream authBuf =
++                    new ByteArrayOutputStream(3 + userBytes.length + passBytes.length);
++            authBuf.write(0x01); // RFC 1929 subnegotiation version
++            authBuf.write(userBytes.length);
++            authBuf.write(userBytes);
++            authBuf.write(passBytes.length);
++            authBuf.write(passBytes);
++            out.write(authBuf.toByteArray());
++            out.flush();
++
++            byte[] authResp = readExact(in, 2);
++            if (authResp[1] != 0x00) {
++                throw new IOException("SOCKS5 authentication rejected");
++            }
++            return;
++        }
++        throw new IOException("Unsupported SOCKS5 auth method: " + method);
++    }
++
++    private static byte[] readExact(InputStream in, int len) throws IOException {
++        byte[] buf = new byte[len];
++        int offset = 0;
++        while (offset < len) {
++            int n = in.read(buf, offset, len - offset);
++            if (n < 0) throw new EOFException("Unexpected EOF during SOCKS5 handshake");
++            offset += n;
++        }
++        return buf;
++    }
++
++    private static final class BridgeInstance {
++        final BrowserProfileProxyConfig mConfig;
++        final ServerSocket mServerSocket;
++        final int mLocalPort;
++        private volatile boolean mClosed;
++
++        BridgeInstance(BrowserProfileProxyConfig config) throws IOException {
++            mConfig = config;
++            InetAddress loopback = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
++            mServerSocket = new ServerSocket(0, 64, loopback);
++            mLocalPort = mServerSocket.getLocalPort();
++        }
++
++        boolean isRunning() {
++            return !mClosed && !mServerSocket.isClosed();
++        }
++
++        void start() {
++            sRelayExecutor.execute(this::acceptLoop);
++        }
++
++        void close() {
++            mClosed = true;
++            try {
++                mServerSocket.close();
++            } catch (IOException ignored) {
++                // Ignore close error on shutdown.
++            }
++        }
++
++        private void acceptLoop() {
++            while (!mClosed && !mServerSocket.isClosed()) {
++                try {
++                    Socket client = mServerSocket.accept();
++                    sRelayExecutor.execute(() -> handleClient(client));
++                } catch (IOException e) {
++                    if (mClosed) break;
++                }
++            }
++        }
++
++        private void handleClient(Socket client) {
++            Socket upstream = null;
++            try {
++                client.setTcpNoDelay(true);
++                client.setSoTimeout(UPSTREAM_CONNECT_TIMEOUT_MS);
++                InputStream cIn = client.getInputStream();
++                OutputStream cOut = client.getOutputStream();
++
++                // 1. Read local Chromium SOCKS5 greeting (0x05, nMethods, methods...).
++                byte[] header = readExact(cIn, 2);
++                if (header[0] != 0x05) {
++                    client.close();
++                    return;
++                }
++                int nMethods = header[1] & 0xFF;
++                if (nMethods > 0) {
++                    readExact(cIn, nMethods);
++                }
++                cOut.write(new byte[] {0x05, 0x00});
++                cOut.flush();
++
++                // 2. Read Chromium's CONNECT request verbatim (preserves ATYP=0x03 domain).
++                byte[] reqHead = readExact(cIn, 4);
++                if (reqHead[0] != 0x05 || reqHead[1] != 0x01) {
++                    cOut.write(new byte[] {0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
++                    cOut.flush();
++                    client.close();
++                    return;
++                }
++                ByteArrayOutputStream reqBuf = new ByteArrayOutputStream(64);
++                reqBuf.write(reqHead);
++                int atyp = reqHead[3] & 0xFF;
++                if (atyp == 0x01) {
++                    reqBuf.write(readExact(cIn, 4));
++                } else if (atyp == 0x03) {
++                    byte[] lenByte = readExact(cIn, 1);
++                    reqBuf.write(lenByte);
++                    reqBuf.write(readExact(cIn, lenByte[0] & 0xFF));
++                } else if (atyp == 0x04) {
++                    reqBuf.write(readExact(cIn, 16));
++                } else {
++                    cOut.write(new byte[] {0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
++                    cOut.flush();
++                    client.close();
++                    return;
++                }
++                reqBuf.write(readExact(cIn, 2)); // port
++
++                // 3. Connect upstream and authenticate using RFC 1929.
++                upstream = new Socket();
++                upstream.setTcpNoDelay(true);
++                upstream.connect(
++                        new InetSocketAddress(mConfig.host, mConfig.port),
++                        UPSTREAM_CONNECT_TIMEOUT_MS);
++                upstream.setSoTimeout(UPSTREAM_CONNECT_TIMEOUT_MS);
++                performUpstreamSocks5Handshake(upstream, mConfig);
++
++                // 4. Forward exact CONNECT request and switch to full-duplex relay.
++                OutputStream uOut = upstream.getOutputStream();
++                InputStream uIn = upstream.getInputStream();
++                uOut.write(reqBuf.toByteArray());
++                uOut.flush();
++
++                // Clear handshake timeouts before long-lived TCP relay.
++                client.setSoTimeout(0);
++                upstream.setSoTimeout(0);
++
++                final Socket upRef = upstream;
++                sRelayExecutor.execute(() -> pipeAndClose(uIn, cOut, upRef, client));
++                pipeAndClose(cIn, uOut, client, upRef);
++            } catch (IOException e) {
++                try {
++                    client.getOutputStream()
++                            .write(new byte[] {0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
++                    client.getOutputStream().flush();
++                } catch (IOException ignored) {
++                    // Best-effort SOCKS5 error reply.
++                }
++                closeQuietly(client);
++                closeQuietly(upstream);
++            }
++        }
++
++        private static void pipeAndClose(
++                InputStream in, OutputStream out, Socket src, Socket dst) {
++            byte[] buf = new byte[RELAY_BUFFER_BYTES];
++            try {
++                int n;
++                while ((n = in.read(buf)) >= 0) {
++                    if (n > 0) {
++                        out.write(buf, 0, n);
++                        out.flush();
++                    }
++                }
++            } catch (IOException ignored) {
++                // Normal socket EOF or reset.
++            } finally {
++                try {
++                    dst.shutdownOutput();
++                } catch (IOException ignored) {
++                    closeQuietly(dst);
++                }
++                try {
++                    src.shutdownInput();
++                } catch (IOException ignored) {
++                    closeQuietly(src);
++                }
++            }
++        }
++
++        private static void closeQuietly(@Nullable Socket s) {
++            if (s == null) return;
++            try {
++                s.close();
++            } catch (IOException ignored) {
++                // Ignore.
++            }
++        }
++    }
++}

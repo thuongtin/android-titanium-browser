@@ -1,0 +1,514 @@
+From 084e2495933ba023d7602dc28f8e998fdd683aa9 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 19:54:57 +0700
+Subject: [PATCH 13/15] Apply per-profile proxy prefs, leak guards, and HTTP
+ proxy auth on Android
+
+---
+ .../browser/chrome_content_browser_client.cc  |  20 +++
+ chrome/browser/profiles/BUILD.gn              |   4 +
+ .../browser/profiles/ProfileManager.java      |  73 ++++++++++
+ .../profiles/profile_manager_android.cc       |  74 +++++++++-
+ .../profiles/profile_proxy_auth_registry.cc   | 132 ++++++++++++++++++
+ .../profiles/profile_proxy_auth_registry.h    |  69 +++++++++
+ 6 files changed, 367 insertions(+), 5 deletions(-)
+ create mode 100644 chrome/browser/profiles/profile_proxy_auth_registry.cc
+ create mode 100644 chrome/browser/profiles/profile_proxy_auth_registry.h
+
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index cf358fa..5397fbc 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -171,6 +171,9 @@
+ #include "chrome/browser/private_verification_tokens/private_verification_tokens_service_factory.h"
+ #include "chrome/browser/private_verification_tokens/private_verification_tokens_url_loader_throttle.h"
+ #include "chrome/browser/profiles/profile.h"
++#if BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/profiles/profile_proxy_auth_registry.h"
++#endif
+ #include "chrome/browser/profiles/profile_io_data.h"
+ #include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/profiles/profile_selections.h"
+@@ -7608,6 +7611,23 @@ ChromeContentBrowserClient::CreateLoginDelegate(
+   }
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
++#if BUILDFLAG(IS_ANDROID)
++  if (auth_info.is_proxy && first_auth_attempt && browser_context) {
++    Profile* profile = Profile::FromBrowserContext(browser_context);
++    if (profile) {
++      std::string dir_name =
++          profile->GetOriginalProfile()->GetBaseName().AsUTF8Unsafe();
++      auto delegate =
++          titanium::ProfileProxyAuthRegistry::GetInstance()
++              .CreateLoginDelegateIfMatched(
++                  dir_name, auth_info, std::move(auth_required_callback));
++      if (delegate) {
++        return delegate;
++      }
++    }
++  }
++#endif  // BUILDFLAG(IS_ANDROID)
++
+   if (!http_auth_coordinator_) {
+     http_auth_coordinator_ = CreateHttpAuthCoordinator();
+   }
+diff --git a/chrome/browser/profiles/BUILD.gn b/chrome/browser/profiles/BUILD.gn
+index b4ba276..8a59d1c 100644
+--- a/chrome/browser/profiles/BUILD.gn
++++ b/chrome/browser/profiles/BUILD.gn
+@@ -168,13 +168,17 @@ source_set("misc") {
+       "profile_android.cc",
+       "profile_key_android.cc",
+       "profile_manager_android.cc",
++      "profile_proxy_auth_registry.cc",
++      "profile_proxy_auth_registry.h",
+     ]
+     deps += [
+       "//chrome/browser/android:profile_key_startup_accessor",
+       "//chrome/browser/android:profile_token",
+       "//chrome/browser/flags:flags_android",
++      "//chrome/browser/preloading",
+       "//chrome/browser/profiles/android:jni_headers",
+       "//chrome/common:constants",
++      "//components/proxy_config",
+       "//content/public/browser",
+     ]
+   } else {
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+index 35396cd..d1bf004 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+@@ -277,6 +277,68 @@ public class ProfileManager {
+         return updated;
+     }
+ 
++    /** Returns the persisted proxy configuration for {@code dirName}. */
++    public static BrowserProfileProxyConfig getBrowserProfileProxy(@Nullable String dirName) {
++        return BrowserProfileProxyStore.get(dirName);
++    }
++
++    /** Saves per-profile proxy settings and applies them immediately if the profile is loaded. */
++    public static boolean setBrowserProfileProxy(
++            String dirName, BrowserProfileProxyConfig config) {
++        ThreadUtils.assertOnUiThread();
++        if (TextUtils.isEmpty(dirName) || !config.isValid()) {
++            return false;
++        }
++        BrowserProfileProxyStore.put(dirName, config);
++        if (sInitialized) {
++            applyProxyToNative(dirName, config);
++        }
++        return true;
++    }
++
++    /** Called by native ProfileManagerAndroid::OnProfileAdded to sync persisted proxy rules. */
++    @CalledByNative
++    public static void syncProfileProxyForDirectory(@JniType("std::string") String dirName) {
++        if (TextUtils.isEmpty(dirName)) return;
++        BrowserProfileProxyConfig config = BrowserProfileProxyStore.get(dirName);
++        applyProxyToNative(dirName, config);
++    }
++
++    private static void applyProxyToNative(String dirName, BrowserProfileProxyConfig config) {
++        if (!config.isEnabled()) {
++            LocalSocks5AuthBridge.stop(dirName);
++            ProfileManagerJni.get()
++                    .applyBrowserProfileProxy(dirName, false, "", "", 0, "", "");
++            return;
++        }
++        if (config.requiresLocalSocks5AuthBridge()) {
++            int localPort = LocalSocks5AuthBridge.startOrUpdate(dirName, config);
++            String server =
++                    localPort > 0
++                            ? config.toLocalBridgeProxyServer(localPort)
++                            : "socks5://127.0.0.1:1"; // fail-closed if local bind fails
++            ProfileManagerJni.get()
++                    .applyBrowserProfileProxy(dirName, true, server, "", 0, "", "");
++            return;
++        }
++        LocalSocks5AuthBridge.stop(dirName);
++        if (config.type == BrowserProfileProxyConfig.TYPE_HTTP) {
++            ProfileManagerJni.get()
++                    .applyBrowserProfileProxy(
++                            dirName,
++                            true,
++                            config.toChromiumProxyServer(),
++                            config.host,
++                            config.port,
++                            config.username,
++                            config.password);
++        } else {
++            ProfileManagerJni.get()
++                    .applyBrowserProfileProxy(
++                            dirName, true, config.toChromiumProxyServer(), "", 0, "", "");
++        }
++    }
++
+     /** Deletes a non-default, non-active browser profile and removes its data directory. */
+     public static boolean deleteBrowserProfile(String dirName) {
+         ThreadUtils.assertOnUiThread();
+@@ -286,6 +348,8 @@ public class ProfileManager {
+         boolean deleted = ProfileManagerJni.get().deleteBrowserProfile(dirName);
+         if (deleted) {
+             clearPersistedProfileColorIndex(dirName);
++            LocalSocks5AuthBridge.stop(dirName);
++            BrowserProfileProxyStore.remove(dirName);
+         }
+         return deleted;
+     }
+@@ -350,5 +414,14 @@ public class ProfileManager {
+                 int newColorIndex);
+ 
+         boolean deleteBrowserProfile(@JniType("std::string") String dirName);
++
++        void applyBrowserProfileProxy(
++                @JniType("std::string") String dirName,
++                boolean enabled,
++                @JniType("std::string") String proxyServer,
++                @JniType("std::string") String authHost,
++                int authPort,
++                @JniType("std::string") String username,
++                @JniType("std::string") String password);
+     }
+ }
+diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
+index e78b99d..d389b01 100644
+--- a/chrome/browser/profiles/profile_manager_android.cc
++++ b/chrome/browser/profiles/profile_manager_android.cc
+@@ -17,13 +17,18 @@
+ #include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/preloading/preloading_prefs.h"
+ #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_attributes_entry.h"
+ #include "chrome/browser/profiles/profile_attributes_storage.h"
+ #include "chrome/browser/profiles/profile_destroyer.h"
++#include "chrome/browser/profiles/profile_proxy_auth_registry.h"
+ #include "chrome/common/chrome_constants.h"
++#include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
++#include "components/proxy_config/proxy_config_dictionary.h"
++#include "components/proxy_config/proxy_config_pref_names.h"
+ #include "third_party/jni_zero/default_conversions.h"
+ 
+ // Must come after all headers that specialize FromJniType() / ToJniType().
+@@ -108,8 +113,12 @@ ProfileManagerAndroid::ProfileManagerAndroid(ProfileManager* manager) {
+ ProfileManagerAndroid::~ProfileManagerAndroid() = default;
+ 
+ void ProfileManagerAndroid::OnProfileAdded(Profile* profile) {
+-  Java_ProfileManager_onProfileAdded(jni_zero::AttachCurrentThread(),
+-                                     profile->GetJavaObject());
++  JNIEnv* env = jni_zero::AttachCurrentThread();
++  Java_ProfileManager_onProfileAdded(env, profile->GetJavaObject());
++  if (profile && !profile->IsOffTheRecord()) {
++    Java_ProfileManager_syncProfileProxyForDirectory(
++        env, profile->GetBaseName().AsUTF8Unsafe());
++  }
+ }
+ 
+ void ProfileManagerAndroid::OnProfileMarkedForPermanentDeletion(
+@@ -232,9 +241,9 @@ static void JNI_ProfileManager_CreateBrowserProfile(
+     return;
+   }
+   ProfileManager::CreateMultiProfileAsync(
+-      name, static_cast<size_t>(std::max(0, color_index)),
++      name, /*icon_index=*/0,
+       /*is_hidden=*/false,
+-      base::BindOnce(&OnBrowserProfileCreated, std::max(0, color_index),
++      base::BindOnce(&OnBrowserProfileCreated, 0,
+                      switch_immediately, std::move(callback)));
+ }
+ 
+@@ -294,13 +303,67 @@ static jboolean JNI_ProfileManager_UpdateBrowserProfile(
+     return false;
+   }
+   entry->SetLocalProfileName(name, /*is_default_name=*/false);
+-  entry->SetAvatarIconIndex(static_cast<size_t>(std::max(0, new_color_index)));
++  entry->SetAvatarIconIndex(0);
+   if (g_browser_process->local_state()) {
+     g_browser_process->local_state()->CommitPendingWrite();
+   }
+   return true;
+ }
+ 
++// static
++static void JNI_ProfileManager_ApplyBrowserProfileProxy(
++    JNIEnv* env,
++    const std::string& dir_name,
++    jboolean enabled,
++    const std::string& proxy_server,
++    const std::string& auth_host,
++    jint auth_port,
++    const std::string& username,
++    const std::string& password) {
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!profile_manager || dir_name.empty() ||
++      dir_name.find('/') != std::string::npos ||
++      dir_name.find('\\') != std::string::npos ||
++      dir_name.find("..") != std::string::npos) {
++    return;
++  }
++
++  auto& auth_registry = titanium::ProfileProxyAuthRegistry::GetInstance();
++  if (enabled && !auth_host.empty() && auth_port > 0 &&
++      (!username.empty() || !password.empty())) {
++    auth_registry.Set(dir_name, auth_host, auth_port, username, password);
++  } else {
++    auth_registry.Clear(dir_name);
++  }
++
++  base::FilePath target_path =
++      profile_manager->user_data_dir().AppendASCII(dir_name);
++  Profile* profile = profile_manager->GetProfileByPath(target_path);
++  if (!profile) {
++    return;
++  }
++  PrefService* prefs = profile->GetPrefs();
++  if (!prefs) {
++    return;
++  }
++
++  if (enabled && !proxy_server.empty()) {
++    prefs->SetDict(
++        proxy_config::prefs::kProxy,
++        ProxyConfigDictionary::CreateFixedServers(proxy_server,
++                                                  /*bypass_list=*/""));
++    prefs->SetString(prefs::kWebRTCIPHandlingPolicy, "disable_non_proxied_udp");
++    prefs->SetInteger(
++        prefs::kNetworkPredictionOptions,
++        static_cast<int>(prefetch::NetworkPredictionOptions::kDisabled));
++  } else {
++    prefs->ClearPref(proxy_config::prefs::kProxy);
++    prefs->ClearPref(prefs::kWebRTCIPHandlingPolicy);
++    prefs->ClearPref(prefs::kNetworkPredictionOptions);
++  }
++  prefs->CommitPendingWrite();
++}
++
+ // static
+ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
+     JNIEnv* env,
+@@ -328,6 +391,7 @@ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
+     MarkProfileDirectoryForDeletion(target_path);
+   }
+   storage.RemoveProfile(target_path);
++  titanium::ProfileProxyAuthRegistry::GetInstance().Clear(dir_name);
+   if (g_browser_process->local_state()) {
+     g_browser_process->local_state()->CommitPendingWrite();
+   }
+diff --git a/chrome/browser/profiles/profile_proxy_auth_registry.cc b/chrome/browser/profiles/profile_proxy_auth_registry.cc
+new file mode 100644
+index 0000000..812d403
+--- /dev/null
++++ b/chrome/browser/profiles/profile_proxy_auth_registry.cc
+@@ -0,0 +1,132 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/profiles/profile_proxy_auth_registry.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++
++namespace titanium {
++
++namespace {
++
++class AutoProxyLoginDelegate : public content::LoginDelegate {
++ public:
++  AutoProxyLoginDelegate(
++      net::AuthCredentials credentials,
++      content::LoginDelegate::LoginAuthRequiredCallback callback)
++      : credentials_(std::move(credentials)), callback_(std::move(callback)) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&AutoProxyLoginDelegate::DeliverCredentials,
++                                  weak_factory_.GetWeakPtr()));
++  }
++
++  ~AutoProxyLoginDelegate() override = default;
++
++ private:
++  void DeliverCredentials() {
++    if (callback_) {
++      std::move(callback_).Run(credentials_);
++    }
++  }
++
++  net::AuthCredentials credentials_;
++  content::LoginDelegate::LoginAuthRequiredCallback callback_;
++  base::WeakPtrFactory<AutoProxyLoginDelegate> weak_factory_{this};
++};
++
++}  // namespace
++
++// static
++ProfileProxyAuthRegistry& ProfileProxyAuthRegistry::GetInstance() {
++  static base::NoDestructor<ProfileProxyAuthRegistry> instance;
++  return *instance;
++}
++
++ProfileProxyAuthRegistry::ProfileProxyAuthRegistry() = default;
++ProfileProxyAuthRegistry::~ProfileProxyAuthRegistry() = default;
++
++// static
++std::string ProfileProxyAuthRegistry::NormalizeHost(const std::string& host) {
++  std::string trimmed = base::ToLowerASCII(base::TrimWhitespaceASCII(
++      host, base::TRIM_ALL));
++  if (trimmed.size() > 2 && trimmed.front() == '[' && trimmed.back() == ']') {
++    trimmed = trimmed.substr(1, trimmed.size() - 2);
++  }
++  return trimmed;
++}
++
++void ProfileProxyAuthRegistry::Set(const std::string& profile_dir,
++                                   const std::string& host,
++                                   int port,
++                                   const std::string& username,
++                                   const std::string& password) {
++  if (profile_dir.empty() || host.empty() || port <= 0 ||
++      (username.empty() && password.empty())) {
++    Clear(profile_dir);
++    return;
++  }
++  Entry entry;
++  entry.normalized_host = NormalizeHost(host);
++  entry.port = port;
++  entry.username = base::UTF8ToUTF16(username);
++  entry.password = base::UTF8ToUTF16(password);
++
++  base::AutoLock auto_lock(lock_);
++  entries_[profile_dir] = std::move(entry);
++}
++
++void ProfileProxyAuthRegistry::Clear(const std::string& profile_dir) {
++  if (profile_dir.empty()) {
++    return;
++  }
++  base::AutoLock auto_lock(lock_);
++  entries_.erase(profile_dir);
++}
++
++std::optional<net::AuthCredentials> ProfileProxyAuthRegistry::Lookup(
++    const std::string& profile_dir,
++    const url::SchemeHostPort& challenger) {
++  if (profile_dir.empty()) {
++    return std::nullopt;
++  }
++  std::string challenge_host = NormalizeHost(challenger.host());
++  int challenge_port = challenger.port();
++
++  base::AutoLock auto_lock(lock_);
++  auto it = entries_.find(profile_dir);
++  if (it == entries_.end()) {
++    return std::nullopt;
++  }
++  if (it->second.normalized_host != challenge_host ||
++      it->second.port != challenge_port) {
++    return std::nullopt;
++  }
++  return net::AuthCredentials(it->second.username, it->second.password);
++}
++
++std::unique_ptr<content::LoginDelegate>
++ProfileProxyAuthRegistry::CreateLoginDelegateIfMatched(
++    const std::string& profile_dir,
++    const net::AuthChallengeInfo& auth_info,
++    content::LoginDelegate::LoginAuthRequiredCallback callback) {
++  if (!auth_info.is_proxy) {
++    return nullptr;
++  }
++  std::optional<net::AuthCredentials> creds =
++      Lookup(profile_dir, auth_info.challenger);
++  if (!creds.has_value()) {
++    return nullptr;
++  }
++  return std::make_unique<AutoProxyLoginDelegate>(std::move(*creds),
++                                                  std::move(callback));
++}
++
++}  // namespace titanium
+diff --git a/chrome/browser/profiles/profile_proxy_auth_registry.h b/chrome/browser/profiles/profile_proxy_auth_registry.h
+new file mode 100644
+index 0000000..1a7e2fa
+--- /dev/null
++++ b/chrome/browser/profiles/profile_proxy_auth_registry.h
+@@ -0,0 +1,69 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_PROFILES_PROFILE_PROXY_AUTH_REGISTRY_H_
++#define CHROME_BROWSER_PROFILES_PROFILE_PROXY_AUTH_REGISTRY_H_
++
++#include <map>
++#include <memory>
++#include <optional>
++#include <string>
++
++#include "base/no_destructor.h"
++#include "base/synchronization/lock.h"
++#include "content/public/browser/login_delegate.h"
++#include "net/base/auth.h"
++#include "url/scheme_host_port.h"
++
++namespace titanium {
++
++// Stores per-profile HTTP proxy authentication credentials keyed by profile
++// directory base name (e.g. "Default", "Profile 1") so each profile can
++// authenticate automatically to its own HTTP CONNECT proxy without leaking
++// credentials across profiles or prompting repeatedly.
++class ProfileProxyAuthRegistry {
++ public:
++  static ProfileProxyAuthRegistry& GetInstance();
++
++  void Set(const std::string& profile_dir,
++           const std::string& host,
++           int port,
++           const std::string& username,
++           const std::string& password);
++
++  void Clear(const std::string& profile_dir);
++
++  std::optional<net::AuthCredentials> Lookup(
++      const std::string& profile_dir,
++      const url::SchemeHostPort& challenger);
++
++  // If |profile_dir| has credentials matching |auth_info.challenger|, returns a
++  // LoginDelegate that supplies them asynchronously via |callback|.
++  std::unique_ptr<content::LoginDelegate> CreateLoginDelegateIfMatched(
++      const std::string& profile_dir,
++      const net::AuthChallengeInfo& auth_info,
++      content::LoginDelegate::LoginAuthRequiredCallback callback);
++
++ private:
++  friend class base::NoDestructor<ProfileProxyAuthRegistry>;
++
++  struct Entry {
++    std::string normalized_host;
++    int port = 0;
++    std::u16string username;
++    std::u16string password;
++  };
++
++  ProfileProxyAuthRegistry();
++  ~ProfileProxyAuthRegistry();
++
++  static std::string NormalizeHost(const std::string& host);
++
++  base::Lock lock_;
++  std::map<std::string, Entry> entries_;
++};
++
++}  // namespace titanium
++
++#endif  // CHROME_BROWSER_PROFILES_PROFILE_PROXY_AUTH_REGISTRY_H_
