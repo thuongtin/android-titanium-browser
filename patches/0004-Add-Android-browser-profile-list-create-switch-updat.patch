@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From b07288118978d170ce7637102a4b0d687895053f Mon Sep 17 00:00:00 2001
 From: Titanium Dev <dev@titanium.local>
 Date: Sun, 20 Dec 2026 14:47:30 +0700
 Subject: [PATCH 04/10] Add Android browser profile list, create, switch,
@@ -8,10 +8,10 @@ Subject: [PATCH 04/10] Add Android browser profile list, create, switch,
  chrome/browser/chrome_browser_main.cc         |  21 ++
  chrome/browser/profiles/android/BUILD.gn      |   2 +
  .../browser/profiles/BrowserProfileInfo.java  |  91 ++++++
- .../browser/profiles/ProfileManager.java      | 148 ++++++++++
+ .../browser/profiles/ProfileManager.java      | 145 ++++++++++
  chrome/browser/profiles/profile_manager.cc    |   2 -
- .../profiles/profile_manager_android.cc       | 275 ++++++++++++++++++
- 6 files changed, 537 insertions(+), 2 deletions(-)
+ .../profiles/profile_manager_android.cc       | 272 ++++++++++++++++++
+ 6 files changed, 531 insertions(+), 2 deletions(-)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java
 
 diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
@@ -171,7 +171,7 @@ index 0000000..16ea588
 +    }
 +}
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
-index f9fc8cc..ffa6a14 100644
+index f9fc8cc..1207d67 100644
 --- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
 @@ -4,23 +4,35 @@
@@ -210,7 +210,7 @@ index f9fc8cc..ffa6a14 100644
      private static @Nullable Profile sLastUsedProfileForTesting;
  
      private static @Nullable ObserverList<Observer> sObservers;
-@@ -114,6 +126,122 @@ public class ProfileManager {
+@@ -114,6 +126,119 @@ public class ProfileManager {
          ProfileManagerJni.get().onProfileActivated(profile);
      }
  
@@ -282,9 +282,6 @@ index f9fc8cc..ffa6a14 100644
 +                        BrowserProfileInfo.normalizeColorIndex(colorIndex),
 +                        switchImmediately,
 +                        (@Nullable String createdDirName) -> {
-+                            if (switchImmediately && !TextUtils.isEmpty(createdDirName)) {
-+                                setPersistedActiveProfileDir(createdDirName);
-+                            }
 +                            callback.onResult(createdDirName);
 +                        });
 +    }
@@ -333,7 +330,7 @@ index f9fc8cc..ffa6a14 100644
      /**
       * Destroys the Profile. Destruction is delayed until all associated renderers have been killed,
       * so the profile might not be destroyed upon returning from this call.
-@@ -154,5 +282,25 @@ public class ProfileManager {
+@@ -154,5 +279,25 @@ public class ProfileManager {
  
          @JniType("std::vector<Profile*>")
          List<Profile> getLoadedProfiles();
@@ -378,10 +375,10 @@ index a6213b7..c1d52aa 100644
    // If there is a primary account, mark it as used "just now".
    signin::IdentityManager* identity_manager =
 diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
-index cafc632..d0b948c 100644
+index cafc632..e78b99d 100644
 --- a/chrome/browser/profiles/profile_manager_android.cc
 +++ b/chrome/browser/profiles/profile_manager_android.cc
-@@ -4,15 +4,106 @@
+@@ -4,15 +4,103 @@
  
  #include "chrome/browser/profiles/profile_manager_android.h"
  
@@ -455,12 +452,9 @@ index cafc632..d0b948c 100644
 +    if (entry) {
 +      entry->SetAvatarIconIndex(static_cast<size_t>(color_index));
 +    }
-+    if (switch_immediately) {
-+      profile_manager->SetProfileAsLastUsed(profile);
-+      if (g_browser_process->local_state()) {
-+        g_browser_process->local_state()->CommitPendingWrite();
-+      }
-+    }
++    // Switching is completed explicitly by Java switchToBrowserProfile()
++    // after the active window saves its tabs for the outgoing profile.
++    (void)switch_immediately;
 +  }
 +  std::move(callback).Run(profile->GetBaseName().AsUTF8Unsafe());
 +}
@@ -488,7 +482,7 @@ index cafc632..d0b948c 100644
  ProfileManagerAndroid::ProfileManagerAndroid(ProfileManager* manager) {
    profile_manager_observation_.Observe(manager);
  }
-@@ -63,4 +154,188 @@ static void JNI_ProfileManager_DestroyWhenAppropriate(JNIEnv* env,
+@@ -63,4 +151,188 @@ static void JNI_ProfileManager_DestroyWhenAppropriate(JNIEnv* env,
    ProfileDestroyer::DestroyOTRProfileWhenAppropriate(profile);
  }
  

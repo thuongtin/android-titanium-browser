@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 8b525e8678cf33f9371c2d9c093bc94a1f1a43b2 Mon Sep 17 00:00:00 2001
 From: Titanium Dev <dev@titanium.local>
 Date: Sun, 20 Dec 2026 14:47:42 +0700
 Subject: [PATCH 08/10] Add Android browser profile manager sheet and editor
@@ -6,9 +6,9 @@ Subject: [PATCH 08/10] Add Android browser profile manager sheet and editor
 
 ---
  chrome/android/chrome_java_sources.gni        |   2 +
- .../profiles/BrowserProfileEditorDialog.java  | 242 +++++++++++++++++
- .../profiles/BrowserProfileManagerSheet.java  | 248 ++++++++++++++++++
- 3 files changed, 492 insertions(+)
+ .../profiles/BrowserProfileEditorDialog.java  | 242 ++++++++++++++
+ .../profiles/BrowserProfileManagerSheet.java  | 295 ++++++++++++++++++
+ 3 files changed, 539 insertions(+)
  create mode 100644 chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
  create mode 100644 chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
 
@@ -275,10 +275,10 @@ index 0000000..a83e189
 +}
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
 new file mode 100644
-index 0000000..317e8ac
+index 0000000..3938966
 --- /dev/null
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,295 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -286,19 +286,27 @@ index 0000000..317e8ac
 +package org.chromium.chrome.browser.profiles;
 +
 +import android.content.Context;
++import android.graphics.Color;
++import android.graphics.drawable.ColorDrawable;
 +import android.graphics.drawable.GradientDrawable;
 +import android.text.TextUtils;
++import android.util.TypedValue;
++import android.view.Gravity;
 +import android.view.LayoutInflater;
 +import android.view.View;
++import android.view.ViewGroup;
++import android.view.Window;
++import android.view.WindowManager;
 +import android.widget.ImageButton;
 +import android.widget.ImageView;
 +import android.widget.LinearLayout;
 +import android.widget.TextView;
 +import android.widget.Toast;
 +
++import androidx.annotation.ColorInt;
 +import androidx.appcompat.app.AlertDialog;
++import androidx.appcompat.app.AppCompatDialog;
 +
-+import com.google.android.material.bottomsheet.BottomSheetDialog;
 +import com.google.android.material.button.MaterialButton;
 +
 +import org.chromium.build.annotations.NullMarked;
@@ -310,8 +318,8 @@ index 0000000..317e8ac
 +import java.util.List;
 +
 +/**
-+ * Material 3 bottom sheet for listing, switching, creating, editing, and safely deleting browser
-+ * profiles on Android.
++ * R8-safe bottom-docked Material 3 sheet for listing, switching, creating, editing, and safely
++ * deleting browser profiles on Android.
 + */
 +@NullMarked
 +public class BrowserProfileManagerSheet {
@@ -324,7 +332,7 @@ index 0000000..317e8ac
 +
 +    private final Context mContext;
 +    private final Delegate mDelegate;
-+    private final BottomSheetDialog mDialog;
++    private final AppCompatDialog mDialog;
 +    private final TextView mSubtitleView;
 +    private final LinearLayout mListContainer;
 +    private final View mEmptyStateCard;
@@ -332,11 +340,15 @@ index 0000000..317e8ac
 +    public BrowserProfileManagerSheet(Context context, Delegate delegate) {
 +        mContext = context;
 +        mDelegate = delegate;
-+        mDialog = new BottomSheetDialog(context);
++        mDialog = new AppCompatDialog(context);
++        mDialog.supportRequestWindowFeature(Window.FEATURE_NO_TITLE);
++        mDialog.setCanceledOnTouchOutside(true);
 +
 +        View root =
 +                LayoutInflater.from(context)
 +                        .inflate(R.layout.browser_profile_manager_sheet, null, false);
++        applyRoundedSheetBackground(root);
++
 +        mSubtitleView = root.findViewById(R.id.profile_sheet_subtitle);
 +        mListContainer = root.findViewById(R.id.profile_list_container);
 +        mEmptyStateCard = root.findViewById(R.id.profile_empty_state_card);
@@ -348,11 +360,46 @@ index 0000000..317e8ac
 +        emptyCreateButton.setOnClickListener(createClick);
 +
 +        mDialog.setContentView(root);
++        configureBottomSheetWindow();
++    }
++
++    private void applyRoundedSheetBackground(View root) {
++        float radiusPx = 24f * mContext.getResources().getDisplayMetrics().density;
++        GradientDrawable bg = new GradientDrawable();
++        bg.setShape(GradientDrawable.RECTANGLE);
++        bg.setCornerRadii(new float[] {radiusPx, radiusPx, radiusPx, radiusPx, 0f, 0f, 0f, 0f});
++        bg.setColor(resolveSurfaceColor());
++        root.setBackground(bg);
++    }
++
++    private @ColorInt int resolveSurfaceColor() {
++        TypedValue tv = new TypedValue();
++        if (mContext.getTheme().resolveAttribute(android.R.attr.colorBackground, tv, true)) {
++            if (tv.type >= TypedValue.TYPE_FIRST_COLOR_INT
++                    && tv.type <= TypedValue.TYPE_LAST_COLOR_INT) {
++                return tv.data;
++            }
++            if (tv.resourceId != 0) {
++                return mContext.getColor(tv.resourceId);
++            }
++        }
++        return Color.WHITE;
++    }
++
++    private void configureBottomSheetWindow() {
++        Window window = mDialog.getWindow();
++        if (window == null) return;
++        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
++        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
++        window.setGravity(Gravity.BOTTOM);
++        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
++        window.setDimAmount(0.5f);
 +    }
 +
 +    public void show() {
 +        renderProfiles();
 +        mDialog.show();
++        configureBottomSheetWindow();
 +    }
 +
 +    public void dismiss() {

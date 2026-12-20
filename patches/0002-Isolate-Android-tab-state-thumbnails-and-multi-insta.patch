@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From d18b28c92be98d44cc1aaf8023b833a88b6c9c7e Mon Sep 17 00:00:00 2001
 From: Titanium Dev <dev@titanium.local>
 Date: Sun, 20 Dec 2026 14:47:29 +0700
 Subject: [PATCH 02/10] Isolate Android tab state, thumbnails, and
@@ -7,6 +7,7 @@ Subject: [PATCH 02/10] Isolate Android tab state, thumbnails, and
 ---
  .../browser/app/tabmodel/ActiveTabCache.java  |  11 +-
  .../browser/app/tabmodel/TabCountTracker.java |  12 +-
+ .../TabbedModeTabPersistencePolicy.java       |   7 +-
  .../android/compositor/tab_content_manager.cc |  11 +-
  .../android/compositor/tab_content_manager.h  |   5 +-
  .../browser/tab_ui/TabContentManager.java     |   7 +-
@@ -15,7 +16,7 @@ Subject: [PATCH 02/10] Isolate Android tab state, thumbnails, and
  .../browser/thumbnail/cc/thumbnail_cache.cc   |  22 +++-
  chrome/browser/thumbnail/cc/thumbnail_cache.h |   6 +-
  .../MultiInstancePersistentStore.java         |  62 +++++++++-
- 10 files changed, 223 insertions(+), 29 deletions(-)
+ 11 files changed, 229 insertions(+), 30 deletions(-)
 
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/ActiveTabCache.java b/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/ActiveTabCache.java
 index 78afcaf..13b3705 100644
@@ -94,6 +95,38 @@ index 1e7f7fd..122c62c 100644
          }
          editor.apply();
      }
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabbedModeTabPersistencePolicy.java b/chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabbedModeTabPersistencePolicy.java
+index 58b3169..0fe5bbe 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabbedModeTabPersistencePolicy.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabbedModeTabPersistencePolicy.java
+@@ -85,6 +85,7 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
+     private static boolean sMigrationAttempted;
+ 
+     private final String mMetadataFileName;
++    private final File mStateDirectory;
+     private final @Nullable String mOtherWindowTag;
+     private final boolean mMergeTabsOnStartup;
+     private final int mMaxSelectors;
+@@ -113,6 +114,7 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
+             boolean tabMergingEnabled,
+             Supplier<Boolean> isRecreatingSupplier) {
+         mMetadataFileName = metadataFileName;
++        mStateDirectory = TabStateDirectory.getOrCreateTabbedModeStateDirectory();
+         if (mergeTabsOnStartup || tabMergingEnabled) {
+             assert otherWindowTag != null
+                     : "otherMetadataFileName must be non-null if tab merging is enabled.";
+@@ -151,7 +153,10 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
+ 
+     @Override
+     public File getOrCreateStateDirectory() {
+-        return TabStateDirectory.getOrCreateTabbedModeStateDirectory();
++        if (!mStateDirectory.exists()) {
++            mStateDirectory.mkdirs();
++        }
++        return mStateDirectory;
+     }
+ 
+     @Override
 diff --git a/chrome/browser/android/compositor/tab_content_manager.cc b/chrome/browser/android/compositor/tab_content_manager.cc
 index 5d6a237..dae7044 100644
 --- a/chrome/browser/android/compositor/tab_content_manager.cc

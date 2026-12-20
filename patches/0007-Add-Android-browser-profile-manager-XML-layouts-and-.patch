@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From d6a8c888b928762ab5106c8b5f7c8751ac33ab32 Mon Sep 17 00:00:00 2001
 From: Titanium Dev <dev@titanium.local>
 Date: Sun, 20 Dec 2026 14:47:42 +0700
 Subject: [PATCH 07/10] Add Android browser profile manager XML layouts and
@@ -301,7 +301,7 @@ index 0000000..9f01923
 +</LinearLayout>
 diff --git a/chrome/android/java/res/layout/browser_profile_manager_sheet.xml b/chrome/android/java/res/layout/browser_profile_manager_sheet.xml
 new file mode 100644
-index 0000000..b61c681
+index 0000000..0782b42
 --- /dev/null
 +++ b/chrome/android/java/res/layout/browser_profile_manager_sheet.xml
 @@ -0,0 +1,128 @@
@@ -377,7 +377,7 @@ index 0000000..b61c681
 +        android:alpha="0.12"
 +        android:background="?android:attr/textColorSecondary" />
 +
-+    <androidx.core.widget.NestedScrollView
++    <ScrollView
 +        android:layout_width="match_parent"
 +        android:layout_height="wrap_content"
 +        android:maxHeight="420dp">
@@ -431,5 +431,5 @@ index 0000000..b61c681
 +                    android:textAllCaps="false" />
 +            </LinearLayout>
 +        </LinearLayout>
-+    </androidx.core.widget.NestedScrollView>
++    </ScrollView>
 +</LinearLayout>
