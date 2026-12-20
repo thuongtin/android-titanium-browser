@@ -128,10 +128,88 @@ public final class SingBoxConfigBuilderTest {
         check(pRaw.outboundJson.contains("\"tag\":\"out-Custom\""), "raw json rewrites tag");
         check(!pRaw.outboundJson.contains("\"tag\":\"old\""), "old tag stripped");
 
-        // 10. Invalid configs rejected
+        // 10. Invalid & unregistered raw JSON outbound configs rejected (Codex finding #5)
         check(SingBoxConfigBuilder.parseOutbound("", "x") == null, "empty rejected");
         check(SingBoxConfigBuilder.parseOutbound("ftp://1.2.3.4:21", "x") == null, "ftp rejected");
         check(SingBoxConfigBuilder.parseOutbound("{\"foo\":1}", "x") == null, "no type rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound("{\"type\":\"not-a-protocol\"}", "x") == null,
+                "unregistered outbound type rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound("{\"type\":\"wireguard\"}", "x") == null,
+                "unregistered wireguard type rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound("{\"type\":\"vless\"}", "x") == null,
+                "server-required outbound without server/port rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "{\"type\":\"socks\",\"server\":\"127.0.0.1\"}", "x")
+                        == null,
+                "socks without server_port rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound("{\"type\":\"direct\"", "x") == null,
+                "unbalanced JSON rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound("{\"type\":\"direct\"}", "out-d") != null,
+                "valid direct raw JSON accepted");
+        check(
+                SingBoxConfigBuilder.parseOutbound("{\"type\":\"block\"}", "out-b") != null,
+                "valid block raw JSON accepted");
+        check(
+                SingBoxConfigBuilder.isSupportedOutboundType("vless"),
+                "vless supported outbound type");
+        check(
+                !SingBoxConfigBuilder.isSupportedOutboundType("not-a-protocol"),
+                "unknown outbound type unsupported");
+        check(
+                SingBoxConfigBuilder.buildSingleProfileCheckConfig("{\"type\":\"not-a-protocol\"}")
+                        == null,
+                "single profile check config rejects invalid outbound");
+        check(
+                SingBoxConfigBuilder.buildSingleProfileCheckConfig(
+                                "socks5://gamma:pass3@127.0.0.1:18083")
+                        != null,
+                "single profile check config builds valid socks5 config");
+    }
+
+    private static void testCoreManagerFaultIsolation() {
+        // Regression test (Codex finding #5): one bad/rejected profile must NOT kill healthy
+        // sing-box profiles sharing the single embedded core.
+        libbox.Libbox.resetForTest();
+        libbox.Libbox.sRejectSubstring = "poison-uuid";
+        try {
+            Map<String, BrowserProfileProxyConfig> map = new LinkedHashMap<>();
+            map.put(
+                    "Profile 1",
+                    BrowserProfileProxyConfig.singBox("socks5://gamma:pass3@127.0.0.1:18083"));
+            map.put(
+                    "Profile 2",
+                    BrowserProfileProxyConfig.singBox(
+                            "vless://poison-uuid@edge.example.com:443?security=tls"));
+            boolean ok = SingBoxCoreManager.syncAllProfiles(map);
+            check(ok, "healthy profile still starts shared core despite one broken profile");
+            check(SingBoxCoreManager.isCoreRunning(), "shared core stays running");
+            check(
+                    libbox.Libbox.sLastStartedConfig != null
+                            && libbox.Libbox.sLastStartedConfig.contains("\"tag\":\"in-Profile_1\"")
+                            && !libbox.Libbox.sLastStartedConfig.contains("\"tag\":\"in-Profile_2\""),
+                    "broken profile omitted (fail-closed) while healthy profile routed");
+            check(
+                    SingBoxCoreManager.validateSingleConfig("{\"type\":\"not-a-protocol\"}") != null,
+                    "validateSingleConfig rejects unregistered type");
+            check(
+                    SingBoxCoreManager.validateSingleConfig(
+                                    "vless://poison-uuid@edge.example.com:443?security=tls")
+                            != null,
+                    "validateSingleConfig surfaces Libbox.checkConfig error");
+            check(
+                    SingBoxCoreManager.validateSingleConfig("socks5://gamma:pass3@127.0.0.1:18083")
+                            == null,
+                    "validateSingleConfig accepts valid socks5");
+        } finally {
+            libbox.Libbox.resetForTest();
+            SingBoxCoreManager.syncAllProfiles(new LinkedHashMap<>());
+        }
     }
 
     private static void testPortAllocationAndMultiProfileCoreConfig() {
@@ -189,6 +267,7 @@ public final class SingBoxConfigBuilderTest {
     public static void main(String[] args) {
         testUriSchemesAndJson();
         testPortAllocationAndMultiProfileCoreConfig();
+        testCoreManagerFaultIsolation();
         System.out.println("ALL_SINGBOX_JVM_TESTS_PASSED (" + sPassed + " assertions)");
     }
 }

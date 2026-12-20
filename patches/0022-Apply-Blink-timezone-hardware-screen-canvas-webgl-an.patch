@@ -90,30 +90,55 @@ diff --git a/third_party/blink/renderer/core/timezone/timezone_controller.cc b/t
 diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
 --- a/third_party/blink/renderer/core/exported/web_view_impl.cc
 +++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
-@@ -53,6 +53,9 @@
+@@ -53,6 +53,11 @@
  #include "third_party/blink/public/common/page/color_provider_color_maps.h"
  #include "third_party/blink/public/common/page/page_zoom.h"
  #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
++#include "base/no_destructor.h"
++#include "base/synchronization/lock.h"
 +#include "third_party/icu/source/common/unicode/locid.h"
 +#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
 +#include "third_party/blink/renderer/core/timezone/timezone_controller.h"
  #include "third_party/blink/public/common/switches.h"
  #include "third_party/blink/public/common/view_source/rendering_preferences.h"
  #include "third_party/blink/public/common/web_preferences/web_preferences.h"
-@@ -3873,6 +3876,23 @@
+@@ -3873,6 +3878,46 @@
    std::string old_accept_languages = renderer_preferences_.accept_languages;
    renderer_preferences_ = preferences;
  
 +  ProfileFingerprintState::Get().UpdateFromRendererPreferences(preferences);
-+  if (preferences.fp_enabled && !preferences.accept_languages.empty()) {
-+    const size_t comma = preferences.accept_languages.find(',');
-+    std::string primary_locale =
-+        comma == std::string::npos ? preferences.accept_languages
-+                                   : preferences.accept_languages.substr(0, comma);
-+    if (!primary_locale.empty()) {
++  {
++    struct IcuLocaleOverrideState {
++      base::Lock lock;
++      std::optional<icu::Locale> host_locale;
++      std::string active_override;
++    };
++    static base::NoDestructor<IcuLocaleOverrideState> locale_state;
++    base::AutoLock locker(locale_state->lock);
++    std::string desired_locale;
++    if (preferences.fp_enabled && !preferences.accept_languages.empty()) {
++      const size_t comma = preferences.accept_languages.find(',');
++      desired_locale =
++          comma == std::string::npos ? preferences.accept_languages
++                                     : preferences.accept_languages.substr(0, comma);
++    }
++    if (!desired_locale.empty()) {
++      if (!locale_state->host_locale.has_value()) {
++        locale_state->host_locale = icu::Locale::getDefault();
++      }
++      if (locale_state->active_override != desired_locale) {
++        UErrorCode icu_status = U_ZERO_ERROR;
++        icu::Locale::setDefault(
++            icu::Locale::createCanonical(desired_locale.c_str()), icu_status);
++        if (U_SUCCESS(icu_status)) {
++          locale_state->active_override = desired_locale;
++        }
++      }
++    } else if (!locale_state->active_override.empty() &&
++               locale_state->host_locale.has_value()) {
 +      UErrorCode icu_status = U_ZERO_ERROR;
-+      icu::Locale::setDefault(
-+          icu::Locale::createCanonical(primary_locale.c_str()), icu_status);
++      icu::Locale::setDefault(*locale_state->host_locale, icu_status);
++      locale_state->active_override.clear();
 +    }
 +  }
 +  TimeZoneController::SetProfileTimeZoneOverride(

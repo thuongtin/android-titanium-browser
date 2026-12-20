@@ -11,10 +11,9 @@ Subject: [PATCH 17/19] Add sing-box URI/JSON parser and per-profile
 
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 new file mode 100644
-index 0000000..30e89d5
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
-@@ -0,0 +1,647 @@
+@@ -0,0 +1,733 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -30,6 +29,10 @@ index 0000000..30e89d5
 +import java.util.Base64;
 +import java.util.LinkedHashMap;
 +import java.util.Locale;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.HashSet;
++import java.util.Set;
 +import java.util.Map;
 +
 +/**
@@ -40,6 +43,53 @@ index 0000000..30e89d5
 +@NullMarked
 +public final class SingBoxConfigBuilder {
 +    public static final int PORT_RANGE_START = 19100;
++    private static final Set<String> SUPPORTED_RAW_OUTBOUND_TYPES =
++            Collections.unmodifiableSet(
++                    new HashSet<>(
++                            Arrays.asList(
++                                    "direct",
++                                    "block",
++                                    "socks",
++                                    "http",
++                                    "shadowsocks",
++                                    "vmess",
++                                    "trojan",
++                                    "vless",
++                                    "hysteria2",
++                                    "tuic",
++                                    "anytls",
++                                    "selector",
++                                    "urltest")));
++
++    private static final Set<String> SERVER_REQUIRED_OUTBOUND_TYPES =
++            Collections.unmodifiableSet(
++                    new HashSet<>(
++                            Arrays.asList(
++                                    "socks",
++                                    "http",
++                                    "shadowsocks",
++                                    "vmess",
++                                    "trojan",
++                                    "vless",
++                                    "hysteria2",
++                                    "tuic",
++                                    "anytls")));
++
++    /** Returns true if {@code type} is registered in our embedded libbox outbound registry. */
++    public static boolean isSupportedOutboundType(@Nullable String type) {
++        if (type == null || type.isEmpty()) return false;
++        return SUPPORTED_RAW_OUTBOUND_TYPES.contains(type.toLowerCase(Locale.US));
++    }
++
++    /** Builds a single-profile core JSON suitable for {@code Libbox.checkConfig}. */
++    public static @Nullable String buildSingleProfileCheckConfig(@Nullable String rawConfig) {
++        if (rawConfig == null || rawConfig.trim().isEmpty()) return null;
++        if (parseOutbound(rawConfig, "out-check") == null) return null;
++        Map<String, ProfileSlot> single = new LinkedHashMap<>();
++        single.put("check", new ProfileSlot("check", PORT_RANGE_START, rawConfig));
++        return buildCoreConfig(single);
++    }
++
 +    public static final int PORT_RANGE_SIZE = 900; // 19100..19999
 +
 +    /** Parsed outbound fragment plus safe display metadata (never holds raw secrets in label). */
@@ -225,11 +275,18 @@ index 0000000..30e89d5
 +    }
 +
 +    private static @Nullable ParsedOutbound parseRawOutboundJson(String json, String tag) {
-+        if (!json.endsWith("}")) return null;
-+        String type = extractJsonString(json, "type");
-+        if (type.isEmpty()) return null;
++        if (!json.startsWith("{") || !json.endsWith("}") || !hasBalancedJsonBraces(json)) {
++            return null;
++        }
++        String type = extractJsonString(json, "type").toLowerCase(Locale.US);
++        if (!isSupportedOutboundType(type)) return null;
 +        String server = extractJsonString(json, "server");
 +        int port = extractJsonInt(json, "server_port", 0);
++        if (SERVER_REQUIRED_OUTBOUND_TYPES.contains(type)) {
++            if (!validHostPort(server, port)) return null;
++        } else if ("selector".equals(type) || "urltest".equals(type)) {
++            if (!json.contains("\"outbounds\"")) return null;
++        }
 +        // Strip existing "tag":"..." if present, then prepend our profile outbound tag.
 +        String stripped = json.replaceFirst("\"tag\"\\s*:\\s*\"[^\"]*\"\\s*,?", "");
 +        String inner = stripped.substring(1).trim();
@@ -237,8 +294,36 @@ index 0000000..30e89d5
 +                inner.equals("}")
 +                        ? "{\"tag\":\"" + esc(tag) + "\"}"
 +                        : "{\"tag\":\"" + esc(tag) + "\"," + inner;
-+        boolean detourOk = !"direct".equalsIgnoreCase(type) && !"block".equalsIgnoreCase(type);
++        boolean detourOk = !"direct".equals(type) && !"block".equals(type);
 +        return new ParsedOutbound(type, server, port, rewritten, detourOk);
++    }
++
++    private static boolean hasBalancedJsonBraces(String json) {
++        int depth = 0;
++        boolean inString = false;
++        boolean escaped = false;
++        for (int i = 0; i < json.length(); i++) {
++            char c = json.charAt(i);
++            if (inString) {
++                if (escaped) {
++                    escaped = false;
++                } else if (c == '\\') {
++                    escaped = true;
++                } else if (c == '"') {
++                    inString = false;
++                }
++                continue;
++            }
++            if (c == '"') {
++                inString = true;
++            } else if (c == '{' || c == '[') {
++                depth++;
++            } else if (c == '}' || c == ']') {
++                depth--;
++                if (depth < 0) return false;
++            }
++        }
++        return !inString && depth == 0;
 +    }
 +
 +    private static @Nullable ParsedOutbound parseVless(String uriStr, String tag) {

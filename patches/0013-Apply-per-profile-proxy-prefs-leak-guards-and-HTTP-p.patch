@@ -42,7 +42,7 @@ index cf358fa..5397fbc 100644
 +      auto delegate =
 +          titanium::ProfileProxyAuthRegistry::GetInstance()
 +              .CreateLoginDelegateIfMatched(
-+                  dir_name, auth_info, std::move(auth_required_callback));
++                  dir_name, auth_info, &auth_required_callback);
 +      if (delegate) {
 +        return delegate;
 +      }
@@ -301,7 +301,6 @@ index e78b99d..d389b01 100644
    }
 diff --git a/chrome/browser/profiles/profile_proxy_auth_registry.cc b/chrome/browser/profiles/profile_proxy_auth_registry.cc
 new file mode 100644
-index 0000000..812d403
 --- /dev/null
 +++ b/chrome/browser/profiles/profile_proxy_auth_registry.cc
 @@ -0,0 +1,132 @@
@@ -423,8 +422,8 @@ index 0000000..812d403
 +ProfileProxyAuthRegistry::CreateLoginDelegateIfMatched(
 +    const std::string& profile_dir,
 +    const net::AuthChallengeInfo& auth_info,
-+    content::LoginDelegate::LoginAuthRequiredCallback callback) {
-+  if (!auth_info.is_proxy) {
++    content::LoginDelegate::LoginAuthRequiredCallback* callback) {
++  if (!auth_info.is_proxy || !callback) {
 +    return nullptr;
 +  }
 +  std::optional<net::AuthCredentials> creds =
@@ -433,16 +432,15 @@ index 0000000..812d403
 +    return nullptr;
 +  }
 +  return std::make_unique<AutoProxyLoginDelegate>(std::move(*creds),
-+                                                  std::move(callback));
++                                                  std::move(*callback));
 +}
 +
 +}  // namespace titanium
 diff --git a/chrome/browser/profiles/profile_proxy_auth_registry.h b/chrome/browser/profiles/profile_proxy_auth_registry.h
 new file mode 100644
-index 0000000..1a7e2fa
 --- /dev/null
 +++ b/chrome/browser/profiles/profile_proxy_auth_registry.h
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,71 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -485,10 +483,12 @@ index 0000000..1a7e2fa
 +
 +  // If |profile_dir| has credentials matching |auth_info.challenger|, returns a
 +  // LoginDelegate that supplies them asynchronously via |callback|.
++  // Only consumes |*callback| when returning a non-null LoginDelegate; on a
++  // miss |*callback| remains intact for the caller's fallback auth flow.
 +  std::unique_ptr<content::LoginDelegate> CreateLoginDelegateIfMatched(
 +      const std::string& profile_dir,
 +      const net::AuthChallengeInfo& auth_info,
-+      content::LoginDelegate::LoginAuthRequiredCallback callback);
++      content::LoginDelegate::LoginAuthRequiredCallback* callback);
 +
 + private:
 +  friend class base::NoDestructor<ProfileProxyAuthRegistry>;

@@ -26,10 +26,9 @@ index 7155b7d..9e535e4 100644
      "java/src/org/chromium/chrome/browser/profiles/ProfileIntentUtils.java",
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java
 new file mode 100644
-index 0000000..398d9f1
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java
-@@ -0,0 +1,338 @@
+@@ -0,0 +1,353 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -53,6 +52,7 @@ index 0000000..398d9f1
 +import java.util.concurrent.ExecutorService;
 +import java.util.concurrent.Executors;
 +import java.util.concurrent.ThreadFactory;
++import java.util.concurrent.atomic.AtomicInteger;
 +
 +/**
 + * Lightweight in-process loopback SOCKS5 bridge adding RFC 1929 username/password authentication
@@ -316,9 +316,11 @@ index 0000000..398d9f1
 +                upstream.setSoTimeout(0);
 +
 +                final Socket upRef = upstream;
-+                sRelayExecutor.execute(() -> pipeAndClose(uIn, cOut, upRef, client));
-+                pipeAndClose(cIn, uOut, client, upRef);
-+            } catch (IOException e) {
++                final AtomicInteger remainingDirections = new AtomicInteger(2);
++                sRelayExecutor.execute(
++                        () -> pipeAndClose(uIn, cOut, upRef, client, remainingDirections));
++                pipeAndClose(cIn, uOut, client, upRef, remainingDirections);
++            } catch (IOException | RuntimeException e) {
 +                try {
 +                    client.getOutputStream()
 +                            .write(new byte[] {0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0});
@@ -332,7 +334,11 @@ index 0000000..398d9f1
 +        }
 +
 +        private static void pipeAndClose(
-+                InputStream in, OutputStream out, Socket src, Socket dst) {
++                InputStream in,
++                OutputStream out,
++                Socket src,
++                Socket dst,
++                AtomicInteger remainingDirections) {
 +            byte[] buf = new byte[RELAY_BUFFER_BYTES];
 +            try {
 +                int n;
@@ -346,14 +352,22 @@ index 0000000..398d9f1
 +                // Normal socket EOF or reset.
 +            } finally {
 +                try {
-+                    dst.shutdownOutput();
++                    if (!dst.isClosed() && !dst.isOutputShutdown()) {
++                        dst.shutdownOutput();
++                    }
 +                } catch (IOException ignored) {
-+                    closeQuietly(dst);
++                    // Will be closed once both directions complete.
 +                }
 +                try {
-+                    src.shutdownInput();
++                    if (!src.isClosed() && !src.isInputShutdown()) {
++                        src.shutdownInput();
++                    }
 +                } catch (IOException ignored) {
++                    // Will be closed once both directions complete.
++                }
++                if (remainingDirections.decrementAndGet() == 0) {
 +                    closeQuietly(src);
++                    closeQuietly(dst);
 +                }
 +            }
 +        }

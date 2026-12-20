@@ -251,7 +251,7 @@ new file mode 100644
 diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
 --- a/chrome/browser/profiles/profile_manager_android.cc
 +++ b/chrome/browser/profiles/profile_manager_android.cc
-@@ -24,6 +24,11 @@
+@@ -24,6 +24,10 @@
  #include "chrome/browser/profiles/profile_attributes_storage.h"
  #include "chrome/browser/profiles/profile_destroyer.h"
  #include "chrome/browser/profiles/profile_proxy_auth_registry.h"
@@ -259,11 +259,10 @@ diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser
 +#include "chrome/browser/net/profile_network_context_service.h"
 +#include "chrome/browser/net/profile_network_context_service_factory.h"
 +#include "chrome/browser/ui/prefs/pref_watcher.h"
-+#include "components/language/core/browser/pref_names.h"
  #include "chrome/common/chrome_constants.h"
  #include "chrome/common/pref_names.h"
  #include "components/prefs/pref_service.h"
-@@ -118,6 +123,8 @@
+@@ -118,6 +122,8 @@
    if (profile && !profile->IsOffTheRecord()) {
      Java_ProfileManager_syncProfileProxyForDirectory(
          env, profile->GetBaseName().AsUTF8Unsafe());
@@ -272,7 +271,7 @@ diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser
    }
  }
  
-@@ -365,6 +372,79 @@
+@@ -365,6 +371,74 @@
  }
  
  // static
@@ -331,14 +330,9 @@ diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser
 +  if (!profile) {
 +    return;
 +  }
-+  if (PrefService* prefs = profile->GetPrefs()) {
-+    if (enabled && !accept_languages.empty()) {
-+      prefs->SetString(language::prefs::kAcceptLanguages, accept_languages);
-+    } else {
-+      prefs->ClearPref(language::prefs::kAcceptLanguages);
-+    }
-+    prefs->CommitPendingWrite();
-+  }
++  // Keep user's intl.accept_languages pref untouched; ProfileNetworkContextService
++  // and renderer_preferences_util apply the fingerprint override directly from
++  // ProfileFingerprintRegistry when enabled and fall back to user prefs when off.
 +  if (ProfileNetworkContextService* net_service =
 +          ProfileNetworkContextServiceFactory::GetForContext(profile)) {
 +    net_service->UpdateAcceptLanguage();
@@ -352,7 +346,7 @@ diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser
  static jboolean JNI_ProfileManager_DeleteBrowserProfile(
      JNIEnv* env,
      const std::string& dir_name) {
-@@ -392,6 +472,7 @@
+@@ -392,6 +466,7 @@
    }
    storage.RemoveProfile(target_path);
    titanium::ProfileProxyAuthRegistry::GetInstance().Clear(dir_name);
@@ -494,6 +488,15 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
  #endif
  #include "chrome/browser/profiles/profile_io_data.h"
  #include "chrome/browser/profiles/profile_manager.h"
+@@ -7620,7 +7621,7 @@
+       auto delegate =
+           titanium::ProfileProxyAuthRegistry::GetInstance()
+               .CreateLoginDelegateIfMatched(
+-                  dir_name, auth_info, std::move(auth_required_callback));
++                  dir_name, auth_info, &auth_required_callback);
+       if (delegate) {
+         return delegate;
+       }
 @@ -8154,6 +8155,36 @@
    return embedder_support::GetUserAgentMetadata();
  }

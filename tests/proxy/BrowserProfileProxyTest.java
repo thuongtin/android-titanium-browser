@@ -9,6 +9,9 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.management.ManagementFactory;
+import java.lang.management.OperatingSystemMXBean;
+import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -197,10 +200,61 @@ public final class BrowserProfileProxyTest {
                         "example.com:443",
                         observedRemoteHost.get(),
                         "remote DNS domain preserved via ATYP=0x03");
-            } finally {
-                LocalSocks5AuthBridge.stopAll();
             }
+
+            // 4. Regression test (Codex finding #6): 50 consecutive authenticated relays must not
+            //    leak socket file descriptors after both directions finish.
+            long fdBefore = readOpenFdCount();
+            for (int i = 0; i < 50; i++) {
+                try (Socket c = new Socket(loopback, localPort)) {
+                    c.setSoTimeout(3000);
+                    OutputStream out = c.getOutputStream();
+                    InputStream in = c.getInputStream();
+                    out.write(new byte[] {0x05, 0x01, 0x00});
+                    out.flush();
+                    readExact(in, 2);
+                    byte[] dom = "fdcheck.example".getBytes(StandardCharsets.UTF_8);
+                    ByteArrayOutputStream r = new ByteArrayOutputStream();
+                    r.write(new byte[] {0x05, 0x01, 0x00, 0x03, (byte) dom.length});
+                    r.write(dom);
+                    r.write(new byte[] {0x01, (byte) 0xBB});
+                    out.write(r.toByteArray());
+                    out.flush();
+                    readExact(in, 10);
+                    out.write("PING".getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    checkEq("PONG", new String(readExact(in, 4), StandardCharsets.UTF_8), "fd loop");
+                }
+            }
+            // Brief settle for async relay thread completion.
+            Thread.sleep(250);
+            long fdAfter = readOpenFdCount();
+            if (fdBefore >= 0 && fdAfter >= 0) {
+                long delta = fdAfter - fdBefore;
+                check(
+                        delta <= 6,
+                        "SOCKS5 relay leaked FDs across 50 connections: before="
+                                + fdBefore
+                                + " after="
+                                + fdAfter
+                                + " delta="
+                                + delta);
+            }
+            LocalSocks5AuthBridge.stopAll();
         }
+    }
+
+    private static long readOpenFdCount() {
+        try {
+            OperatingSystemMXBean os = ManagementFactory.getOperatingSystemMXBean();
+            Method m = os.getClass().getMethod("getOpenFileDescriptorCount");
+            m.setAccessible(true);
+            Object v = m.invoke(os);
+            if (v instanceof Long) return (Long) v;
+        } catch (Throwable ignored) {
+            // Non-Unix JVM fallback.
+        }
+        return -1L;
     }
 
     private static void handleMockUpstream(

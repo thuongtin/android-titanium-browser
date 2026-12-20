@@ -68,16 +68,17 @@ build_patched_extension_if_key_present() {
         return
     fi
     echo "Building patched Titanium extension with supplied CRX_TEST_PEM..."
-    local tmp_ext
-    tmp_ext="$(mktemp -d)"
-    trap 'rm -rf "$tmp_ext"' RETURN
-    git clone --depth 1 https://github.com/jqssun/android-titanium-extension.git "$tmp_ext/ext"
-    git -C "$tmp_ext/ext" am --whitespace=nowarn "$SCRIPT_DIR"/extensions/patches/*.patch
-    (cd "$tmp_ext/ext" && bash ./build.sh)
-    python3 "$SCRIPT_DIR/extensions/bundle.py" \
-        "$SCRIPT_DIR/extensions/dist" \
-        titanium \
-        "file://$tmp_ext/ext/dist/titanium.crx"
+    (
+        tmp_ext="$(mktemp -d)"
+        trap 'rm -rf "$tmp_ext"' EXIT
+        git clone --depth 1 https://github.com/jqssun/android-titanium-extension.git "$tmp_ext/ext"
+        git -C "$tmp_ext/ext" am --whitespace=nowarn "$SCRIPT_DIR"/extensions/patches/*.patch
+        (cd "$tmp_ext/ext" && bash ./build.sh)
+        python3 "$SCRIPT_DIR/extensions/bundle.py" \
+            "$SCRIPT_DIR/extensions/dist" \
+            titanium \
+            "file://$tmp_ext/ext/dist/titanium.crx"
+    )
 }
 
 prepare_signing_keys
