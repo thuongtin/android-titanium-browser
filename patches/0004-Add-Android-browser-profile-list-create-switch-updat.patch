@@ -1,4 +1,4 @@
-From b07288118978d170ce7637102a4b0d687895053f Mon Sep 17 00:00:00 2001
+From 9541b863cee5f50bf548435b88100fb145224abc Mon Sep 17 00:00:00 2001
 From: Titanium Dev <dev@titanium.local>
 Date: Sun, 20 Dec 2026 14:47:30 +0700
 Subject: [PATCH 04/10] Add Android browser profile list, create, switch,
@@ -8,10 +8,10 @@ Subject: [PATCH 04/10] Add Android browser profile list, create, switch,
  chrome/browser/chrome_browser_main.cc         |  21 ++
  chrome/browser/profiles/android/BUILD.gn      |   2 +
  .../browser/profiles/BrowserProfileInfo.java  |  91 ++++++
- .../browser/profiles/ProfileManager.java      | 145 ++++++++++
+ .../browser/profiles/ProfileManager.java      | 196 +++++++++++++
  chrome/browser/profiles/profile_manager.cc    |   2 -
  .../profiles/profile_manager_android.cc       | 272 ++++++++++++++++++
- 6 files changed, 531 insertions(+), 2 deletions(-)
+ 6 files changed, 582 insertions(+), 2 deletions(-)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java
 
 diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
@@ -171,14 +171,15 @@ index 0000000..16ea588
 +    }
 +}
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
-index f9fc8cc..1207d67 100644
+index f9fc8cc..35396cd 100644
 --- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
-@@ -4,23 +4,35 @@
+@@ -4,23 +4,36 @@
  
  package org.chromium.chrome.browser.profiles;
  
 +import android.content.Context;
++import android.content.SharedPreferences;
 +import android.text.TextUtils;
 +
  import androidx.annotation.VisibleForTesting;
@@ -196,7 +197,6 @@ index f9fc8cc..1207d67 100644
  import org.chromium.build.annotations.Nullable;
  
 +import java.util.ArrayList;
-+import java.util.Arrays;
 +import java.util.Collections;
  import java.util.List;
  
@@ -205,21 +205,49 @@ index f9fc8cc..1207d67 100644
  public class ProfileManager {
 +    private static final String PROFILE_PREFS_NAME = "titanium_browser_profiles";
 +    private static final String KEY_ACTIVE_PROFILE_DIR = "active_profile_dir";
++    private static final String KEY_PROFILE_COLOR_PREFIX = "profile_color_";
 +    public static final String DEFAULT_PROFILE_DIR = "Default";
 +
      private static @Nullable Profile sLastUsedProfileForTesting;
  
      private static @Nullable ObserverList<Observer> sObservers;
-@@ -114,6 +126,119 @@ public class ProfileManager {
+@@ -114,6 +127,169 @@ public class ProfileManager {
          ProfileManagerJni.get().onProfileActivated(profile);
      }
  
++    private static SharedPreferences getProfilePrefs() {
++        return ContextUtils.getApplicationContext()
++                .getSharedPreferences(PROFILE_PREFS_NAME, Context.MODE_PRIVATE);
++    }
++
++    private static int getPersistedProfileColorIndex(String dirName, int fallbackColorIndex) {
++        if (TextUtils.isEmpty(dirName)) {
++            return BrowserProfileInfo.normalizeColorIndex(fallbackColorIndex);
++        }
++        int stored = getProfilePrefs().getInt(KEY_PROFILE_COLOR_PREFIX + dirName, -1);
++        return stored >= 0
++                ? BrowserProfileInfo.normalizeColorIndex(stored)
++                : BrowserProfileInfo.normalizeColorIndex(fallbackColorIndex);
++    }
++
++    private static void setPersistedProfileColorIndex(@Nullable String dirName, int colorIndex) {
++        if (TextUtils.isEmpty(dirName)) return;
++        getProfilePrefs()
++                .edit()
++                .putInt(
++                        KEY_PROFILE_COLOR_PREFIX + dirName,
++                        BrowserProfileInfo.normalizeColorIndex(colorIndex))
++                .commit();
++    }
++
++    private static void clearPersistedProfileColorIndex(@Nullable String dirName) {
++        if (TextUtils.isEmpty(dirName)) return;
++        getProfilePrefs().edit().remove(KEY_PROFILE_COLOR_PREFIX + dirName).apply();
++    }
++
 +    /** Returns the persisted active profile directory name, safe to call pre-native. */
 +    public static String getActiveProfileDirectoryName() {
-+        String saved =
-+                ContextUtils.getApplicationContext()
-+                        .getSharedPreferences(PROFILE_PREFS_NAME, Context.MODE_PRIVATE)
-+                        .getString(KEY_ACTIVE_PROFILE_DIR, DEFAULT_PROFILE_DIR);
++        String saved = getProfilePrefs().getString(KEY_ACTIVE_PROFILE_DIR, DEFAULT_PROFILE_DIR);
 +        return TextUtils.isEmpty(saved) ? DEFAULT_PROFILE_DIR : saved;
 +    }
 +
@@ -249,11 +277,7 @@ index f9fc8cc..1207d67 100644
 +                (TextUtils.isEmpty(dirName) || DEFAULT_PROFILE_DIR.equals(dirName))
 +                        ? DEFAULT_PROFILE_DIR
 +                        : dirName.trim();
-+        ContextUtils.getApplicationContext()
-+                .getSharedPreferences(PROFILE_PREFS_NAME, Context.MODE_PRIVATE)
-+                .edit()
-+                .putString(KEY_ACTIVE_PROFILE_DIR, normalized)
-+                .commit();
++        getProfilePrefs().edit().putString(KEY_ACTIVE_PROFILE_DIR, normalized).commit();
 +    }
 +
 +    /** Lists all regular browser profiles known to native ProfileAttributesStorage. */
@@ -262,7 +286,23 @@ index f9fc8cc..1207d67 100644
 +        if (!sInitialized) return Collections.emptyList();
 +        BrowserProfileInfo[] entries = ProfileManagerJni.get().getBrowserProfiles();
 +        if (entries == null || entries.length == 0) return Collections.emptyList();
-+        return new ArrayList<>(Arrays.asList(entries));
++        List<BrowserProfileInfo> result = new ArrayList<>(entries.length);
++        for (BrowserProfileInfo entry : entries) {
++            if (entry == null) continue;
++            int persistedColor = getPersistedProfileColorIndex(entry.dirName, entry.colorIndex);
++            if (persistedColor != entry.colorIndex) {
++                result.add(
++                        new BrowserProfileInfo(
++                                entry.dirName,
++                                entry.displayName,
++                                persistedColor,
++                                entry.isDefault,
++                                entry.isActive));
++            } else {
++                result.add(entry);
++            }
++        }
++        return result;
 +    }
 +
 +    /** Creates a new regular browser profile asynchronously with display name and color chip. */
@@ -276,12 +316,16 @@ index f9fc8cc..1207d67 100644
 +            callback.onResult(null);
 +            return;
 +        }
++        final int normalizedColor = BrowserProfileInfo.normalizeColorIndex(colorIndex);
 +        ProfileManagerJni.get()
 +                .createBrowserProfile(
 +                        displayName.trim(),
-+                        BrowserProfileInfo.normalizeColorIndex(colorIndex),
++                        normalizedColor,
 +                        switchImmediately,
 +                        (@Nullable String createdDirName) -> {
++                            if (!TextUtils.isEmpty(createdDirName)) {
++                                setPersistedProfileColorIndex(createdDirName, normalizedColor);
++                            }
 +                            callback.onResult(createdDirName);
 +                        });
 +    }
@@ -311,11 +355,14 @@ index f9fc8cc..1207d67 100644
 +        if (!sInitialized || TextUtils.isEmpty(dirName) || TextUtils.isEmpty(newDisplayName)) {
 +            return false;
 +        }
-+        return ProfileManagerJni.get()
-+                .updateBrowserProfile(
-+                        dirName,
-+                        newDisplayName.trim(),
-+                        BrowserProfileInfo.normalizeColorIndex(newColorIndex));
++        int normalizedColor = BrowserProfileInfo.normalizeColorIndex(newColorIndex);
++        boolean updated =
++                ProfileManagerJni.get()
++                        .updateBrowserProfile(dirName, newDisplayName.trim(), normalizedColor);
++        if (updated) {
++            setPersistedProfileColorIndex(dirName, normalizedColor);
++        }
++        return updated;
 +    }
 +
 +    /** Deletes a non-default, non-active browser profile and removes its data directory. */
@@ -324,13 +371,17 @@ index f9fc8cc..1207d67 100644
 +        if (!sInitialized || TextUtils.isEmpty(dirName) || DEFAULT_PROFILE_DIR.equals(dirName)) {
 +            return false;
 +        }
-+        return ProfileManagerJni.get().deleteBrowserProfile(dirName);
++        boolean deleted = ProfileManagerJni.get().deleteBrowserProfile(dirName);
++        if (deleted) {
++            clearPersistedProfileColorIndex(dirName);
++        }
++        return deleted;
 +    }
 +
      /**
       * Destroys the Profile. Destruction is delayed until all associated renderers have been killed,
       * so the profile might not be destroyed upon returning from this call.
-@@ -154,5 +279,25 @@ public class ProfileManager {
+@@ -154,5 +330,25 @@ public class ProfileManager {
  
          @JniType("std::vector<Profile*>")
          List<Profile> getLoadedProfiles();
