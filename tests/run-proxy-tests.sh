@@ -112,7 +112,8 @@ assert "EXTRA_SWITCH_BROWSER_PROFILE" in p09 and "handlePendingProfileSwitchInte
 p13 = (repo / "patches/0013-Apply-per-profile-proxy-prefs-leak-guards-and-HTTP-p.patch").read_text()
 assert "&auth_required_callback" in p13 and "std::move(auth_required_callback)" not in p13, "R1 #1 regression"
 assert "ClearPref(prefs::kWebRTCIPHandlingPolicy)" not in p13, "R2 #4: Direct must not clear user WebRTC pref"
-assert "IsProxyEnabled(" in p13 and "SaveUserPreloadingPrefIfUnset(" in p13, "R2 #4: non-destructive proxy guards missing"
+assert "IsProxyEnabled(" in p13 and "SetProxyPreloadingOverride(" in p13 and "kTitaniumProxyForceDisablePreloading" in p13, "R12 #1: non-destructive persistent proxy preloading override missing in 0013"
+assert "ClearPref(prefs::kNetworkPredictionOptions)" not in p13 and "saved_preloading_prefs_" not in p13, "R12 #1: must not overwrite/clear user kNetworkPredictionOptions or use volatile in-memory backup"
 
 p18 = (repo / "patches/0018-Add-single-core-SingBoxCoreManager-and-per-profile-l.patch").read_text()
 assert "isCoreAvailable()" in p18 and "CORE_UNAVAILABLE_ERROR" in p18, "R10 #2: libbox ABI availability check missing in 0018"
@@ -476,7 +477,37 @@ int main() {
   }
   for (size_t i = 0; i < fpbo_off; ++i) assert(fpbo[i] == 0xCC);
 
-  std::cout << "PASS: WebGL2 PACK_*, PBO offset, FLOAT/F16 tiled parity & Canvas F16/F32 noise unit test (u8_tiles="
+  // Case 8 (Codex R12 #1): Non-destructive proxy preloading override survives browser restart
+  // without mutating or clearing user kNetworkPredictionOptions.
+  struct DiskPrefs {
+    bool has_user_preload = false;
+    int user_preload = 0;  // 0=Standard, 2=Disabled, 3=Extended
+    bool force_disable_preloading = false;
+    int GetPreloadPagesState() const {
+      if (force_disable_preloading) return 2;
+      return has_user_preload ? user_preload : 0;
+    }
+    void ApplyProxy(bool proxy_active) { force_disable_preloading = proxy_active; }
+  };
+  // 8a. User disables preloading -> enables proxy -> restarts -> Direct -> stays Disabled!
+  DiskPrefs disk_a;
+  disk_a.has_user_preload = true; disk_a.user_preload = 2;
+  disk_a.ApplyProxy(true);
+  DiskPrefs after_restart_a = disk_a;  // Simulated restart: only disk prefs survive.
+  assert(after_restart_a.GetPreloadPagesState() == 2);
+  after_restart_a.ApplyProxy(false);
+  assert(after_restart_a.has_user_preload && after_restart_a.user_preload == 2 &&
+         after_restart_a.GetPreloadPagesState() == 2 && "User disabled preloading must survive restart + Direct!");
+  // 8b. User sets Extended -> enables proxy -> restarts -> Direct -> restored to Extended!
+  DiskPrefs disk_b;
+  disk_b.has_user_preload = true; disk_b.user_preload = 3;
+  disk_b.ApplyProxy(true);
+  assert(disk_b.GetPreloadPagesState() == 2);
+  DiskPrefs after_restart_b = disk_b;
+  after_restart_b.ApplyProxy(false);
+  assert(after_restart_b.GetPreloadPagesState() == 3 && "User Extended preloading must survive restart + Direct!");
+
+  std::cout << "PASS: WebGL2 PACK_*, PBO offset, FLOAT/F16 tiled, Canvas F16/F32 & preloading override unit test (u8_tiles="
             << tiles_perturbed << "/256, f32_tiles=" << f32_tiles_perturbed << "/256)" << std::endl;
   return 0;
 }

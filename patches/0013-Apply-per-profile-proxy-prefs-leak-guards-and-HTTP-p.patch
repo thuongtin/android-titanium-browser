@@ -1,19 +1,21 @@
-From c698fe73eeb7dc7f2f44e745c14b1c9515fdfb4d Mon Sep 17 00:00:00 2001
+From efa934fb25846b9785bd1f419887128c56abb1bc Mon Sep 17 00:00:00 2001
 From: Titanium Builder <builder@titanium.local>
 Date: Sun, 20 Dec 2026 21:45:00 +0700
 Subject: [PATCH 13/15] Apply per-profile proxy prefs, leak guards, and HTTP proxy
  auth on Android
 
 ---
- .../browser/chrome_content_browser_client.cc  |  20 ++
+ .../browser/chrome_content_browser_client.cc  |  20 +++
+ chrome/browser/preloading/preloading_prefs.cc |  25 +++
+ chrome/browser/preloading/preloading_prefs.h  |   5 +
  chrome/browser/profiles/BUILD.gn              |   4 +
- .../browser/profiles/ProfileManager.java      |  73 +++++++
- .../profiles/profile_manager_android.cc       | 104 +++++++++-
- .../profiles/profile_proxy_auth_registry.cc   | 181 ++++++++++++++++++
- .../profiles/profile_proxy_auth_registry.h    |  83 ++++++++
+ .../browser/profiles/ProfileManager.java      |  73 +++++++++
+ .../profiles/profile_manager_android.cc       |  84 +++++++++-
+ .../profiles/profile_proxy_auth_registry.cc   | 154 ++++++++++++++++++
+ .../profiles/profile_proxy_auth_registry.h    |  76 +++++++++
  chrome/browser/renderer_preferences_util.cc   |  11 ++
  chrome/browser/ui/prefs/pref_watcher.h        |   2 +-
- 8 files changed, 472 insertions(+), 6 deletions(-)
+ 10 files changed, 448 insertions(+), 6 deletions(-)
  create mode 100644 chrome/browser/profiles/profile_proxy_auth_registry.cc
  create mode 100644 chrome/browser/profiles/profile_proxy_auth_registry.h
 
@@ -55,6 +57,67 @@ index cf358fa42c..5bdf6dd793 100644
    if (!http_auth_coordinator_) {
      http_auth_coordinator_ = CreateHttpAuthCoordinator();
    }
+diff --git a/chrome/browser/preloading/preloading_prefs.cc b/chrome/browser/preloading/preloading_prefs.cc
+index e798a3b3e5..3f0bf51364 100644
+--- a/chrome/browser/preloading/preloading_prefs.cc
++++ b/chrome/browser/preloading/preloading_prefs.cc
+@@ -12,15 +12,40 @@
+ #include "content/public/browser/preloading.h"
+ 
+ namespace prefetch {
++namespace {
++constexpr char kTitaniumProxyForceDisablePreloading[] =
++    "titanium.proxy.force_disable_preloading";
++}  // namespace
++
+ void RegisterPredictionOptionsProfilePrefs(
+     user_prefs::PrefRegistrySyncable* registry) {
+   registry->RegisterIntegerPref(
+       prefs::kNetworkPredictionOptions,
+       static_cast<int>(NetworkPredictionOptions::kDefault),
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
++  registry->RegisterBooleanPref(kTitaniumProxyForceDisablePreloading, false);
++}
++
++void SetProxyPreloadingOverride(PrefService* prefs, bool force_disable) {
++  if (!prefs || !prefs->FindPreference(kTitaniumProxyForceDisablePreloading)) {
++    return;
++  }
++  if (force_disable) {
++    prefs->SetBoolean(kTitaniumProxyForceDisablePreloading, true);
++  } else {
++    prefs->ClearPref(kTitaniumProxyForceDisablePreloading);
++  }
++}
++
++bool IsProxyPreloadingOverrideActive(const PrefService& prefs) {
++  return prefs.FindPreference(kTitaniumProxyForceDisablePreloading) &&
++         prefs.GetBoolean(kTitaniumProxyForceDisablePreloading);
+ }
+ 
+ PreloadPagesState GetPreloadPagesState(const PrefService& prefs) {
++  if (IsProxyPreloadingOverrideActive(prefs)) {
++    return PreloadPagesState::kNoPreloading;
++  }
+   NetworkPredictionOptions network_prediction_options =
+       static_cast<NetworkPredictionOptions>(
+           prefs.GetInteger(prefs::kNetworkPredictionOptions));
+diff --git a/chrome/browser/preloading/preloading_prefs.h b/chrome/browser/preloading/preloading_prefs.h
+index 62051e917d..8cf33e6eeb 100644
+--- a/chrome/browser/preloading/preloading_prefs.h
++++ b/chrome/browser/preloading/preloading_prefs.h
+@@ -61,6 +61,11 @@ content::PreloadingEligibility IsSomePreloadingEnabled(
+     const PrefService& prefs,
+     bool should_ignore_saver_modes = false);
+ 
++// Non-destructive per-profile proxy leak guard: forces preloading off while a
++// per-profile proxy is active without modifying kNetworkPredictionOptions.
++void SetProxyPreloadingOverride(PrefService* prefs, bool force_disable);
++bool IsProxyPreloadingOverrideActive(const PrefService& prefs);
++
+ void RegisterPredictionOptionsProfilePrefs(
+     user_prefs::PrefRegistrySyncable* registry);
+ 
 diff --git a/chrome/browser/profiles/BUILD.gn b/chrome/browser/profiles/BUILD.gn
 index 3446247eed..ee63ec7bc5 100644
 --- a/chrome/browser/profiles/BUILD.gn
@@ -176,7 +239,7 @@ index 35396cdb5d..d1bf004809 100644
      }
  }
 diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
-index 6dc42746d7..2d20561d85 100644
+index 6dc42746d7..fe82209f5c 100644
 --- a/chrome/browser/profiles/profile_manager_android.cc
 +++ b/chrome/browser/profiles/profile_manager_android.cc
 @@ -18,13 +18,19 @@
@@ -226,7 +289,7 @@ index 6dc42746d7..2d20561d85 100644
                       switch_immediately, std::move(callback)));
  }
  
-@@ -295,13 +305,95 @@ static jboolean JNI_ProfileManager_UpdateBrowserProfile(
+@@ -295,13 +305,75 @@ static jboolean JNI_ProfileManager_UpdateBrowserProfile(
      return false;
    }
    entry->SetLocalProfileName(name, /*is_default_name=*/false);
@@ -278,41 +341,21 @@ index 6dc42746d7..2d20561d85 100644
 +  const bool proxy_active = enabled && !proxy_server.empty();
 +  auth_registry.SetProxyEnabled(dir_name, proxy_active);
 +  if (proxy_active) {
-+    // Save user preloading preference before disabling preloading for proxied
-+    // profiles; WebRTC IP handling is enforced non-destructively via
-+    // renderer_preferences_util.cc so the user's pref is never overwritten.
-+    if (!prefs->HasPrefPath(proxy_config::prefs::kProxy)) {
-+      const bool had_user_preload =
-+          prefs->HasPrefPath(prefs::kNetworkPredictionOptions);
-+      const int prev_preload =
-+          prefs->GetInteger(prefs::kNetworkPredictionOptions);
-+      auth_registry.SaveUserPreloadingPrefIfUnset(dir_name, had_user_preload,
-+                                                  prev_preload);
-+    }
++    // Enforce preloading-off via a dedicated non-destructive override pref and
++    // WebRTC IP handling via renderer_preferences_util.cc so the user's own
++    // preloading and WebRTC preferences are never overwritten across restarts.
 +    prefs->SetDict(
 +        proxy_config::prefs::kProxy,
 +        ProxyConfigDictionary::CreateFixedServers(proxy_server,
 +                                                  /*bypass_list=*/""));
-+    prefs->SetInteger(
-+        prefs::kNetworkPredictionOptions,
-+        static_cast<int>(prefetch::NetworkPredictionOptions::kDisabled));
++    prefetch::SetProxyPreloadingOverride(prefs, true);
 +    prefs->CommitPendingWrite();
-+  } else if (prefs->HasPrefPath(proxy_config::prefs::kProxy)) {
-+    // Only clear proxy-managed prefs when transitioning off an active proxy;
-+    // Direct profiles keep user WebRTC and preloading preferences untouched.
++  } else if (prefs->HasPrefPath(proxy_config::prefs::kProxy) ||
++             prefetch::IsProxyPreloadingOverrideActive(*prefs)) {
++    // Clear only proxy-managed prefs; user kNetworkPredictionOptions stays
++    // completely intact across restarts and Direct transitions.
 +    prefs->ClearPref(proxy_config::prefs::kProxy);
-+    if (auto saved = auth_registry.TakeSavedUserPreloadingPref(dir_name);
-+        saved.has_value()) {
-+      if (saved->first) {
-+        prefs->SetInteger(prefs::kNetworkPredictionOptions, saved->second);
-+      } else {
-+        prefs->ClearPref(prefs::kNetworkPredictionOptions);
-+      }
-+    } else if (prefs->GetInteger(prefs::kNetworkPredictionOptions) ==
-+               static_cast<int>(
-+                   prefetch::NetworkPredictionOptions::kDisabled)) {
-+      prefs->ClearPref(prefs::kNetworkPredictionOptions);
-+    }
++    prefetch::SetProxyPreloadingOverride(prefs, false);
 +    prefs->CommitPendingWrite();
 +  }
 +  if (PrefWatcher* watcher = PrefWatcher::Get(profile)) {
@@ -323,7 +366,7 @@ index 6dc42746d7..2d20561d85 100644
  // static
  static jboolean JNI_ProfileManager_DeleteBrowserProfile(
      JNIEnv* env,
-@@ -339,6 +431,8 @@ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
+@@ -339,6 +411,8 @@ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
      }
    }
    storage.RemoveProfile(target_path);
@@ -334,10 +377,10 @@ index 6dc42746d7..2d20561d85 100644
    }
 diff --git a/chrome/browser/profiles/profile_proxy_auth_registry.cc b/chrome/browser/profiles/profile_proxy_auth_registry.cc
 new file mode 100644
-index 0000000000..c6f6a6d66a
+index 0000000000..1534291b3e
 --- /dev/null
 +++ b/chrome/browser/profiles/profile_proxy_auth_registry.cc
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,154 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -453,33 +496,6 @@ index 0000000000..c6f6a6d66a
 +  return proxy_enabled_profiles_.contains(profile_dir);
 +}
 +
-+void ProfileProxyAuthRegistry::SaveUserPreloadingPrefIfUnset(
-+    const std::string& profile_dir,
-+    bool had_user_value,
-+    int value) {
-+  if (profile_dir.empty()) {
-+    return;
-+  }
-+  base::AutoLock auto_lock(lock_);
-+  saved_preloading_prefs_.try_emplace(profile_dir, had_user_value, value);
-+}
-+
-+std::optional<std::pair<bool, int>>
-+ProfileProxyAuthRegistry::TakeSavedUserPreloadingPref(
-+    const std::string& profile_dir) {
-+  if (profile_dir.empty()) {
-+    return std::nullopt;
-+  }
-+  base::AutoLock auto_lock(lock_);
-+  auto it = saved_preloading_prefs_.find(profile_dir);
-+  if (it == saved_preloading_prefs_.end()) {
-+    return std::nullopt;
-+  }
-+  auto res = it->second;
-+  saved_preloading_prefs_.erase(it);
-+  return res;
-+}
-+
 +std::optional<net::AuthCredentials> ProfileProxyAuthRegistry::Lookup(
 +    const std::string& profile_dir,
 +    const url::SchemeHostPort& challenger) {
@@ -521,10 +537,10 @@ index 0000000000..c6f6a6d66a
 +}  // namespace titanium
 diff --git a/chrome/browser/profiles/profile_proxy_auth_registry.h b/chrome/browser/profiles/profile_proxy_auth_registry.h
 new file mode 100644
-index 0000000000..ab09ad41bc
+index 0000000000..1b2fc96e12
 --- /dev/null
 +++ b/chrome/browser/profiles/profile_proxy_auth_registry.h
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,76 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -567,12 +583,6 @@ index 0000000000..ab09ad41bc
 +  void SetProxyEnabled(const std::string& profile_dir, bool enabled);
 +  bool IsProxyEnabled(const std::string& profile_dir) const;
 +
-+  void SaveUserPreloadingPrefIfUnset(const std::string& profile_dir,
-+                                     bool had_user_value,
-+                                     int value);
-+  std::optional<std::pair<bool, int>> TakeSavedUserPreloadingPref(
-+      const std::string& profile_dir);
-+
 +  std::optional<net::AuthCredentials> Lookup(
 +      const std::string& profile_dir,
 +      const url::SchemeHostPort& challenger);
@@ -602,7 +612,6 @@ index 0000000000..ab09ad41bc
 +  mutable base::Lock lock_;
 +  std::map<std::string, Entry> entries_;
 +  std::set<std::string> proxy_enabled_profiles_;
-+  std::map<std::string, std::pair<bool, int>> saved_preloading_prefs_;
 +};
 +
 +}  // namespace titanium
