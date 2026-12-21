@@ -1,0 +1,462 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Mon, 21 Dec 2026 12:04:00 +0700
+Subject: [PATCH] Add browser profile UI helpers for status, error classification and summaries
+
+---
+diff --git a/chrome/android/chrome_java_sources.gni b/chrome/android/chrome_java_sources.gni
+--- a/chrome/android/chrome_java_sources.gni
++++ b/chrome/android/chrome_java_sources.gni
+@@ -1093,6 +1093,7 @@ chrome_java_sources = [
+   "java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java",
+   "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java",
+   "java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java",
++  "java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java",
+   "java/src/org/chromium/chrome/browser/settings/MainSettings.java",
+ 
+   # LINT.ThenChange(//components/browser_ui/settings/android/java/src/org/chromium/components/browser_ui/settings/search/SettingsIndexData.java:MainSettingsClassName)
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
+@@ -0,0 +1,175 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import android.app.Dialog;
++import android.content.Context;
++import android.content.res.Configuration;
++import android.graphics.drawable.GradientDrawable;
++import android.view.ViewGroup;
++import android.view.Window;
++import android.widget.TextView;
++
++import androidx.annotation.AttrRes;
++import androidx.annotation.ColorInt;
++import androidx.appcompat.app.AlertDialog;
++
++import com.google.android.material.color.MaterialColors;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.R;
++
++/** Shared Android view helpers for the browser profile sheet and its dialogs. */
++@NullMarked
++final class BrowserProfileUi {
++    private static final String TAG = "BrowserProfileUi";
++    private static final int DIALOG_MAX_WIDTH_DP = 560;
++    private static final int DIALOG_SIDE_MARGIN_DP = 24;
++
++    private static final int[] COLOR_NAMES = {
++        R.string.browser_profile_color_blue,
++        R.string.browser_profile_color_teal,
++        R.string.browser_profile_color_rose,
++        R.string.browser_profile_color_amber,
++        R.string.browser_profile_color_purple,
++        R.string.browser_profile_color_green,
++        R.string.browser_profile_color_orange,
++        R.string.browser_profile_color_indigo,
++    };
++
++    private BrowserProfileUi() {}
++
++    static int dp(Context context, float value) {
++        return Math.round(value * context.getResources().getDisplayMetrics().density);
++    }
++
++    static @ColorInt int color(Context context, @AttrRes int attr, @ColorInt int fallback) {
++        return MaterialColors.getColor(context, attr, fallback);
++    }
++
++    static AlertDialog.Builder dialogBuilder(Context context) {
++        return new AlertDialog.Builder(context, R.style.ThemeOverlay_BrowserUI_AlertDialog);
++    }
++
++    /**
++     * Keeps a dialog at a stable width, min(screen - 48dp, 560dp), so it does not jump when error
++     * or result text appears, and ignores taps on the scrim.
++     */
++    static void applyDialogWidth(Dialog dialog) {
++        // Editing dialogs resize when the user switches modes; an accidental tap on the scrim
++        // must not discard unsaved input.
++        dialog.setCanceledOnTouchOutside(false);
++        Window window = dialog.getWindow();
++        if (window == null) return;
++        Context context = dialog.getContext();
++        Configuration config = context.getResources().getConfiguration();
++        int widthDp =
++                Math.min(config.screenWidthDp - 2 * DIALOG_SIDE_MARGIN_DP, DIALOG_MAX_WIDTH_DP);
++        if (widthDp <= 0) return;
++        window.setLayout(dp(context, widthDp), ViewGroup.LayoutParams.WRAP_CONTENT);
++    }
++
++    static void bindAvatar(TextView avatar, String displayName, int colorIndex) {
++        avatar.setText(BrowserProfileInfo.getInitial(displayName));
++        GradientDrawable bg = new GradientDrawable();
++        bg.setShape(GradientDrawable.OVAL);
++        bg.setColor(BrowserProfileInfo.getPaletteColor(colorIndex));
++        avatar.setBackground(bg);
++    }
++
++    static String colorName(Context context, int colorIndex) {
++        int idx = BrowserProfileInfo.normalizeColorIndex(colorIndex);
++        if (idx < 0 || idx >= COLOR_NAMES.length) {
++            return BrowserProfileInfo.getPaletteColorName(idx);
++        }
++        return context.getString(COLOR_NAMES[idx]);
++    }
++
++    static String statusText(Context context, BrowserProfileInfo info) {
++        if (info.isActive && info.isDefault) {
++            return context.getString(R.string.browser_profile_status_active_default);
++        }
++        if (info.isActive) return context.getString(R.string.browser_profile_status_active);
++        if (info.isDefault) return context.getString(R.string.browser_profile_status_default);
++        return context.getString(R.string.browser_profile_status_tap_to_switch);
++    }
++
++    /** Secret-free proxy summary, e.g. "Direct connection", "SOCKS5 · 1.2.3.4:1080". */
++    static String proxySummary(Context context, BrowserProfileProxyConfig config) {
++        if (!config.isEnabled()) return context.getString(R.string.browser_profile_chip_direct);
++        if (config.isSingBox()) {
++            SingBoxConfigBuilder.ParsedOutbound parsed =
++                    SingBoxConfigBuilder.parseOutbound(config.singBoxConfig, "preview");
++            if (parsed == null) return "sing-box";
++            return BrowserProfileUiFormat.outboundSummary(
++                    parsed.protocol, parsed.server, parsed.serverPort);
++        }
++        String ep = BrowserProfileUiFormat.endpoint(config.host, config.port);
++        return ep.isEmpty() ? config.getTypeLabel() : config.getTypeLabel() + " · " + ep;
++    }
++
++    /** Short fingerprint summary, e.g. "Real device" or "Pixel 9 · en-US". */
++    static String fingerprintSummary(Context context, BrowserProfileFingerprintConfig config) {
++        if (!config.enabled) return context.getString(R.string.browser_profile_chip_fp_off);
++        BrowserProfileFingerprintConfig.Preset preset = config.getPreset();
++        return presetShortDevice(preset) + " · " + preset.shortTag;
++    }
++
++    static String presetDevice(BrowserProfileFingerprintConfig.Preset preset) {
++        return BrowserProfileUiFormat.presetDeviceName(
++                preset.label, preset.model, preset.platformVersion);
++    }
++
++    static String presetShortDevice(BrowserProfileFingerprintConfig.Preset preset) {
++        String device = presetDevice(preset);
++        int sep = device.indexOf(" · ");
++        return sep > 0 ? device.substring(0, sep) : device;
++    }
++
++    /** Friendly headline for a classified test result. */
++    static String testHeadline(Context context, int code, long latencyMs, @Nullable String detail) {
++        switch (code) {
++            case BrowserProfileUiFormat.RESULT_CONNECTED:
++                return context.getString(R.string.browser_profile_proxy_test_ok, (int) latencyMs);
++            case BrowserProfileUiFormat.RESULT_CONFIG_VALID:
++                return context.getString(R.string.browser_profile_proxy_test_config_valid);
++            case BrowserProfileUiFormat.RESULT_CONFIG_VALID_UDP:
++                return context.getString(R.string.browser_profile_proxy_test_config_valid_udp);
++            case BrowserProfileUiFormat.ERROR_TIMEOUT:
++                return context.getString(R.string.browser_profile_proxy_test_timeout);
++            case BrowserProfileUiFormat.ERROR_REFUSED:
++                return context.getString(R.string.browser_profile_proxy_test_refused);
++            case BrowserProfileUiFormat.ERROR_DNS:
++                return context.getString(R.string.browser_profile_proxy_test_dns);
++            case BrowserProfileUiFormat.ERROR_AUTH:
++                return context.getString(R.string.browser_profile_proxy_test_auth);
++            case BrowserProfileUiFormat.ERROR_UNREACHABLE:
++                return context.getString(R.string.browser_profile_proxy_test_unreachable);
++            case BrowserProfileUiFormat.ERROR_CORE_UNAVAILABLE:
++                return context.getString(R.string.browser_profile_proxy_singbox_unavailable);
++            case BrowserProfileUiFormat.ERROR_INVALID_CONFIG:
++                return context.getString(R.string.browser_profile_proxy_test_invalid_config);
++            case BrowserProfileUiFormat.ERROR_PROTOCOL:
++                return context.getString(R.string.browser_profile_proxy_test_protocol);
++            default:
++                return context.getString(
++                        R.string.browser_profile_proxy_test_failed,
++                        BrowserProfileUiFormat.shortDetail(detail));
++        }
++    }
++
++    /** Optional technical detail line, or null when the headline already says everything. */
++    static @Nullable String testDetail(Context context, int code, @Nullable String detail) {
++        if (BrowserProfileUiFormat.isSuccess(code)
++                || code == BrowserProfileUiFormat.ERROR_GENERIC
++                || code == BrowserProfileUiFormat.ERROR_CORE_UNAVAILABLE) {
++            return null;
++        }
++        String shortDetail = BrowserProfileUiFormat.shortDetail(detail);
++        if (shortDetail.isEmpty()) return null;
++        return context.getString(R.string.browser_profile_proxy_test_detail, shortDetail);
++    }
++}
+diff --git a/chrome/browser/profiles/android/BUILD.gn b/chrome/browser/profiles/android/BUILD.gn
+--- a/chrome/browser/profiles/android/BUILD.gn
++++ b/chrome/browser/profiles/android/BUILD.gn
+@@ -27,6 +27,7 @@ android_library("java") {
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java",
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java",
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java",
++    "java/src/org/chromium/chrome/browser/profiles/BrowserProfileUiFormat.java",
+     "java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java",
+     "java/src/org/chromium/chrome/browser/profiles/OtrProfileId.java",
+     "java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java",
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUiFormat.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUiFormat.java
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUiFormat.java
+@@ -0,0 +1,249 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++
++import java.util.Locale;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++/**
++ * Pure-Java formatting and classification helpers for the browser profile UI. Kept free of Android
++ * dependencies so it can be unit tested on the JVM.
++ */
++@NullMarked
++public final class BrowserProfileUiFormat {
++    /** Classified outcome of a proxy or sing-box connectivity test. */
++    public static final int RESULT_CONNECTED = 0;
++
++    public static final int RESULT_CONFIG_VALID = 1;
++    public static final int RESULT_CONFIG_VALID_UDP = 2;
++    public static final int ERROR_TIMEOUT = 10;
++    public static final int ERROR_REFUSED = 11;
++    public static final int ERROR_DNS = 12;
++    public static final int ERROR_AUTH = 13;
++    public static final int ERROR_UNREACHABLE = 14;
++    public static final int ERROR_CORE_UNAVAILABLE = 15;
++    public static final int ERROR_INVALID_CONFIG = 16;
++    public static final int ERROR_PROTOCOL = 17;
++    public static final int ERROR_GENERIC = 18;
++
++    /** Kind of sing-box input the user is most likely editing. */
++    public static final int SINGBOX_INPUT_LINK = 0;
++
++    public static final int SINGBOX_INPUT_JSON = 1;
++
++    private static final int MAX_DETAIL_LENGTH = 120;
++
++    private static final Pattern LOCAL_ENDPOINT =
++            Pattern.compile("\\s+from\\s+/?[^\\s]+\\s+\\(port\\s+\\d+\\)");
++    private static final Pattern SLASH_ADDRESS = Pattern.compile("(^|\\s)/(\\S)");
++    private static final Pattern AFTER_MS = Pattern.compile("after\\s+\\d+\\s*ms");
++    private static final Pattern DEVICE_IN_LABEL = Pattern.compile("\\(([^()]+)\\)\\s*$");
++
++    private BrowserProfileUiFormat() {}
++
++    /** Returns true when the result code describes a successful test. */
++    public static boolean isSuccess(int code) {
++        return code == RESULT_CONNECTED
++                || code == RESULT_CONFIG_VALID
++                || code == RESULT_CONFIG_VALID_UDP;
++    }
++
++    /**
++     * Maps a raw test result into a stable code. Success details from {@link SingBoxCoreManager}
++     * ("Config validated", "Config valid (QUIC/UDP...)") are recognized; failures are classified by
++     * well-known socket/libbox message fragments. Unknown failures map to {@link #ERROR_GENERIC}.
++     */
++    public static int classifyTestResult(boolean ok, @Nullable String detail) {
++        String d = detail == null ? "" : detail.trim();
++        String lower = d.toLowerCase(Locale.US);
++        if (ok) {
++            if (lower.startsWith("config valid (quic")) {
++                return RESULT_CONFIG_VALID_UDP;
++            }
++            if (lower.startsWith("config valid")) return RESULT_CONFIG_VALID;
++            return RESULT_CONNECTED;
++        }
++        return classifyError(d);
++    }
++
++    /** Classifies a failure detail string into one of the {@code ERROR_*} codes. */
++    public static int classifyError(@Nullable String detail) {
++        String lower = detail == null ? "" : detail.toLowerCase(Locale.US);
++        if (lower.isEmpty()) return ERROR_GENERIC;
++        if (lower.contains("unavailable on this device abi")
++                || lower.contains("unsatisfiedlinkerror")
++                || lower.contains("libgojni")) {
++            return ERROR_CORE_UNAVAILABLE;
++        }
++        if (lower.contains("invalid sing-box config")
++                || lower.contains("unsupported uri or json")
++                || lower.contains("unsupported sing-box uri")
++                || lower.contains("failed to build sing-box json")
++                || lower.contains("no valid sing-box profiles")) {
++            return ERROR_INVALID_CONFIG;
++        }
++        if (lower.contains("invalid socks5 version")) return ERROR_PROTOCOL;
++        // DNS and errno tokens are checked before loose keywords so that a host name such as
++        // "auth.example.com" or "refused.example" cannot change the classification.
++        if (lower.contains("unknownhost")
++                || lower.contains("unable to resolve")
++                || lower.contains("no address associated")
++                || lower.contains("eai_nodata")
++                || lower.contains("eai_noname")) {
++            return ERROR_DNS;
++        }
++        if (lower.contains("econnrefused")) return ERROR_REFUSED;
++        if (lower.contains("enetunreach") || lower.contains("ehostunreach")) {
++            return ERROR_UNREACHABLE;
++        }
++        if (lower.contains("etimedout")) return ERROR_TIMEOUT;
++        if (lower.contains("authentication")
++                || lower.contains("auth method")
++                || lower.contains("credential")
++                || lower.contains(" 407")
++                || lower.contains("username")
++                || lower.contains("password")) {
++            return ERROR_AUTH;
++        }
++        if (lower.contains("connection refused")) return ERROR_REFUSED;
++        if (lower.contains("unreachable") || lower.contains("no route")) {
++            return ERROR_UNREACHABLE;
++        }
++        if (lower.contains("timed out")
++                || lower.contains("timeout")
++                || AFTER_MS.matcher(lower).find()) {
++            return ERROR_TIMEOUT;
++        }
++        return ERROR_GENERIC;
++    }
++
++    /**
++     * Produces a short, single-line technical detail safe to show under a friendly error: strips
++     * the local source endpoint (device LAN IP), Java's leading slash on addresses, newlines, and
++     * truncates long libbox output. Never returns stack traces.
++     */
++    public static String shortDetail(@Nullable String detail) {
++        if (detail == null) return "";
++        String d = detail;
++        int nl = d.indexOf('\n');
++        if (nl >= 0) d = d.substring(0, nl);
++        d = LOCAL_ENDPOINT.matcher(d).replaceAll("");
++        d = SLASH_ADDRESS.matcher(d).replaceAll("$1$2");
++        d = d.replaceAll("\\s+", " ").trim();
++        if (d.length() > MAX_DETAIL_LENGTH) {
++            d = d.substring(0, MAX_DETAIL_LENGTH - 1).trim() + "…";
++        }
++        return d;
++    }
++
++    /** Guesses whether the raw sing-box text is outbound JSON (starts with '{') or a share link. */
++    public static int detectSingBoxInputKind(@Nullable String raw) {
++        if (raw == null) return SINGBOX_INPUT_LINK;
++        String t = raw.trim();
++        return t.startsWith("{") ? SINGBOX_INPUT_JSON : SINGBOX_INPUT_LINK;
++    }
++
++    /**
++     * Returns the human device name of a fingerprint preset (e.g. "Pixel 9 · Android 15"), taken
++     * from the parenthesised tail of the preset label, or built from model and platform version.
++     */
++    public static String presetDeviceName(
++            @Nullable String label, @Nullable String model, @Nullable String platformVersion) {
++        if (label != null) {
++            Matcher m = DEVICE_IN_LABEL.matcher(label);
++            if (m.find()) {
++                String inner = m.group(1).trim();
++                if (!inner.isEmpty()) return inner;
++            }
++        }
++        String mdl = model == null ? "" : model.trim();
++        String ver = platformVersion == null ? "" : platformVersion.trim();
++        if (ver.isEmpty()) return mdl;
++        if (mdl.isEmpty()) return "Android " + ver;
++        return mdl + " · Android " + ver;
++    }
++
++    /** Returns "en-US · America/New_York · 412×915" style one-line preset descriptor. */
++    public static String presetLocaleLine(
++            @Nullable String languageTag, @Nullable String timezone, int width, int height) {
++        StringBuilder sb = new StringBuilder();
++        appendPart(sb, languageTag);
++        appendPart(sb, timezone);
++        if (width > 0 && height > 0) {
++            appendPart(sb, width + "×" + height);
++        }
++        return sb.toString();
++    }
++
++    /** Formats device memory in GB without a trailing ".0" (8.0 to "8", 0.5 to "0.5"). */
++    public static String formatMemoryGb(float gb) {
++        if (gb == Math.rint(gb)) return String.valueOf((long) gb);
++        return String.format(Locale.US, "%.1f", gb);
++    }
++
++    /**
++     * Returns "host:port" with IPv6 hosts bracketed, used by proxy chips. Returns an empty string
++     * when host is blank or port is not in range.
++     */
++    public static String endpoint(@Nullable String host, int port) {
++        String h = host == null ? "" : host.trim();
++        if (h.isEmpty() || port <= 0 || port > 65535) return "";
++        if (h.indexOf(':') >= 0 && !h.startsWith("[")) h = "[" + h + "]";
++        return h + ":" + port;
++    }
++
++    /** Human-friendly protocol name for a sing-box outbound type, e.g. "vmess" to "VMess". */
++    public static String protocolDisplayName(@Nullable String protocol) {
++        String p = protocol == null ? "" : protocol.trim().toLowerCase(Locale.US);
++        switch (p) {
++            case "vless":
++                return "VLESS";
++            case "vmess":
++                return "VMess";
++            case "trojan":
++                return "Trojan";
++            case "shadowsocks":
++            case "ss":
++                return "Shadowsocks";
++            case "hysteria2":
++            case "hy2":
++                return "Hysteria2";
++            case "tuic":
++                return "TUIC";
++            case "socks":
++            case "socks5":
++                return "SOCKS5";
++            case "http":
++                return "HTTP";
++            case "":
++                return "sing-box";
++            default:
++                return p;
++        }
++    }
++
++    /**
++     * Secret-free one-line summary of a parsed outbound, e.g. "VLESS · example.com:443". Only the
++     * protocol, server and port are used; UUIDs, passwords and keys are never included.
++     */
++    public static String outboundSummary(
++            @Nullable String protocol, @Nullable String server, int port) {
++        String name = protocolDisplayName(protocol);
++        String ep = endpoint(server, port);
++        return ep.isEmpty() ? name : name + " · " + ep;
++    }
++
++    private static void appendPart(StringBuilder sb, @Nullable String part) {
++        if (part == null) return;
++        String p = part.trim();
++        if (p.isEmpty()) return;
++        if (sb.length() > 0) sb.append(" · ");
++        sb.append(p);
++    }
++}

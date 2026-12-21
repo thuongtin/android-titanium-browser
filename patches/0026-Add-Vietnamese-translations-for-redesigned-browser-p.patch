@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Mon, 21 Dec 2026 12:02:00 +0700
+Subject: [PATCH] Add Vietnamese translations for redesigned browser profile UI strings
+
+---
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+@@ -2202,40 +2202,132 @@ Ví dụ: một số trang web có thể phản hồi yêu cầu này bằng cá
+ <translation id="992745192656291733"><ph name="TAB_COUNT" /> thẻ</translation>
+ <translation id="996149300115483134">Trình đơn thẻ nguồn cấp dữ liệu đang đóng</translation>
+ <translation id="99907655649633293"><ph name="TAB_TITLE" />, thẻ ẩn danh</translation>
+-<translation id="1603417922958860417">Proxy hồ sơ</translation>
+-<translation id="4983217474468158067">Chỉ áp dụng cho lưu lượng của “<ph name="PROFILE_NAME" />”</translation>
++<translation id="4308075623919187344">Hồ sơ trước</translation>
++<translation id="2128831207569516391">Hồ sơ tiếp theo</translation>
++<translation id="4112022665691590942">Hồ sơ <ph name="PROFILE_NAME" />. Chạm để quản lý, chạm và giữ để chuyển nhanh.</translation>
++<translation id="3276646215400093997"><ph name="PROFILE_NAME" /> (<ph name="INDEX" />/<ph name="TOTAL" />)</translation>
++<translation id="7590069934288256147">Quản lý hồ sơ…</translation>
++<translation id="5832813618714645810">Hồ sơ</translation>
++<translation id="1630572133556025197"><ph name="PROFILE_NAME" /> · <ph name="COUNT" /> hồ sơ</translation>
++<translation id="2694930780732950087">1 hồ sơ</translation>
++<translation id="1330324121469895212"><ph name="COUNT" /> hồ sơ</translation>
++<translation id="1834398142751010799">Hồ sơ mới</translation>
++<translation id="4012891347550661427">Tách riêng từng không gian duyệt web</translation>
++<translation id="5591793843159373264">Mỗi hồ sơ có thẻ, cookie, lịch sử và dữ liệu trang web riêng, kèm proxy và fingerprint tuỳ chọn.</translation>
++<translation id="4950100687509657457">Tạo hồ sơ</translation>
++<translation id="5565735124758917034">Đang dùng</translation>
++<translation id="8798099450830957504">Mặc định</translation>
++<translation id="5937093776608741833">Đang dùng · Mặc định</translation>
++<translation id="5551479260522740195">Chạm để chuyển</translation>
++<translation id="6906406176003824042">Chỉnh sửa hồ sơ</translation>
++<translation id="7525067979554623046">Tạo</translation>
++<translation id="8586353611925512169">Tên hồ sơ</translation>
++<translation id="5431318178759467895">Màu</translation>
++<translation id="4703912121763501533">Chuyển sang hồ sơ này ngay</translation>
++<translation id="4130630380060374468">Đổi tên hoặc màu</translation>
++<translation id="3130360658322759091">Xoá hồ sơ?</translation>
++<translation id="3883526019432008516">Xoá vĩnh viễn “<ph name="PROFILE_NAME" />” cùng toàn bộ thẻ, cookie, lịch sử, dữ liệu trang web, proxy và fingerprint? Không thể hoàn tác.</translation>
++<translation id="5359903875493145958">Đã có hồ sơ trùng tên</translation>
++<translation id="8067446550587314175">Tên tối đa 40 ký tự</translation>
++<translation id="369983147605706493">Không tạo được hồ sơ</translation>
++<translation id="2350832231641665755">Không cập nhật được hồ sơ</translation>
++<translation id="5789538920610695141">Không xoá được hồ sơ</translation>
++<translation id="3547954654003013442">Cài đặt proxy</translation>
++<translation id="1603417922958860417">Proxy của hồ sơ</translation>
++<translation id="4676693035442890077">Chỉ áp dụng cho “<ph name="PROFILE_NAME" />”</translation>
+ <translation id="9015591577950519664">Trực tiếp</translation>
+ <translation id="5704042487957930227">SOCKS5</translation>
+ <translation id="2971424273970731397">HTTP</translation>
+-<translation id="7617151659212977924">Máy chủ (IP hoặc tên miền)</translation>
+-<translation id="7729492533335985563">Cổng (1–65535)</translation>
+-<translation id="3544879808695557954">Tên đăng nhập (tuỳ chọn)</translation>
+-<translation id="6949434160682548041">Mật khẩu (tuỳ chọn)</translation>
++<translation id="300877934086407372">Tên miền hoặc IP</translation>
++<translation id="6965648386495488594">Cổng</translation>
++<translation id="8503813439785031346">Tên đăng nhập</translation>
++<translation id="6657585470893396449">Mật khẩu</translation>
+ <translation id="4144311891575528392">Thử kết nối</translation>
+ <translation id="2204285178635056462">Đang kiểm tra…</translation>
+-<translation id="4263518804606668432">Đã kết nối (<ph name="LATENCY_MS" /> ms)</translation>
+-<translation id="4719572243382700238">Thất bại: <ph name="REASON" /></translation>
++<translation id="2208198679447062084">Đã kết nối · <ph name="LATENCY_MS" /> ms</translation>
++<translation id="3198858509608931085">Không kết nối được: <ph name="REASON" /></translation>
+ <translation id="2272114052372458545">Nhập tên miền hoặc địa chỉ IP hợp lệ</translation>
+-<translation id="498500779773943119">Nhập cổng từ 1 đến 65535</translation>
+-<translation id="1283425214456960899">Áp dụng DNS từ xa, chặn WebRTC UDP rò rỉ và tắt tải trước cho hồ sơ này.</translation>
++<translation id="4440724754348961528">Nhập cổng từ 1 đến 65535</translation>
++<translation id="5630212239299819127">Đã bật chống rò rỉ: DNS đi qua proxy, WebRTC không thể đi vòng và tính năng tải trước bị tắt cho hồ sơ này.</translation>
+ <translation id="8181341827488069505">Đã lưu proxy cho hồ sơ</translation>
+-<translation id="467713946386649782">Đã chuyển hồ sơ sang kết nối trực tiếp</translation>
++<translation id="467713946386649782">Hồ sơ đã chuyển sang kết nối trực tiếp</translation>
+ <translation id="9220628668173308875">sing-box</translation>
+-<translation id="2843675232684073813">Liên kết (vless/vmess/trojan/ss/hy2/tuic/socks/http) hoặc JSON outbound</translation>
+-<translation id="309992823041960119">Dán liên kết proxy hỗ trợ hoặc JSON outbound sing-box hợp lệ</translation>
+-<translation id="3761967656763735">Outbound: <ph name="SUMMARY" /></translation>
+-<translation id="8801048441132167705">sing-box <ph name="VERSION" /> · Đang chạy</translation>
+-<translation id="5950600378175239197">sing-box <ph name="VERSION" /> · Đã dừng (kill switch)</translation>
++<translation id="6713731251505918640">Hỗ trợ liên kết vless, vmess, trojan, ss, hy2, tuic, socks và http</translation>
++<translation id="4439280227606496056">Liên kết hoặc JSON này không phải outbound sing-box được hỗ trợ</translation>
++<translation id="8589376721912185141">Nhận diện được <ph name="SUMMARY" /></translation>
++<translation id="9173120627020413308">Đang chạy · phiên bản <ph name="VERSION" /></translation>
++<translation id="2550793165349055344">Đã dừng · phiên bản <ph name="VERSION" /></translation>
+ <translation id="5371276739217530">Dừng lõi</translation>
+-<translation id="6055345999319464949">Bật lõi</translation>
+-<translation id="8008695057103119740">Cấu hình fingerprint</translation>
++<translation id="6055345999319464949">Khởi động lõi</translation>
++<translation id="7578137152457315135">Cài đặt fingerprint</translation>
+ <translation id="5257454064187172977">Fingerprint · <ph name="PROFILE_NAME" /></translation>
+-<translation id="8526177065403103008">Bảo vệ fingerprint theo profile</translation>
+-<translation id="5950069735817934248">Seed tất định theo profile đồng bộ múi giờ, ngôn ngữ, UA/Client Hints, phần cứng, Canvas, WebGL và Audio ổn định qua các lần tải lại và tách biệt giữa các hồ sơ.</translation>
+-<translation id="4414560288880565781">Hồ sơ nhanh (Preset)</translation>
++<translation id="1119790416068947709">Dùng fingerprint riêng</translation>
++<translation id="2528464374349289197">Trang web thấy một thiết bị ổn định cho hồ sơ này, khác với các hồ sơ còn lại.</translation>
++<translation id="3519267002645046270">Thiết bị mô phỏng</translation>
+ <translation id="2920217999878004152">Seed: <ph name="SEED" /></translation>
+-<translation id="3617072447978270288">Tạo lại fingerprint</translation>
+-<translation id="2765327824368840532">Đã tạo seed fingerprint mới</translation>
+-<translation id="730583957329420953">Đã lưu cấu hình fingerprint cho hồ sơ</translation>
+-<translation id="8840554065017603897">Đã tắt bảo vệ fingerprint cho hồ sơ</translation>
++<translation id="1669035503252957830">Seed mới</translation>
++<translation id="6809298500083817520">Đã tạo seed mới. Lưu để áp dụng.</translation>
++<translation id="8699216447471110141">Đã lưu fingerprint</translation>
++<translation id="5314160510930500953">Đã tắt fingerprint</translation>
++<translation id="4388928297025102331">Hồ sơ · <ph name="PROFILE_NAME" /></translation>
++<translation id="7254011461482951584">Đang dùng proxy <ph name="PROXY_TYPE" /></translation>
++<translation id="2996605858076352440"><ph name="PROFILE_NAME" />, <ph name="STATUS" />. Proxy: <ph name="PROXY" />. Fingerprint: <ph name="FINGERPRINT" />.</translation>
++<translation id="2292590935542415177">Tuỳ chọn khác cho <ph name="PROFILE_NAME" /></translation>
++<translation id="1560591474915772773">Kết nối trực tiếp</translation>
++<translation id="1797871087345986020">Thiết bị thật</translation>
++<translation id="2833497182791145551">Proxy: <ph name="PROXY" />. Chạm để thay đổi.</translation>
++<translation id="222100849052232664">Fingerprint: <ph name="FINGERPRINT" />. Chạm để thay đổi.</translation>
++<translation id="4735599118158459014">Hãy chuyển sang hồ sơ khác trước khi xoá hồ sơ này</translation>
++<translation id="164511455951707415">Thẻ, cookie, lịch sử và dữ liệu trang web chỉ nằm trong hồ sơ này.</translation>
++<translation id="4386554072966032639"><ph name="COLOR_NAME" />, đã chọn</translation>
++<translation id="1555130319947370107">Xanh dương</translation>
++<translation id="7062635574500127092">Xanh ngọc</translation>
++<translation id="1005671386794704751">Hồng</translation>
++<translation id="578305955206182703">Hổ phách</translation>
++<translation id="4159784952369912983">Tím</translation>
++<translation id="6017514345406065928">Xanh lá</translation>
++<translation id="1197088940767939838">Cam</translation>
++<translation id="827422111966801947">Chàm</translation>
++<translation id="5814126672212206791">Kiểu kết nối</translation>
++<translation id="3326919275667818685">Hồ sơ này kết nối không qua proxy, dùng mạng của thiết bị.</translation>
++<translation id="8220264320686856977">Gửi lưu lượng của hồ sơ qua máy chủ SOCKS5. Tên miền được phân giải phía proxy.</translation>
++<translation id="1297726703080207852">Gửi lưu lượng của hồ sơ qua proxy HTTP có hỗ trợ CONNECT.</translation>
++<translation id="2346467226053439924">Dùng lõi sing-box tích hợp với liên kết chia sẻ hoặc JSON outbound, cho VLESS, VMess, Trojan, Shadowsocks, Hysteria2 hoặc TUIC.</translation>
++<translation id="1919008675977575793">Máy chủ</translation>
++<translation id="8738168335678312984">Đăng nhập (tuỳ chọn)</translation>
++<translation id="1722567105086139392">Liên kết</translation>
++<translation id="432138792533056442">JSON outbound</translation>
++<translation id="4334524280425081853">Dán liên kết chia sẻ</translation>
++<translation id="2722724460121763679">Dán một đối tượng outbound</translation>
++<translation id="429286261964993005">Một object JSON outbound sing-box, gồm type, server và server_port</translation>
++<translation id="700755398503889045">Lõi sing-box</translation>
++<translation id="189713533249674831">sing-box không hỗ trợ bộ xử lý của thiết bị này. Hãy chọn kiểu kết nối khác.</translation>
++<translation id="1536172411835166248">Không khởi động được · phiên bản <ph name="VERSION" /></translation>
++<translation id="2803759474188068870">Kill switch đang bật: hồ sơ sing-box không tải được trang cho đến khi lõi chạy, nên không có gì rò rỉ qua mạng thật.</translation>
++<translation id="4482670657555392724">Nếu lõi dừng, hồ sơ sing-box sẽ bị chặn thay vì quay về mạng thật.</translation>
++<translation id="3366154678897696275">Hết thời gian chờ. Máy chủ không phản hồi trong 5 giây.</translation>
++<translation id="7256356361133445633">Máy chủ từ chối kết nối. Kiểm tra lại máy chủ và cổng.</translation>
++<translation id="7423333171670302379">Không tìm thấy máy chủ. Kiểm tra lại địa chỉ.</translation>
++<translation id="1468569279690737375">Proxy từ chối đăng nhập. Kiểm tra tên đăng nhập và mật khẩu.</translation>
++<translation id="8973968072492909018">Mạng không tới được máy chủ này. Kiểm tra kết nối của bạn.</translation>
++<translation id="7238777840698016080">Máy chủ không phản hồi như một proxy SOCKS5.</translation>
++<translation id="209252202133754022">sing-box từ chối cấu hình này.</translation>
++<translation id="7680279521857435485">Cấu hình hợp lệ</translation>
++<translation id="2278886569275968251">Cấu hình hợp lệ. Không thể ping máy chủ QUIC/UDP, hãy kết nối thử để kiểm tra.</translation>
++<translation id="3293779403902780418">Chi tiết: <ph name="DETAIL" /></translation>
++<translation id="3645374109110336680">Đã lưu nhưng proxy chưa khởi động được. Hồ sơ này sẽ bị chặn cho đến khi proxy chạy.</translation>
++<translation id="5937170459089064746">Đang tắt: hồ sơ này hiển thị ngôn ngữ, múi giờ và phần cứng thật của thiết bị.</translation>
++<translation id="999363573124618712">Trang web sẽ thấy</translation>
++<translation id="5302048478445481009">Ngôn ngữ</translation>
++<translation id="2059913712424898428">Múi giờ</translation>
++<translation id="4324198334837993695">Phần cứng</translation>
++<translation id="3441653493275994384">Màn hình</translation>
++<translation id="5979069608723891117">GPU</translation>
++<translation id="4591378970364774911">Client Hints</translation>
++<translation id="585074534112561504">User agent</translation>
++<translation id="6327241504238406974"><ph name="CORES" /> nhân · <ph name="MEMORY_GB" /> GB RAM</translation>
++<translation id="1378182491028759045">Nhiễu Canvas, WebGL và âm thanh sinh ra từ seed này nên ổn định giữa các lần truy cập.</translation>
++<translation id="582376702993168417">Tạo seed mới?</translation>
++<translation id="2985925164504023917">Các trang đã nhận ra hồ sơ này sẽ thấy một thiết bị khác. Thay đổi có hiệu lực khi bạn lưu.</translation>
++<translation id="3654980960391973513">Tạo mới</translation>
+ </translationbundle>
+\ No newline at end of file

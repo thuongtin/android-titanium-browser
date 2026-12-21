@@ -1,0 +1,139 @@
+#!/bin/bash
+# Gate for the browser profile UI redesign (patches 0025+): rebuilds the series-owned UI sources
+# from the patch files, asserts that security and fail-closed guards survived the redesign, checks
+# string/a11y invariants and runs the BrowserProfileUiFormat JVM tests.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+JAVA_HOME="${JAVA_HOME:-/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home}"
+JAVAC="$JAVA_HOME/bin/javac"
+JAVA="$JAVA_HOME/bin/java"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+echo "=== UI-1. Rebuild series-owned profile UI files and assert guards ==="
+python3 - "$REPO_ROOT" "$TMP_DIR/work" <<'PY'
+import glob, os, re, subprocess, sys
+import xml.etree.ElementTree as ET
+
+repo, work = sys.argv[1], sys.argv[2]
+os.makedirs(work)
+subprocess.run(["git", "-C", work, "init", "-q"], check=True)
+patches = sorted(glob.glob(os.path.join(repo, "patches", "*.patch")))
+assert len(patches) >= 35, f"expected >= 35 patches, found {len(patches)}"
+
+PREFIXES = (
+    "chrome/android/java/src/org/chromium/chrome/browser/profiles/",
+    "chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/",
+    "chrome/android/java/res/layout/browser_profile_",
+)
+
+def split_diffs(text):
+    parts = re.split(r"(?m)^(?=diff --git )", text)
+    return [p for p in parts if p.startswith("diff --git ")]
+
+def diff_path(chunk):
+    return chunk.split("\n", 1)[0].split(" b/", 1)[1].strip()
+
+# Keep only files that the series itself creates, so the reconstruction needs no upstream tree.
+owned = {}
+for p in patches:
+    for chunk in split_diffs(open(p, encoding="utf-8").read()):
+        path = diff_path(chunk)
+        if path.startswith(PREFIXES) and path not in owned:
+            owned[path] = "\nnew file mode " in chunk.split("\n@@", 1)[0]
+owned = {k for k, v in owned.items() if v}
+for p in patches:
+    diff = "".join(c for c in split_diffs(open(p, encoding="utf-8").read()) if diff_path(c) in owned)
+    if diff:
+        r = subprocess.run(["git", "-C", work, "apply", "--whitespace=nowarn", "-"],
+                           input=diff, text=True)
+        assert r.returncode == 0, f"git apply failed for {os.path.basename(p)}"
+
+def src(rel):
+    return open(os.path.join(work, rel), encoding="utf-8").read()
+
+J = "chrome/android/java/src/org/chromium/chrome/browser/profiles/"
+L = "chrome/android/java/res/layout/"
+checks = 0
+def need(rel, token):
+    global checks
+    checks += 1
+    assert token in src(rel), f"{rel}: missing guard token {token!r}"
+
+proxy = J + "BrowserProfileProxyDialog.java"
+for token in ("SingBoxCoreManager.isCoreAvailable()", "singBoxRadio.setVisibility(View.GONE)",
+              "singBoxRadio.setEnabled(false)", "SingBoxCoreManager.validateSingleConfig(",
+              "if (!candidate.isValid())", "BrowserProfileProxyConfig.isValidHost(",
+              "BrowserProfileProxyConfig.parsePort(", "\"TitaniumProxyTest\""):
+    need(proxy, token)
+need(J + "BrowserProfileManagerSheet.java", "if (info.isDefault || info.isActive) return;")
+need(J + "BrowserProfileManagerSheet.java", "moreButton.setContentDescription(")
+need(J + "BrowserProfileFingerprintDialog.java", "browser_profile_fp_regenerate_confirm_title")
+need(J + "BrowserProfileUi.java", "dialog.setCanceledOnTouchOutside(false);")
+need(L + "browser_profile_proxy_dialog.xml", 'app:endIconMode="password_toggle"')
+need(L + "browser_profile_proxy_dialog.xml", 'android:inputType="textPassword"')
+need(L + "browser_profile_fingerprint_dialog.xml", 'android:scaleX="1"')
+
+# Secrets must never reach logcat from the profile UI.
+for rel in sorted(owned):
+    if rel.endswith(".java"):
+        for line in src(rel).splitlines():
+            if re.search(r"\bLog\.[a-z]\(", line):
+                checks += 1
+                assert not re.search(r"password|passwd|secret|uuid", line, re.I), \
+                    f"{rel}: log line may leak a secret: {line.strip()}"
+
+# Touch targets: every ImageButton in the profile layouts is at least 48dp.
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+for rel in sorted(owned):
+    if rel.startswith(L):
+        for el in ET.fromstring(src(rel)).iter():
+            if el.tag.endswith("ImageButton"):
+                for dim in ("layout_width", "layout_height"):
+                    v = el.get(ANDROID + dim, "")
+                    m = re.fullmatch(r"(\d+)dp", v)
+                    checks += 1
+                    assert m and int(m.group(1)) >= 48, f"{rel}: ImageButton {dim}={v} < 48dp"
+
+# Redesign patches: series header style, no U+2014, no literal braces inside new grd messages.
+redesign = [p for p in patches if int(os.path.basename(p)[:4]) >= 25]
+for p in redesign:
+    text = open(p, encoding="utf-8").read()
+    checks += 3
+    assert text.startswith("From 0000000000000000000000000000000000000000 "), p
+    assert "\nFrom: Titanium Builder <builder@titanium.local>\n" in text, p
+    assert "\u2014" not in text, f"{p}: contains U+2014"
+    for chunk in split_diffs(text):
+        if diff_path(chunk).endswith("android_chrome_strings.grd"):
+            body = "\n".join(l[1:] for l in chunk.splitlines() if l.startswith("+") and
+                             not l.startswith("+++"))
+            for msg in re.findall(r"<message [^>]*>(.*?)</message>", body, re.S):
+                checks += 1
+                assert "{" not in msg and "}" not in msg, f"brace in grd message: {msg!r}"
+print(f"PASS: {len(owned)} series-owned UI files rebuilt, {checks} guard/a11y/string checks")
+PY
+
+echo "=== UI-2. BrowserProfileUiFormat JVM tests ==="
+WORK_SRC="$TMP_DIR/work"
+PKG_DIR="$TMP_DIR/src/org/chromium/chrome/browser/profiles"
+ANN_DIR="$TMP_DIR/src/org/chromium/build/annotations"
+mkdir -p "$PKG_DIR" "$ANN_DIR" "$TMP_DIR/classes"
+SRC_PKG="$WORK_SRC/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles"
+cp "$SRC_PKG/BrowserProfileUiFormat.java" "$SRC_PKG/BrowserProfileFingerprintConfig.java" "$PKG_DIR/"
+cp "$REPO_ROOT/tests/proxy/BrowserProfileUiFormatTest.java" "$PKG_DIR/"
+cat > "$ANN_DIR/NullMarked.java" <<'JAVA'
+package org.chromium.build.annotations;
+import java.lang.annotation.*;
+@Retention(RetentionPolicy.CLASS)
+public @interface NullMarked {}
+JAVA
+cat > "$ANN_DIR/Nullable.java" <<'JAVA'
+package org.chromium.build.annotations;
+import java.lang.annotation.*;
+@Retention(RetentionPolicy.CLASS)
+@Target({ElementType.TYPE_USE, ElementType.PARAMETER, ElementType.FIELD, ElementType.METHOD})
+public @interface Nullable {}
+JAVA
+"$JAVAC" -Xlint:all -Werror -d "$TMP_DIR/classes" "$ANN_DIR"/*.java "$PKG_DIR"/*.java
+"$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.BrowserProfileUiFormatTest

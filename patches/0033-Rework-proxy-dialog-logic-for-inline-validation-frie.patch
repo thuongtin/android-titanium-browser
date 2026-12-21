@@ -1,0 +1,722 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Mon, 21 Dec 2026 12:09:00 +0700
+Subject: [PATCH] Rework proxy dialog logic for inline validation, friendly test results and core status
+
+---
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
+@@ -5,25 +5,33 @@
+ package org.chromium.chrome.browser.profiles;
+ 
+ import android.content.Context;
++import android.content.res.ColorStateList;
+ import android.graphics.Color;
++import android.graphics.drawable.GradientDrawable;
+ import android.text.Editable;
+ import android.text.TextWatcher;
+ import android.view.LayoutInflater;
+ import android.view.View;
+ import android.widget.Button;
+-import android.widget.RadioGroup;
++import android.widget.ImageView;
+ import android.widget.TextView;
+ 
+ import androidx.appcompat.app.AlertDialog;
+ 
+ import com.google.android.material.button.MaterialButton;
++import com.google.android.material.button.MaterialButtonToggleGroup;
+ import com.google.android.material.textfield.TextInputEditText;
+ import com.google.android.material.textfield.TextInputLayout;
+ 
+ import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.R;
+ 
+-/** Material 3 dialog for configuring Direct / SOCKS5 / HTTP / sing-box per browser profile. */
++/**
++ * Material 3 dialog for configuring Direct / SOCKS5 / HTTP / sing-box per browser profile. All
++ * validation stays fail-closed: Save is only enabled for configs that the data layer accepts, and
++ * sing-box configs are re-validated by the embedded core before they are stored.
++ */
+ @NullMarked
+ public final class BrowserProfileProxyDialog {
+     private static final int TEST_TIMEOUT_MS = 5_000;
+@@ -33,6 +41,116 @@ public final class BrowserProfileProxyDialog {
+         void onSaved(BrowserProfileProxyConfig config);
+     }
+ 
++    /** View references shared by the dialog callbacks. */
++    private static final class Views {
++        final Context context;
++        final View content;
++        final MaterialButtonToggleGroup modeGroup;
++        final TextView modeDescription;
++        final View fieldsContainer;
++        final View singBoxContainer;
++        final View singBoxUnavailable;
++        final View singBoxInputContainer;
++        final View actionsContainer;
++        final View leakNote;
++        final TextInputLayout hostLayout;
++        final TextInputEditText hostInput;
++        final TextInputLayout portLayout;
++        final TextInputEditText portInput;
++        final TextInputEditText userInput;
++        final TextInputEditText passInput;
++        final MaterialButtonToggleGroup kindGroup;
++        final TextInputLayout linkLayout;
++        final TextInputEditText linkInput;
++        final TextInputLayout jsonLayout;
++        final TextInputEditText jsonInput;
++        final View parsedRow;
++        final TextView parsedText;
++        final View coreDot;
++        final TextView coreStatus;
++        final TextView killSwitchNote;
++        final MaterialButton toggleCoreButton;
++        final MaterialButton testButton;
++        final View testProgress;
++        final View testResultRow;
++        final ImageView testIcon;
++        final TextView testStatus;
++        final TextView testDetail;
++
++        Views(Context context, View content) {
++            this.context = context;
++            this.content = content;
++            modeGroup = content.findViewById(R.id.profile_proxy_mode_group);
++            modeDescription = content.findViewById(R.id.profile_proxy_mode_description);
++            fieldsContainer = content.findViewById(R.id.profile_proxy_fields_container);
++            singBoxContainer = content.findViewById(R.id.profile_proxy_singbox_container);
++            singBoxUnavailable = content.findViewById(R.id.profile_proxy_singbox_unavailable);
++            singBoxInputContainer =
++                    content.findViewById(R.id.profile_proxy_singbox_input_container);
++            actionsContainer = content.findViewById(R.id.profile_proxy_actions_container);
++            leakNote = content.findViewById(R.id.profile_proxy_leak_note);
++            hostLayout = content.findViewById(R.id.profile_proxy_host_layout);
++            hostInput = content.findViewById(R.id.profile_proxy_host_input);
++            portLayout = content.findViewById(R.id.profile_proxy_port_layout);
++            portInput = content.findViewById(R.id.profile_proxy_port_input);
++            userInput = content.findViewById(R.id.profile_proxy_user_input);
++            passInput = content.findViewById(R.id.profile_proxy_pass_input);
++            kindGroup = content.findViewById(R.id.profile_proxy_singbox_kind_group);
++            linkLayout = content.findViewById(R.id.profile_proxy_singbox_link_layout);
++            linkInput = content.findViewById(R.id.profile_proxy_singbox_link_input);
++            jsonLayout = content.findViewById(R.id.profile_proxy_singbox_json_layout);
++            jsonInput = content.findViewById(R.id.profile_proxy_singbox_json_input);
++            parsedRow = content.findViewById(R.id.profile_proxy_singbox_parsed_row);
++            parsedText = content.findViewById(R.id.profile_proxy_singbox_parsed);
++            coreDot = content.findViewById(R.id.profile_proxy_singbox_core_dot);
++            coreStatus = content.findViewById(R.id.profile_proxy_singbox_core_status);
++            killSwitchNote = content.findViewById(R.id.profile_proxy_singbox_kill_switch);
++            toggleCoreButton = content.findViewById(R.id.profile_proxy_singbox_toggle_core);
++            testButton = content.findViewById(R.id.profile_proxy_test_button);
++            testProgress = content.findViewById(R.id.profile_proxy_test_progress);
++            testResultRow = content.findViewById(R.id.profile_proxy_test_result_row);
++            testIcon = content.findViewById(R.id.profile_proxy_test_icon);
++            testStatus = content.findViewById(R.id.profile_proxy_test_status);
++            testDetail = content.findViewById(R.id.profile_proxy_test_detail);
++        }
++
++        boolean isJsonKind() {
++            return kindGroup.getCheckedButtonId() == R.id.profile_proxy_singbox_kind_json;
++        }
++
++        TextInputLayout singBoxLayout() {
++            return isJsonKind() ? jsonLayout : linkLayout;
++        }
++
++        String singBoxRaw() {
++            return readText(isJsonKind() ? jsonInput : linkInput);
++        }
++
++        void clearTestResult() {
++            testResultRow.setVisibility(View.GONE);
++            testStatus.setText("");
++            testDetail.setText("");
++        }
++
++        void showTestResult(int code, long latencyMs, @Nullable String detail) {
++            boolean ok = BrowserProfileUiFormat.isSuccess(code);
++            int color =
++                    BrowserProfileUi.color(
++                            context, ok ? R.attr.colorPrimary : R.attr.colorError, Color.GRAY);
++            testIcon.setImageResource(
++                    ok
++                            ? R.drawable.ic_profile_check_circle_20dp
++                            : R.drawable.ic_profile_error_20dp);
++            testIcon.setImageTintList(ColorStateList.valueOf(color));
++            testStatus.setTextColor(color);
++            testStatus.setText(BrowserProfileUi.testHeadline(context, code, latencyMs, detail));
++            String extra = BrowserProfileUi.testDetail(context, code, detail);
++            testDetail.setText(extra != null ? extra : "");
++            testDetail.setVisibility(extra != null ? View.VISIBLE : View.GONE);
++            testResultRow.setVisibility(View.VISIBLE);
++        }
++    }
++
+     private BrowserProfileProxyDialog() {}
+ 
+     public static void show(Context context, BrowserProfileInfo profile, Listener listener) {
+@@ -41,93 +159,55 @@ public final class BrowserProfileProxyDialog {
+         View content =
+                 LayoutInflater.from(context)
+                         .inflate(R.layout.browser_profile_proxy_dialog, null, false);
++        Views v = new Views(context, content);
+         TextView subtitleView = content.findViewById(R.id.profile_proxy_subtitle);
+-        RadioGroup modeGroup = content.findViewById(R.id.profile_proxy_mode_group);
+         View singBoxRadio = content.findViewById(R.id.profile_proxy_mode_singbox);
+         final boolean singBoxAvailable = SingBoxCoreManager.isCoreAvailable();
+-        View fieldsContainer = content.findViewById(R.id.profile_proxy_fields_container);
+-        View singBoxContainer = content.findViewById(R.id.profile_proxy_singbox_container);
+-        View actionsContainer = content.findViewById(R.id.profile_proxy_actions_container);
+-        TextInputLayout hostLayout = content.findViewById(R.id.profile_proxy_host_layout);
+-        TextInputEditText hostInput = content.findViewById(R.id.profile_proxy_host_input);
+-        TextInputLayout portLayout = content.findViewById(R.id.profile_proxy_port_layout);
+-        TextInputEditText portInput = content.findViewById(R.id.profile_proxy_port_input);
+-        TextInputEditText userInput = content.findViewById(R.id.profile_proxy_user_input);
+-        TextInputEditText passInput = content.findViewById(R.id.profile_proxy_pass_input);
+-        TextInputLayout singBoxLayout = content.findViewById(R.id.profile_proxy_singbox_layout);
+-        TextInputEditText singBoxInput = content.findViewById(R.id.profile_proxy_singbox_input);
+-        TextView singBoxParsed = content.findViewById(R.id.profile_proxy_singbox_parsed);
+-        TextView coreStatusView = content.findViewById(R.id.profile_proxy_singbox_core_status);
+-        MaterialButton toggleCoreButton =
+-                content.findViewById(R.id.profile_proxy_singbox_toggle_core);
+-        MaterialButton testButton = content.findViewById(R.id.profile_proxy_test_button);
+-        TextView testStatus = content.findViewById(R.id.profile_proxy_test_status);
+ 
+         subtitleView.setText(
+-                context.getString(R.string.browser_profile_proxy_dialog_subtitle, profile.displayName));
++                context.getString(
++                        R.string.browser_profile_proxy_dialog_subtitle, profile.displayName));
+ 
+         if (current.type == BrowserProfileProxyConfig.TYPE_SOCKS5) {
+-            modeGroup.check(R.id.profile_proxy_mode_socks5);
++            v.modeGroup.check(R.id.profile_proxy_mode_socks5);
+         } else if (current.type == BrowserProfileProxyConfig.TYPE_HTTP) {
+-            modeGroup.check(R.id.profile_proxy_mode_http);
++            v.modeGroup.check(R.id.profile_proxy_mode_http);
+         } else if (current.type == BrowserProfileProxyConfig.TYPE_SINGBOX) {
+-            modeGroup.check(R.id.profile_proxy_mode_singbox);
++            v.modeGroup.check(R.id.profile_proxy_mode_singbox);
+         } else {
+-            modeGroup.check(R.id.profile_proxy_mode_direct);
++            v.modeGroup.check(R.id.profile_proxy_mode_direct);
+         }
++        // ABI guard: hide sing-box on devices without the embedded core, unless the profile is
++        // already configured for it (then it stays visible so the user can see why it is blocked).
+         if (!singBoxAvailable && !current.isSingBox()) {
+             singBoxRadio.setVisibility(View.GONE);
+             singBoxRadio.setEnabled(false);
+         }
+ 
+         if (current.isSingBox()) {
+-            singBoxInput.setText(current.singBoxConfig);
+-        } else if (current.isEnabled()) {
+-            hostInput.setText(current.host);
+-            portInput.setText(String.valueOf(current.port));
+-            userInput.setText(current.username);
+-            passInput.setText(current.password);
++            boolean json =
++                    BrowserProfileUiFormat.detectSingBoxInputKind(current.singBoxConfig)
++                            == BrowserProfileUiFormat.SINGBOX_INPUT_JSON;
++            (json ? v.jsonInput : v.linkInput).setText(current.singBoxConfig);
++            v.kindGroup.check(
++                    json
++                            ? R.id.profile_proxy_singbox_kind_json
++                            : R.id.profile_proxy_singbox_kind_link);
++        } else {
++            v.kindGroup.check(R.id.profile_proxy_singbox_kind_link);
++            if (current.isEnabled()) {
++                v.hostInput.setText(current.host);
++                v.portInput.setText(String.valueOf(current.port));
++                v.userInput.setText(current.username);
++                v.passInput.setText(current.password);
++            }
+         }
+ 
+-        Runnable refreshCoreStatus =
+-                () -> {
+-                    if (!singBoxAvailable) {
+-                        coreStatusView.setTextColor(Color.parseColor("#E11D48"));
+-                        coreStatusView.setText(SingBoxCoreManager.CORE_UNAVAILABLE_ERROR);
+-                        toggleCoreButton.setEnabled(false);
+-                        toggleCoreButton.setText(R.string.browser_profile_proxy_singbox_start_core);
+-                        return;
+-                    }
+-                    toggleCoreButton.setEnabled(true);
+-                    boolean running = SingBoxCoreManager.isCoreRunning();
+-                    String ver = SingBoxCoreManager.getCoreVersion();
+-                    if (running) {
+-                        coreStatusView.setTextColor(Color.parseColor("#16A34A"));
+-                        coreStatusView.setText(
+-                                context.getString(
+-                                        R.string.browser_profile_proxy_singbox_status_running,
+-                                        ver));
+-                        toggleCoreButton.setText(R.string.browser_profile_proxy_singbox_stop_core);
+-                    } else {
+-                        String lastErr = SingBoxCoreManager.getLastError();
+-                        boolean hasErr =
+-                                !SingBoxCoreManager.isManuallyStopped()
+-                                        && lastErr != null
+-                                        && !lastErr.isEmpty();
+-                        coreStatusView.setTextColor(
+-                                Color.parseColor(hasErr ? "#E11D48" : "#D97706"));
+-                        String baseText =
+-                                context.getString(
+-                                        R.string.browser_profile_proxy_singbox_status_stopped,
+-                                        ver);
+-                        coreStatusView.setText(hasErr ? baseText + " · " + lastErr : baseText);
+-                        toggleCoreButton.setText(R.string.browser_profile_proxy_singbox_start_core);
+-                    }
+-                };
++        Runnable refreshCoreStatus = () -> refreshCoreStatus(v, singBoxAvailable);
+         refreshCoreStatus.run();
+ 
+         AlertDialog dialog =
+-                new AlertDialog.Builder(context)
++                BrowserProfileUi.dialogBuilder(context)
+                         .setTitle(R.string.browser_profile_proxy_dialog_title)
+                         .setView(content)
+                         .setNegativeButton(R.string.cancel, null)
+@@ -137,81 +217,7 @@ public final class BrowserProfileProxyDialog {
+         dialog.setOnShowListener(
+                 d -> {
+                     Button saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+-
+-                    Runnable validate =
+-                            () -> {
+-                                int mode = getSelectedType(modeGroup);
+-                                boolean isDirect = mode == BrowserProfileProxyConfig.TYPE_DIRECT;
+-                                boolean isSingBox = mode == BrowserProfileProxyConfig.TYPE_SINGBOX;
+-                                fieldsContainer.setVisibility(
+-                                        (!isDirect && !isSingBox) ? View.VISIBLE : View.GONE);
+-                                singBoxContainer.setVisibility(
+-                                        isSingBox ? View.VISIBLE : View.GONE);
+-                                actionsContainer.setVisibility(
+-                                        isDirect ? View.GONE : View.VISIBLE);
+-
+-                                if (isDirect) {
+-                                    hostLayout.setError(null);
+-                                    portLayout.setError(null);
+-                                    singBoxLayout.setError(null);
+-                                    saveButton.setEnabled(true);
+-                                    testButton.setEnabled(false);
+-                                    return;
+-                                }
+-
+-                                if (isSingBox) {
+-                                    refreshCoreStatus.run();
+-                                    if (!singBoxAvailable) {
+-                                        singBoxLayout.setError(
+-                                                SingBoxCoreManager.CORE_UNAVAILABLE_ERROR);
+-                                        singBoxParsed.setText("");
+-                                        saveButton.setEnabled(false);
+-                                        testButton.setEnabled(false);
+-                                        return;
+-                                    }
+-                                    String raw = readText(singBoxInput).trim();
+-                                    SingBoxConfigBuilder.ParsedOutbound parsed =
+-                                            SingBoxConfigBuilder.parseOutbound(raw, "preview");
+-                                    boolean valid = parsed != null;
+-                                    singBoxLayout.setError(
+-                                            raw.isEmpty() || valid
+-                                                    ? null
+-                                                    : context.getString(
+-                                                            R.string
+-                                                                    .browser_profile_proxy_singbox_error));
+-                                    singBoxParsed.setText(
+-                                            valid
+-                                                    ? context.getString(
+-                                                            R.string
+-                                                                    .browser_profile_proxy_singbox_parsed_label,
+-                                                            parsed.safeSummary())
+-                                                    : "");
+-                                    saveButton.setEnabled(valid);
+-                                    testButton.setEnabled(valid);
+-                                    return;
+-                                }
+-
+-                                String host = readText(hostInput);
+-                                String portRaw = readText(portInput);
+-                                boolean hostOk = BrowserProfileProxyConfig.isValidHost(host);
+-                                int parsedPort = BrowserProfileProxyConfig.parsePort(portRaw);
+-                                boolean portOk = parsedPort > 0;
+-
+-                                hostLayout.setError(
+-                                        host.trim().isEmpty() || hostOk
+-                                                ? null
+-                                                : context.getString(
+-                                                        R.string.browser_profile_proxy_error_host));
+-                                portLayout.setError(
+-                                        portRaw.trim().isEmpty() || portOk
+-                                                ? null
+-                                                : context.getString(
+-                                                        R.string.browser_profile_proxy_error_port));
+-
+-                                boolean valid = hostOk && portOk;
+-                                saveButton.setEnabled(valid);
+-                                testButton.setEnabled(valid);
+-                            };
++                    Runnable validate = () -> validate(v, saveButton, singBoxAvailable);
+ 
+                     TextWatcher watcher =
+                             new TextWatcher() {
+@@ -225,24 +231,32 @@ public final class BrowserProfileProxyDialog {
+ 
+                                 @Override
+                                 public void afterTextChanged(Editable s) {
+-                                    testStatus.setText("");
++                                    v.clearTestResult();
+                                     validate.run();
+                                 }
+                             };
+ 
+-                    hostInput.addTextChangedListener(watcher);
+-                    portInput.addTextChangedListener(watcher);
+-                    userInput.addTextChangedListener(watcher);
+-                    passInput.addTextChangedListener(watcher);
+-                    singBoxInput.addTextChangedListener(watcher);
+-                    modeGroup.setOnCheckedChangeListener(
+-                            (group, checkedId) -> {
+-                                testStatus.setText("");
++                    v.hostInput.addTextChangedListener(watcher);
++                    v.portInput.addTextChangedListener(watcher);
++                    v.userInput.addTextChangedListener(watcher);
++                    v.passInput.addTextChangedListener(watcher);
++                    v.linkInput.addTextChangedListener(watcher);
++                    v.jsonInput.addTextChangedListener(watcher);
++                    v.modeGroup.addOnButtonCheckedListener(
++                            (group, checkedId, isChecked) -> {
++                                if (!isChecked) return;
++                                v.clearTestResult();
++                                validate.run();
++                            });
++                    v.kindGroup.addOnButtonCheckedListener(
++                            (group, checkedId, isChecked) -> {
++                                if (!isChecked) return;
++                                v.clearTestResult();
+                                 validate.run();
+                             });
+ 
+-                    toggleCoreButton.setOnClickListener(
+-                            v -> {
++                    v.toggleCoreButton.setOnClickListener(
++                            btn -> {
+                                 if (SingBoxCoreManager.isCoreRunning()) {
+                                     SingBoxCoreManager.stopForKillSwitch();
+                                 } else {
+@@ -251,77 +265,19 @@ public final class BrowserProfileProxyDialog {
+                                 refreshCoreStatus.run();
+                             });
+ 
+-                    testButton.setOnClickListener(
+-                            v -> {
+-                                BrowserProfileProxyConfig candidate =
+-                                        buildCandidate(
+-                                                modeGroup,
+-                                                hostInput,
+-                                                portInput,
+-                                                userInput,
+-                                                passInput,
+-                                                singBoxInput);
++                    v.testButton.setOnClickListener(
++                            btn -> {
++                                BrowserProfileProxyConfig candidate = buildCandidate(v);
+                                 if (!candidate.isEnabled()) {
+                                     validate.run();
+                                     return;
+                                 }
+-                                testButton.setEnabled(false);
+-                                testStatus.setTextColor(Color.GRAY);
+-                                testStatus.setText(R.string.browser_profile_proxy_test_running);
+-                                Thread worker =
+-                                        new Thread(
+-                                                () -> {
+-                                                    LocalSocks5AuthBridge.TestResult res =
+-                                                            candidate.isSingBox()
+-                                                                    ? SingBoxCoreManager.testConfig(
+-                                                                            candidate,
+-                                                                            TEST_TIMEOUT_MS)
+-                                                                    : LocalSocks5AuthBridge
+-                                                                            .testConnection(
+-                                                                                    candidate,
+-                                                                                    TEST_TIMEOUT_MS);
+-                                                    content.post(
+-                                                            () -> {
+-                                                                if (!dialog.isShowing()) return;
+-                                                                testButton.setEnabled(true);
+-                                                                if (res.ok) {
+-                                                                    testStatus.setTextColor(
+-                                                                            Color.parseColor(
+-                                                                                    "#16A34A"));
+-                                                                    testStatus.setText(
+-                                                                            !res.errorDetail.isEmpty()
+-                                                                                    ? res.errorDetail
+-                                                                                    : context.getString(
+-                                                                                            R.string
+-                                                                                                    .browser_profile_proxy_test_ok,
+-                                                                                            res.latencyMs));
+-                                                                } else {
+-                                                                    testStatus.setTextColor(
+-                                                                            Color.parseColor(
+-                                                                                    "#E11D48"));
+-                                                                    testStatus.setText(
+-                                                                            context.getString(
+-                                                                                    R.string
+-                                                                                            .browser_profile_proxy_test_failed,
+-                                                                                    res.errorDetail));
+-                                                                }
+-                                                            });
+-                                                },
+-                                                "TitaniumProxyTest");
+-                                worker.setDaemon(true);
+-                                worker.start();
++                                runTest(v, dialog, candidate);
+                             });
+ 
+                     saveButton.setOnClickListener(
+-                            v -> {
+-                                BrowserProfileProxyConfig candidate =
+-                                        buildCandidate(
+-                                                modeGroup,
+-                                                hostInput,
+-                                                portInput,
+-                                                userInput,
+-                                                passInput,
+-                                                singBoxInput);
++                            btn -> {
++                                BrowserProfileProxyConfig candidate = buildCandidate(v);
+                                 if (!candidate.isValid()) {
+                                     validate.run();
+                                     return;
+@@ -331,7 +287,14 @@ public final class BrowserProfileProxyDialog {
+                                             SingBoxCoreManager.validateSingleConfig(
+                                                     candidate.singBoxConfig);
+                                     if (err != null) {
+-                                        singBoxLayout.setError(err);
++                                        v.singBoxLayout()
++                                                .setError(
++                                                        BrowserProfileUi.testHeadline(
++                                                                context,
++                                                                BrowserProfileUiFormat
++                                                                        .classifyError(err),
++                                                                0,
++                                                                err));
+                                         return;
+                                     }
+                                 }
+@@ -343,10 +306,181 @@ public final class BrowserProfileProxyDialog {
+                 });
+ 
+         dialog.show();
++        BrowserProfileUi.applyDialogWidth(dialog);
++    }
++
++    private static void validate(Views v, Button saveButton, boolean singBoxAvailable) {
++        Context context = v.context;
++        int mode = getSelectedType(v);
++        boolean isDirect = mode == BrowserProfileProxyConfig.TYPE_DIRECT;
++        boolean isSingBox = mode == BrowserProfileProxyConfig.TYPE_SINGBOX;
++        v.modeDescription.setText(modeDescription(mode));
++        v.fieldsContainer.setVisibility((!isDirect && !isSingBox) ? View.VISIBLE : View.GONE);
++        v.singBoxContainer.setVisibility(isSingBox ? View.VISIBLE : View.GONE);
++        v.actionsContainer.setVisibility(isDirect ? View.GONE : View.VISIBLE);
++        v.leakNote.setVisibility(isDirect ? View.GONE : View.VISIBLE);
++
++        if (isDirect) {
++            v.hostLayout.setError(null);
++            v.portLayout.setError(null);
++            v.linkLayout.setError(null);
++            v.jsonLayout.setError(null);
++            saveButton.setEnabled(true);
++            v.testButton.setEnabled(false);
++            return;
++        }
++
++        if (isSingBox) {
++            refreshCoreStatus(v, singBoxAvailable);
++            v.singBoxUnavailable.setVisibility(singBoxAvailable ? View.GONE : View.VISIBLE);
++            v.singBoxInputContainer.setVisibility(singBoxAvailable ? View.VISIBLE : View.GONE);
++            boolean json = v.isJsonKind();
++            v.linkLayout.setVisibility(json ? View.GONE : View.VISIBLE);
++            v.jsonLayout.setVisibility(json ? View.VISIBLE : View.GONE);
++            if (!singBoxAvailable) {
++                v.parsedRow.setVisibility(View.GONE);
++                saveButton.setEnabled(false);
++                v.testButton.setEnabled(false);
++                return;
++            }
++            String raw = v.singBoxRaw().trim();
++            SingBoxConfigBuilder.ParsedOutbound parsed =
++                    SingBoxConfigBuilder.parseOutbound(raw, "preview");
++            boolean valid = parsed != null;
++            (json ? v.linkLayout : v.jsonLayout).setError(null);
++            v.singBoxLayout()
++                    .setError(
++                            raw.isEmpty() || valid
++                                    ? null
++                                    : context.getString(
++                                            R.string.browser_profile_proxy_singbox_error));
++            if (parsed != null) {
++                v.parsedText.setText(
++                        context.getString(
++                                R.string.browser_profile_proxy_singbox_parsed_label,
++                                BrowserProfileUiFormat.outboundSummary(
++                                        parsed.protocol, parsed.server, parsed.serverPort)));
++            }
++            v.parsedRow.setVisibility(valid ? View.VISIBLE : View.GONE);
++            saveButton.setEnabled(valid);
++            v.testButton.setEnabled(valid);
++            return;
++        }
++
++        String host = readText(v.hostInput);
++        String portRaw = readText(v.portInput);
++        boolean hostOk = BrowserProfileProxyConfig.isValidHost(host);
++        int parsedPort = BrowserProfileProxyConfig.parsePort(portRaw);
++        boolean portOk = parsedPort > 0;
++
++        v.hostLayout.setError(
++                host.trim().isEmpty() || hostOk
++                        ? null
++                        : context.getString(R.string.browser_profile_proxy_error_host));
++        v.portLayout.setError(
++                portRaw.trim().isEmpty() || portOk
++                        ? null
++                        : context.getString(R.string.browser_profile_proxy_error_port));
++
++        boolean valid = hostOk && portOk;
++        saveButton.setEnabled(valid);
++        v.testButton.setEnabled(valid);
++    }
++
++    private static int modeDescription(int mode) {
++        if (mode == BrowserProfileProxyConfig.TYPE_SOCKS5) {
++            return R.string.browser_profile_proxy_desc_socks5;
++        }
++        if (mode == BrowserProfileProxyConfig.TYPE_HTTP) {
++            return R.string.browser_profile_proxy_desc_http;
++        }
++        if (mode == BrowserProfileProxyConfig.TYPE_SINGBOX) {
++            return R.string.browser_profile_proxy_desc_singbox;
++        }
++        return R.string.browser_profile_proxy_desc_direct;
++    }
++
++    private static void refreshCoreStatus(Views v, boolean singBoxAvailable) {
++        Context context = v.context;
++        if (!singBoxAvailable) {
++            setCoreDot(v, R.attr.colorError);
++            v.coreStatus.setText(R.string.browser_profile_proxy_singbox_unavailable);
++            v.killSwitchNote.setText(R.string.browser_profile_proxy_kill_switch_on);
++            v.toggleCoreButton.setEnabled(false);
++            v.toggleCoreButton.setText(R.string.browser_profile_proxy_singbox_start_core);
++            return;
++        }
++        v.toggleCoreButton.setEnabled(true);
++        boolean running = SingBoxCoreManager.isCoreRunning();
++        String ver = SingBoxCoreManager.getCoreVersion();
++        if (running) {
++            setCoreDot(v, R.attr.colorPrimary);
++            v.coreStatus.setText(
++                    context.getString(R.string.browser_profile_proxy_singbox_status_running, ver));
++            v.killSwitchNote.setText(R.string.browser_profile_proxy_kill_switch_ready);
++            v.toggleCoreButton.setText(R.string.browser_profile_proxy_singbox_stop_core);
++            return;
++        }
++        String lastErr = SingBoxCoreManager.getLastError();
++        boolean hasErr =
++                !SingBoxCoreManager.isManuallyStopped() && lastErr != null && !lastErr.isEmpty();
++        if (hasErr) {
++            setCoreDot(v, R.attr.colorError);
++            String headline =
++                    context.getString(R.string.browser_profile_proxy_singbox_start_failed, ver);
++            String detail = BrowserProfileUiFormat.shortDetail(lastErr);
++            v.coreStatus.setText(detail.isEmpty() ? headline : headline + "\n" + detail);
++        } else {
++            setCoreDot(v, R.attr.colorOutline);
++            v.coreStatus.setText(
++                    context.getString(R.string.browser_profile_proxy_singbox_status_stopped, ver));
++        }
++        v.killSwitchNote.setText(R.string.browser_profile_proxy_kill_switch_on);
++        v.toggleCoreButton.setText(R.string.browser_profile_proxy_singbox_start_core);
++    }
++
++    private static void setCoreDot(Views v, int colorAttr) {
++        GradientDrawable dot = new GradientDrawable();
++        dot.setShape(GradientDrawable.OVAL);
++        dot.setColor(BrowserProfileUi.color(v.context, colorAttr, Color.GRAY));
++        v.coreDot.setBackground(dot);
++    }
++
++    private static void runTest(
++            Views v, AlertDialog dialog, BrowserProfileProxyConfig candidate) {
++        v.testButton.setEnabled(false);
++        v.testButton.setText(R.string.browser_profile_proxy_test_running);
++        v.testProgress.setVisibility(View.VISIBLE);
++        v.clearTestResult();
++        Thread worker =
++                new Thread(
++                        () -> {
++                            LocalSocks5AuthBridge.TestResult res =
++                                    candidate.isSingBox()
++                                            ? SingBoxCoreManager.testConfig(
++                                                    candidate, TEST_TIMEOUT_MS)
++                                            : LocalSocks5AuthBridge.testConnection(
++                                                    candidate, TEST_TIMEOUT_MS);
++                            v.content.post(
++                                    () -> {
++                                        if (!dialog.isShowing()) return;
++                                        v.testProgress.setVisibility(View.GONE);
++                                        v.testButton.setText(
++                                                R.string.browser_profile_proxy_test_button);
++                                        v.testButton.setEnabled(true);
++                                        int code =
++                                                BrowserProfileUiFormat.classifyTestResult(
++                                                        res.ok, res.errorDetail);
++                                        v.showTestResult(code, res.latencyMs, res.errorDetail);
++                                    });
++                        },
++                        "TitaniumProxyTest");
++        worker.setDaemon(true);
++        worker.start();
+     }
+ 
+-    private static int getSelectedType(RadioGroup modeGroup) {
+-        int id = modeGroup.getCheckedRadioButtonId();
++    private static int getSelectedType(Views v) {
++        int id = v.modeGroup.getCheckedButtonId();
+         if (id == R.id.profile_proxy_mode_socks5) return BrowserProfileProxyConfig.TYPE_SOCKS5;
+         if (id == R.id.profile_proxy_mode_http) return BrowserProfileProxyConfig.TYPE_HTTP;
+         if (id == R.id.profile_proxy_mode_singbox) return BrowserProfileProxyConfig.TYPE_SINGBOX;
+@@ -358,22 +492,16 @@ public final class BrowserProfileProxyDialog {
+         return text != null ? text.toString() : "";
+     }
+ 
+-    private static BrowserProfileProxyConfig buildCandidate(
+-            RadioGroup modeGroup,
+-            TextInputEditText hostInput,
+-            TextInputEditText portInput,
+-            TextInputEditText userInput,
+-            TextInputEditText passInput,
+-            TextInputEditText singBoxInput) {
+-        int mode = getSelectedType(modeGroup);
++    private static BrowserProfileProxyConfig buildCandidate(Views v) {
++        int mode = getSelectedType(v);
+         if (mode == BrowserProfileProxyConfig.TYPE_DIRECT) {
+             return BrowserProfileProxyConfig.direct();
+         }
+         if (mode == BrowserProfileProxyConfig.TYPE_SINGBOX) {
+-            return BrowserProfileProxyConfig.singBox(readText(singBoxInput));
++            return BrowserProfileProxyConfig.singBox(v.singBoxRaw());
+         }
+-        int port = BrowserProfileProxyConfig.parsePort(readText(portInput));
++        int port = BrowserProfileProxyConfig.parsePort(readText(v.portInput));
+         return new BrowserProfileProxyConfig(
+-                mode, readText(hostInput), port, readText(userInput), readText(passInput));
++                mode, readText(v.hostInput), port, readText(v.userInput), readText(v.passInput));
+     }
+ }

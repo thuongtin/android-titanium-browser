@@ -1,0 +1,468 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Mon, 21 Dec 2026 12:10:00 +0700
+Subject: [PATCH] Redesign fingerprint dialog with preset cards, short seed, confirm and preview
+
+---
+diff --git a/chrome/android/java/res/layout/browser_profile_fingerprint_dialog.xml b/chrome/android/java/res/layout/browser_profile_fingerprint_dialog.xml
+--- a/chrome/android/java/res/layout/browser_profile_fingerprint_dialog.xml
++++ b/chrome/android/java/res/layout/browser_profile_fingerprint_dialog.xml
+@@ -5,71 +5,90 @@ Use of this source code is governed by a BSD-style license that can be
+ found in the LICENSE file.
+ -->
+ <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
+     android:layout_width="match_parent"
+-    android:layout_height="wrap_content"
+-    android:fillViewport="true">
++    android:layout_height="wrap_content">
+ 
+     <LinearLayout
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+         android:orientation="vertical"
+-        android:paddingHorizontal="20dp"
+-        android:paddingTop="12dp"
+-        android:paddingBottom="8dp">
++        android:paddingHorizontal="24dp"
++        android:paddingBottom="4dp">
+ 
+-        <androidx.appcompat.widget.SwitchCompat
++        <com.google.android.material.materialswitch.MaterialSwitch
+             android:id="@+id/fp_enable_switch"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:minHeight="48dp"
++            android:minHeight="56dp"
++            android:scaleX="1"
++            android:scaleY="1"
+             android:text="@string/browser_profile_fp_enable_label"
+-            android:textSize="15sp"
+-            android:textStyle="bold" />
++            android:textAppearance="@style/TextAppearance.TextLarge.Primary" />
+ 
+         <TextView
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:layout_marginTop="4dp"
+             android:text="@string/browser_profile_fp_hint"
+-            android:textColor="?android:attr/textColorSecondary"
+-            android:textSize="12sp" />
++            android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
++
++        <LinearLayout
++            android:id="@+id/fp_off_hint"
++            style="@style/BrowserProfileNoteRow"
++            android:layout_marginTop="16dp"
++            android:background="@drawable/browser_profile_section_background"
++            android:padding="12dp"
++            android:visibility="gone">
++
++            <ImageView
++                style="@style/BrowserProfileNoteIcon"
++                android:src="@drawable/ic_profile_fingerprint_20dp"
++                app:tint="?attr/colorOnSurfaceVariant" />
++
++            <TextView
++                android:layout_width="0dp"
++                android:layout_height="wrap_content"
++                android:layout_weight="1"
++                android:text="@string/browser_profile_fp_off_hint"
++                android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
++        </LinearLayout>
+ 
+         <LinearLayout
+             android:id="@+id/fp_controls_container"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:layout_marginTop="12dp"
+             android:orientation="vertical">
+ 
+             <TextView
+-                android:layout_width="match_parent"
+-                android:layout_height="wrap_content"
+-                android:text="@string/browser_profile_fp_preset_label"
+-                android:textSize="13sp"
+-                android:textStyle="bold" />
++                style="@style/BrowserProfileSectionLabel"
++                android:layout_marginTop="20dp"
++                android:text="@string/browser_profile_fp_preset_label" />
+ 
+-            <RadioGroup
++            <LinearLayout
+                 android:id="@+id/fp_preset_group"
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+-                android:layout_marginTop="4dp"
+                 android:orientation="vertical" />
+ 
+             <TextView
+-                android:id="@+id/fp_preset_summary"
++                style="@style/BrowserProfileSectionLabel"
++                android:layout_marginTop="12dp"
++                android:text="@string/browser_profile_fp_preview_label" />
++
++            <LinearLayout
++                android:id="@+id/fp_preview_container"
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+-                android:layout_marginTop="8dp"
+-                android:background="#14808080"
+-                android:padding="10dp"
+-                android:textColor="?android:attr/textColorSecondary"
+-                android:textSize="12sp"
+-                android:typeface="monospace" />
++                android:accessibilityLiveRegion="polite"
++                android:background="@drawable/browser_profile_section_background"
++                android:orientation="vertical"
++                android:paddingHorizontal="16dp"
++                android:paddingVertical="8dp" />
+ 
+             <LinearLayout
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+-                android:layout_marginTop="12dp"
++                android:layout_marginTop="20dp"
+                 android:gravity="center_vertical"
+                 android:orientation="horizontal">
+ 
+@@ -78,22 +97,30 @@ found in the LICENSE file.
+                     android:layout_width="0dp"
+                     android:layout_height="wrap_content"
+                     android:layout_weight="1"
++                    android:accessibilityLiveRegion="polite"
+                     android:ellipsize="middle"
++                    android:fontFamily="monospace"
+                     android:singleLine="true"
+-                    android:textSize="12sp"
+-                    android:typeface="monospace" />
++                    android:textAppearance="@style/TextAppearance.TextMediumThick.Primary" />
+ 
+                 <Button
+                     android:id="@+id/fp_regenerate_button"
+-                    style="?android:attr/borderlessButtonStyle"
++                    style="@style/Widget.Material3.Button.TonalButton.Icon"
+                     android:layout_width="wrap_content"
+                     android:layout_height="wrap_content"
+-                    android:minHeight="40dp"
++                    android:layout_marginStart="8dp"
++                    android:minHeight="48dp"
+                     android:text="@string/browser_profile_fp_regenerate"
+                     android:textAllCaps="false"
+-                    android:textColor="?android:attr/textColorPrimary"
+-                    android:textSize="13sp" />
++                    app:icon="@drawable/ic_profile_refresh_20dp" />
+             </LinearLayout>
++
++            <TextView
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:layout_marginTop="4dp"
++                android:text="@string/browser_profile_fp_seed_help"
++                android:textAppearance="@style/TextAppearance.TextSmall.Secondary" />
+         </LinearLayout>
+     </LinearLayout>
+ </ScrollView>
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java
+@@ -7,21 +7,28 @@ package org.chromium.chrome.browser.profiles;
+ import android.content.Context;
+ import android.view.LayoutInflater;
+ import android.view.View;
++import android.view.ViewGroup;
++import android.view.accessibility.AccessibilityNodeInfo;
+ import android.widget.Button;
++import android.widget.CompoundButton;
++import android.widget.LinearLayout;
+ import android.widget.RadioButton;
+-import android.widget.RadioGroup;
+ import android.widget.TextView;
+ import android.widget.Toast;
+ 
+ import androidx.appcompat.app.AlertDialog;
+-import androidx.appcompat.widget.SwitchCompat;
++import androidx.core.view.ViewCompat;
+ 
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.chrome.R;
+ 
++import java.util.ArrayList;
+ import java.util.List;
+ 
+-/** Dialog to configure deterministic per-profile fingerprint protection and seed. */
++/**
++ * Dialog to configure deterministic per-profile fingerprint protection: an on/off switch, device
++ * preset cards, a preview of what sites will see, and the noise seed with a confirmed reset.
++ */
+ @NullMarked
+ public final class BrowserProfileFingerprintDialog {
+     /** Invoked when the user saves fingerprint settings for a profile. */
+@@ -31,111 +38,193 @@ public final class BrowserProfileFingerprintDialog {
+ 
+     private BrowserProfileFingerprintDialog() {}
+ 
++    /** Mutable dialog state shared by the listeners below. */
++    private static final class State {
++        String presetId;
++        String seedHex;
++
++        State(String presetId, String seedHex) {
++            this.presetId = presetId;
++            this.seedHex = seedHex;
++        }
++    }
++
+     public static void show(
+             Context context, BrowserProfileInfo info, OnSaveListener onSaveListener) {
+-        View content =
+-                LayoutInflater.from(context)
+-                        .inflate(R.layout.browser_profile_fingerprint_dialog, null, false);
++        LayoutInflater inflater = LayoutInflater.from(context);
++        View content = inflater.inflate(R.layout.browser_profile_fingerprint_dialog, null, false);
+ 
+-        SwitchCompat enableSwitch = content.findViewById(R.id.fp_enable_switch);
++        CompoundButton enableSwitch = content.findViewById(R.id.fp_enable_switch);
++        View offHint = content.findViewById(R.id.fp_off_hint);
+         View controlsContainer = content.findViewById(R.id.fp_controls_container);
+-        RadioGroup presetGroup = content.findViewById(R.id.fp_preset_group);
+-        TextView summaryView = content.findViewById(R.id.fp_preset_summary);
++        LinearLayout presetGroup = content.findViewById(R.id.fp_preset_group);
++        LinearLayout previewContainer = content.findViewById(R.id.fp_preview_container);
+         TextView seedView = content.findViewById(R.id.fp_seed_value);
+         Button regenerateButton = content.findViewById(R.id.fp_regenerate_button);
+ 
+         BrowserProfileFingerprintConfig current =
+                 ProfileManager.getBrowserProfileFingerprint(info.dirName);
+-        final String[] selectedPresetId = {current.presetId};
+-        final String[] seedHex = {
+-            BrowserProfileFingerprintConfig.isValidSeedHex(current.seedHex)
+-                    ? current.seedHex
+-                    : BrowserProfileFingerprintConfig.generateSeedHex()
+-        };
+-
+-        List<BrowserProfileFingerprintConfig.Preset> presets =
+-                BrowserProfileFingerprintConfig.getPresets();
+-        int checkedRadioId = View.NO_ID;
+-        for (int i = 0; i < presets.size(); i++) {
+-            BrowserProfileFingerprintConfig.Preset preset = presets.get(i);
+-            RadioButton rb = new RadioButton(context);
+-            int id = View.generateViewId();
+-            rb.setId(id);
+-            rb.setText(preset.label);
+-            rb.setTextSize(13f);
+-            rb.setTag(preset.id);
+-            rb.setPadding(8, 8, 8, 8);
+-            presetGroup.addView(rb);
+-            if (preset.id.equals(selectedPresetId[0])) {
+-                checkedRadioId = id;
+-            }
+-        }
+-        if (checkedRadioId != View.NO_ID) {
+-            presetGroup.check(checkedRadioId);
++        // Keep a valid stored seed so noise stays stable; only mint one when missing/invalid.
++        final State state =
++                new State(
++                        current.presetId,
++                        BrowserProfileFingerprintConfig.isValidSeedHex(current.seedHex)
++                                ? current.seedHex
++                                : BrowserProfileFingerprintConfig.generateSeedHex());
++
++        List<View> optionViews = new ArrayList<>();
++        Runnable[] refreshUi = new Runnable[1];
++        for (BrowserProfileFingerprintConfig.Preset preset :
++                BrowserProfileFingerprintConfig.getPresets()) {
++            View option = inflater.inflate(R.layout.browser_profile_fingerprint_option, presetGroup,
++                    false);
++            ((TextView) option.findViewById(R.id.fp_option_title))
++                    .setText(BrowserProfileUi.presetDevice(preset));
++            ((TextView) option.findViewById(R.id.fp_option_subtitle))
++                    .setText(
++                            BrowserProfileUiFormat.presetLocaleLine(
++                                    preset.shortTag,
++                                    preset.timezone,
++                                    preset.screenWidth,
++                                    preset.screenHeight));
++            option.setTag(preset.id);
++            option.setAccessibilityDelegate(
++                    new View.AccessibilityDelegate() {
++                        @Override
++                        public void onInitializeAccessibilityNodeInfo(
++                                View host, AccessibilityNodeInfo node) {
++                            super.onInitializeAccessibilityNodeInfo(host, node);
++                            node.setClassName(RadioButton.class.getName());
++                            node.setCheckable(true);
++                            node.setChecked(host.isActivated());
++                        }
++                    });
++            option.setOnClickListener(
++                    v -> {
++                        state.presetId = preset.id;
++                        refreshUi[0].run();
++                    });
++            presetGroup.addView(option);
++            optionViews.add(option);
+         }
+ 
+-        Runnable refreshUi =
++        refreshUi[0] =
+                 () -> {
+                     boolean enabled = enableSwitch.isChecked();
+                     controlsContainer.setVisibility(enabled ? View.VISIBLE : View.GONE);
+-                    BrowserProfileFingerprintConfig.Preset preset =
+-                            BrowserProfileFingerprintConfig.findPreset(selectedPresetId[0]);
+-                    summaryView.setText(preset.summaryText());
++                    offHint.setVisibility(enabled ? View.GONE : View.VISIBLE);
++                    BrowserProfileFingerprintConfig.Preset selected =
++                            BrowserProfileFingerprintConfig.findPreset(state.presetId);
++                    for (View option : optionViews) {
++                        boolean checked = selected.id.equals(option.getTag());
++                        option.setActivated(checked);
++                        ((RadioButton) option.findViewById(R.id.fp_option_radio))
++                                .setChecked(checked);
++                    }
++                    bindPreview(context, inflater, previewContainer, selected);
+                     BrowserProfileFingerprintConfig preview =
+                             new BrowserProfileFingerprintConfig(
+-                                    enabled, selectedPresetId[0], seedHex[0]);
++                                    enabled, state.presetId, state.seedHex);
+                     seedView.setText(
+                             context.getString(
+                                     R.string.browser_profile_fp_seed_label, preview.shortSeed()));
+                 };
+ 
+         enableSwitch.setChecked(current.enabled);
+-        refreshUi.run();
++        refreshUi[0].run();
+ 
+         enableSwitch.setOnCheckedChangeListener(
+                 (buttonView, isChecked) -> {
+-                    if (isChecked
+-                            && !BrowserProfileFingerprintConfig.isValidSeedHex(seedHex[0])) {
+-                        seedHex[0] = BrowserProfileFingerprintConfig.generateSeedHex();
+-                    }
+-                    refreshUi.run();
+-                });
+-
+-        presetGroup.setOnCheckedChangeListener(
+-                (group, checkedId) -> {
+-                    View checked = group.findViewById(checkedId);
+-                    if (checked != null && checked.getTag() instanceof String) {
+-                        selectedPresetId[0] = (String) checked.getTag();
+-                        refreshUi.run();
++                    if (isChecked && !BrowserProfileFingerprintConfig.isValidSeedHex(
++                            state.seedHex)) {
++                        state.seedHex = BrowserProfileFingerprintConfig.generateSeedHex();
+                     }
++                    refreshUi[0].run();
+                 });
+ 
+         regenerateButton.setOnClickListener(
+-                v -> {
+-                    seedHex[0] = BrowserProfileFingerprintConfig.generateSeedHex();
+-                    refreshUi.run();
+-                    Toast.makeText(
+-                                    context,
+-                                    R.string.browser_profile_fp_regenerated,
+-                                    Toast.LENGTH_SHORT)
+-                            .show();
+-                });
++                v ->
++                        BrowserProfileUi.dialogBuilder(context)
++                                .setTitle(R.string.browser_profile_fp_regenerate_confirm_title)
++                                .setMessage(R.string.browser_profile_fp_regenerate_confirm_message)
++                                .setNegativeButton(R.string.cancel, null)
++                                .setPositiveButton(
++                                        R.string.browser_profile_fp_regenerate_confirm_action,
++                                        (d, w) -> {
++                                            state.seedHex =
++                                                    BrowserProfileFingerprintConfig
++                                                            .generateSeedHex();
++                                            refreshUi[0].run();
++                                            Toast.makeText(
++                                                            context,
++                                                            R.string.browser_profile_fp_regenerated,
++                                                            Toast.LENGTH_SHORT)
++                                                    .show();
++                                        })
++                                .show());
+ 
+         String title =
+                 context.getString(R.string.browser_profile_fp_dialog_title, info.displayName);
+-        new AlertDialog.Builder(context)
+-                .setTitle(title)
+-                .setView(content)
+-                .setNegativeButton(android.R.string.cancel, null)
+-                .setPositiveButton(
+-                        R.string.save,
+-                        (dialog, which) -> {
+-                            boolean enabled = enableSwitch.isChecked();
+-                            BrowserProfileFingerprintConfig saved =
+-                                    new BrowserProfileFingerprintConfig(
+-                                            enabled, selectedPresetId[0], seedHex[0]);
+-                            onSaveListener.onSave(saved);
+-                        })
+-                .show();
++        AlertDialog dialog =
++                BrowserProfileUi.dialogBuilder(context)
++                        .setTitle(title)
++                        .setView(content)
++                        .setNegativeButton(R.string.cancel, null)
++                        .setPositiveButton(
++                                R.string.save,
++                                (d, which) -> {
++                                    boolean enabled = enableSwitch.isChecked();
++                                    BrowserProfileFingerprintConfig saved =
++                                            new BrowserProfileFingerprintConfig(
++                                                    enabled, state.presetId, state.seedHex);
++                                    onSaveListener.onSave(saved);
++                                })
++                        .create();
++        dialog.show();
++        BrowserProfileUi.applyDialogWidth(dialog);
++    }
++
++    /** Fills the "What sites will see" table for the selected preset. */
++    private static void bindPreview(
++            Context context,
++            LayoutInflater inflater,
++            ViewGroup container,
++            BrowserProfileFingerprintConfig.Preset preset) {
++        container.removeAllViews();
++        addPreviewRow(inflater, container,
++                context.getString(R.string.browser_profile_fp_row_language),
++                preset.acceptLanguages.replace(",", ", "));
++        addPreviewRow(inflater, container,
++                context.getString(R.string.browser_profile_fp_row_timezone), preset.timezone);
++        addPreviewRow(inflater, container,
++                context.getString(R.string.browser_profile_fp_row_device),
++                BrowserProfileUi.presetDevice(preset));
++        addPreviewRow(inflater, container,
++                context.getString(R.string.browser_profile_fp_row_hardware),
++                context.getString(
++                        R.string.browser_profile_fp_hardware_value,
++                        preset.hardwareConcurrency,
++                        BrowserProfileUiFormat.formatMemoryGb(preset.deviceMemory)));
++        addPreviewRow(inflater, container,
++                context.getString(R.string.browser_profile_fp_row_screen),
++                preset.screenWidth + "×" + preset.screenHeight);
++        addPreviewRow(inflater, container,
++                context.getString(R.string.browser_profile_fp_row_gpu), preset.webglRenderer);
++        addPreviewRow(inflater, container,
++                context.getString(R.string.browser_profile_fp_row_client_hints),
++                preset.model + " · Android " + preset.platformVersion);
++        addPreviewRow(inflater, container,
++                context.getString(R.string.browser_profile_fp_row_user_agent), preset.userAgent);
++    }
++
++    private static void addPreviewRow(
++            LayoutInflater inflater, ViewGroup container, String label, String value) {
++        View row = inflater.inflate(R.layout.browser_profile_fingerprint_preview_row, container,
++                false);
++        ((TextView) row.findViewById(R.id.fp_preview_label)).setText(label);
++        ((TextView) row.findViewById(R.id.fp_preview_value)).setText(value);
++        // Read label and value together with TalkBack.
++        ViewCompat.setScreenReaderFocusable(row, true);
++        container.addView(row);
+     }
+ }

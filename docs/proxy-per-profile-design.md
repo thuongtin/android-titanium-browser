@@ -136,3 +136,4 @@ Kiểm chứng trực tiếp trên cây Chromium 159 tại WSL2 xác nhận **pr
 ### 4.4. Cách chạy kiểm thử Pha 3
 - **Gate & JVM unit test:** `./tests/run-proxy-tests.sh` (chạy file-size gate `<800` dòng, `bash -n`, và toàn bộ test Pha 1 + Pha 2 + Pha 3 trích trực tiếp từ `patches/0011, 0012, 0017, 0018, 0023`).
 - **Kiểm chứng sống trên Tab Mini:** tạo 2 profile (vd `FPAlpha` preset `us_pixel9` và `FPBeta` preset `jp_s24`), đối chiếu trên `browserleaks.com` (JS / Canvas / WebGL / WebRTC / IP) và reload + `am force-stop` cold launch để xác nhận: cùng profile giữ nguyên hash, 2 profile khác nhau tách biệt toàn bộ TZ/Lang/UA/CH/HW/Screen/Canvas/WebGL/Audio, không lệch UA ↔ Client Hints, logcat 0 FATAL/ANR.
+- **Thiết kế lại UI (patch 0025-0035):** xem `docs/profile-ui-redesign.md`; gate guard UI và test `BrowserProfileUiFormat` chạy ở bước 4 của `./tests/run-proxy-tests.sh`.
