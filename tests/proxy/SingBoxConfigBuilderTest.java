@@ -139,7 +139,7 @@ public final class SingBoxConfigBuilderTest {
                         "\"transport\":{\"type\":\"httpupgrade\",\"path\":\"/thu\",\"host\":\"vh.example\"}"),
                 "trojan httpupgrade emits transport.host");
 
-        // 4. Shadowsocks (SIP002 base64 userinfo)
+        // 4. Shadowsocks (SIP002 base64 userinfo + SIP002 plugin support, Codex R13)
         String ssUser =
                 Base64.getEncoder()
                         .encodeToString(
@@ -150,7 +150,73 @@ public final class SingBoxConfigBuilderTest {
         check(pSs != null, "ss SIP002 parsed");
         checkEq("shadowsocks", pSs.protocol, "ss protocol");
         check(pSs.outboundJson.contains("\"method\":\"2022-blake3-aes-128-gcm\""), "ss method");
+        check(!pSs.outboundJson.contains("\"plugin\""), "plain ss omits plugin field");
         check(!pSs.safeSummary().contains("ssSecretKey"), "ss summary redacts key");
+
+        SingBoxConfigBuilder.ParsedOutbound pSsObfs =
+                SingBoxConfigBuilder.parseOutbound(
+                        "ss://" + ssUser + "@ss.example.com:8388/?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dcdn.example.com",
+                        "o1-obfs");
+        check(pSsObfs != null, "ss SIP002 obfs-local plugin parsed");
+        check(pSsObfs.outboundJson.contains("\"plugin\":\"obfs-local\""), "ss emits plugin=obfs-local");
+        check(
+                pSsObfs.outboundJson.contains("\"plugin_opts\":\"obfs=http;obfs-host=cdn.example.com\""),
+                "ss emits decoded plugin_opts");
+
+        SingBoxConfigBuilder.ParsedOutbound pSsSimpleObfs =
+                SingBoxConfigBuilder.parseOutbound(
+                        "ss://" + ssUser + "@ss.example.com:8388?plugin=simple-obfs%3Bobfs%3Dtls",
+                        "o1-sobfs");
+        check(pSsSimpleObfs != null, "ss SIP002 simple-obfs alias parsed");
+        check(
+                pSsSimpleObfs.outboundJson.contains("\"plugin\":\"obfs-local\"")
+                        && pSsSimpleObfs.outboundJson.contains("\"plugin_opts\":\"obfs=tls\""),
+                "ss normalizes simple-obfs to obfs-local");
+
+        SingBoxConfigBuilder.ParsedOutbound pSsV2ray =
+                SingBoxConfigBuilder.parseOutbound(
+                        "ss://" + ssUser + "@ss.example.com:8388?plugin=v2ray-plugin%3Btls%3Bhost%3Dv.example.com",
+                        "o1-v2ray");
+        check(pSsV2ray != null, "ss SIP002 v2ray-plugin parsed");
+        check(
+                pSsV2ray.outboundJson.contains("\"plugin\":\"v2ray-plugin\"")
+                        && pSsV2ray.outboundJson.contains("\"plugin_opts\":\"tls;host=v.example.com\""),
+                "ss emits v2ray-plugin and opts");
+
+        SingBoxConfigBuilder.ParsedOutbound pSsBarePlugin =
+                SingBoxConfigBuilder.parseOutbound(
+                        "ss://" + ssUser + "@ss.example.com:8388?plugin=v2ray-plugin",
+                        "o1-bare");
+        check(pSsBarePlugin != null, "ss SIP002 bare plugin without opts parsed");
+        check(
+                pSsBarePlugin.outboundJson.contains("\"plugin\":\"v2ray-plugin\"")
+                        && !pSsBarePlugin.outboundJson.contains("\"plugin_opts\""),
+                "ss bare plugin omits empty plugin_opts");
+
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "ss://" + ssUser + "@ss.example.com:8388?plugin=kcptun%3Bmode%3Dfast",
+                                "o1-bad1")
+                        == null,
+                "ss unsupported plugin kcptun rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "ss://" + ssUser + "@ss.example.com:8388?plugin=shadow-tls%3Bv3",
+                                "o1-bad2")
+                        == null,
+                "ss unsupported plugin shadow-tls rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "ss://" + ssUser + "@ss.example.com:8388?plugin=",
+                                "o1-bad3")
+                        == null,
+                "ss empty plugin query rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "ss://" + ssUser + "@ss.example.com:8388?plugin=%3Bobfs%3Dhttp",
+                                "o1-bad4")
+                        == null,
+                "ss missing plugin name before semicolon rejected");
 
         // 5. Hysteria2 (hy2://) + obfs + omitted port defaults to 443 (Codex R8 #1)
         String hy2 =

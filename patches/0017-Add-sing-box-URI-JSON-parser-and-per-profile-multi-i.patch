@@ -1,20 +1,20 @@
-From 7bd9be71f9b080d85c2230c6b773e90349d88667 Mon Sep 17 00:00:00 2001
+From 4b2c29332b10bae31c1c6b3b279ba8211e55a8ed Mon Sep 17 00:00:00 2001
 From: Titanium <titanium@local>
-Date: Sun, 20 Dec 2026 15:32:41 -0800
+Date: Sun, 20 Dec 2026 17:18:24 -0800
 Subject: [PATCH] Add sing-box URI/JSON parser and per-profile multi-inbound
  config builder
 
 ---
- .../profiles/SingBoxConfigBuilder.java        | 777 ++++++++++++++++++
- 1 file changed, 777 insertions(+)
+ .../profiles/SingBoxConfigBuilder.java        | 779 ++++++++++++++++++
+ 1 file changed, 779 insertions(+)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 new file mode 100644
-index 0000000..18b05ee
+index 0000000000..740677bd1c
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
-@@ -0,0 +1,777 @@
+@@ -0,0 +1,779 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -435,55 +435,57 @@ index 0000000..18b05ee
 +        String body = uriStr.substring("ss://".length()).trim();
 +        int hash = body.indexOf('#');
 +        if (hash >= 0) body = body.substring(0, hash);
++        String rawQuery = null;
 +        int queryIdx = body.indexOf('?');
-+        if (queryIdx >= 0) body = body.substring(0, queryIdx);
-+
-+        String userInfo;
-+        String hostPort;
++        if (queryIdx >= 0) {
++            rawQuery = body.substring(queryIdx + 1);
++            body = body.substring(0, queryIdx);
++        }
++        String userInfo, hostPort;
 +        int at = body.lastIndexOf('@');
 +        if (at >= 0) {
 +            userInfo = body.substring(0, at);
 +            hostPort = body.substring(at + 1);
-+            if (!userInfo.contains(":")) {
-+                String dec = decodeBase64Flexible(userInfo);
-+                if (dec == null) return null;
-+                userInfo = dec;
-+            } else {
-+                userInfo = urlDecode(userInfo);
-+            }
++            userInfo = userInfo.contains(":") ? urlDecode(userInfo) : decodeBase64Flexible(userInfo);
++            if (userInfo == null) return null;
 +        } else {
 +            String dec = decodeBase64Flexible(body);
-+            if (dec == null) return null;
-+            int decAt = dec.lastIndexOf('@');
++            int decAt = dec != null ? dec.lastIndexOf('@') : -1;
 +            if (decAt < 0) return null;
 +            userInfo = dec.substring(0, decAt);
 +            hostPort = dec.substring(decAt + 1);
 +        }
-+
 +        int colon = userInfo.indexOf(':');
 +        if (colon <= 0) return null;
 +        String method = userInfo.substring(0, colon).trim();
 +        String password = userInfo.substring(colon + 1);
-+
 +        URI hostUri = parseUri("ss://" + hostPort);
 +        if (hostUri == null) return null;
 +        String host = cleanHost(hostUri.getHost());
 +        int port = hostUri.getPort();
 +        if (method.isEmpty() || !validHostPort(host, port)) return null;
-+
-+        String json =
-+                "{\"type\":\"shadowsocks\",\"tag\":\""
-+                        + esc(tag)
-+                        + "\",\"server\":\""
-+                        + esc(host)
-+                        + "\",\"server_port\":"
-+                        + port
-+                        + ",\"method\":\""
-+                        + esc(method)
-+                        + "\",\"password\":\""
-+                        + esc(password)
-+                        + "\"}";
-+        return new ParsedOutbound("shadowsocks", host, port, json, true);
++        Map<String, String> q = parseQuery(rawQuery);
++        String plugin = "", pluginOpts = "";
++        if (q.containsKey("plugin")) {
++            String spec = q.get("plugin").trim();
++            if (spec.isEmpty()) return null;
++            int semi = spec.indexOf(';');
++            String name = (semi >= 0 ? spec.substring(0, semi) : spec).trim();
++            pluginOpts = semi >= 0 ? spec.substring(semi + 1).trim() : "";
++            if ("simple-obfs".equals(name)) name = "obfs-local";
++            if (!"obfs-local".equals(name) && !"v2ray-plugin".equals(name)) return null;
++            plugin = name;
++        }
++        StringBuilder sb = new StringBuilder();
++        sb.append("{\"type\":\"shadowsocks\",\"tag\":\"").append(esc(tag))
++                .append("\",\"server\":\"").append(esc(host)).append("\",\"server_port\":")
++                .append(port).append(",\"method\":\"").append(esc(method))
++                .append("\",\"password\":\"").append(esc(password)).append('"');
++        if (!plugin.isEmpty()) {
++            sb.append(",\"plugin\":\"").append(esc(plugin)).append('"');
++            if (!pluginOpts.isEmpty()) sb.append(",\"plugin_opts\":\"").append(esc(pluginOpts)).append('"');
++        }
++        return new ParsedOutbound("shadowsocks", host, port, sb.append('}').toString(), true);
 +    }
 +
 +    private static @Nullable ParsedOutbound parseHysteria2(String uriStr, String tag) {

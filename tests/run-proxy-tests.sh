@@ -115,6 +115,9 @@ assert "ClearPref(prefs::kWebRTCIPHandlingPolicy)" not in p13, "R2 #4: Direct mu
 assert "IsProxyEnabled(" in p13 and "SetProxyPreloadingOverride(" in p13 and "kTitaniumProxyForceDisablePreloading" in p13, "R12 #1: non-destructive persistent proxy preloading override missing in 0013"
 assert "ClearPref(prefs::kNetworkPredictionOptions)" not in p13 and "saved_preloading_prefs_" not in p13, "R12 #1: must not overwrite/clear user kNetworkPredictionOptions or use volatile in-memory backup"
 
+p17 = (repo / "patches/0017-Add-sing-box-URI-JSON-parser-and-per-profile-multi-i.patch").read_text()
+assert '"obfs-local"' in p17 and '"v2ray-plugin"' in p17 and 'plugin_opts' in p17, "R13 #1: Shadowsocks SIP002 plugin mapping missing in 0017"
+
 p18 = (repo / "patches/0018-Add-single-core-SingBoxCoreManager-and-per-profile-l.patch").read_text()
 assert "isCoreAvailable()" in p18 and "CORE_UNAVAILABLE_ERROR" in p18, "R10 #2: libbox ABI availability check missing in 0018"
 assert "syncAndResolveProxyServerForProfile(" in p18 and "if (!synced" not in p18, "R11 #1 P1: saved sing-box profile must stay fail-closed on core start failure in 0018"
