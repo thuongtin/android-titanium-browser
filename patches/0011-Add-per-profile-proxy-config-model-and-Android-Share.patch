@@ -1,22 +1,22 @@
-From 74c66f7a2d8e3b3176d7a08865068a5dbb4f9863 Mon Sep 17 00:00:00 2001
+From eca6243f11f5c94a99f9884faf89256096103f28 Mon Sep 17 00:00:00 2001
 From: Titanium Dev <dev@titanium.local>
 Date: Sun, 20 Dec 2026 19:54:57 +0700
 Subject: [PATCH 11/15] Add per-profile proxy config model and Android
  SharedPreferences store
 
 ---
- .../profiles/BrowserProfileProxyConfig.java   | 337 ++++++++++++++++++
+ .../profiles/BrowserProfileProxyConfig.java   | 355 ++++++++++++++++++
  .../profiles/BrowserProfileProxyStore.java    |  49 +++
- 2 files changed, 386 insertions(+)
+ 2 files changed, 404 insertions(+)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java
 
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java
 new file mode 100644
-index 0000000..99667fc
+index 0000000000..8d346fb390
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,355 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -167,14 +167,32 @@ index 0000000..99667fc
 +
 +    public static boolean isValidHost(@Nullable String rawHost) {
 +        String h = normalizeHost(rawHost);
-+        if (h.isEmpty() || h.length() > 253) return false;
++        if (h.isEmpty() || h.length() > 253 || ".".equals(h)) return false;
++        if (h.indexOf(':') >= 0) {
++            int colonCount = 0;
++            for (int i = 0; i < h.length(); i++) {
++                char c = h.charAt(i);
++                if (c == ':') {
++                    colonCount++;
++                } else if (!((c >= '0' && c <= '9')
++                        || (c >= 'a' && c <= 'f')
++                        || (c >= 'A' && c <= 'F')
++                        || c == '.')) {
++                    return false;
++                }
++            }
++            return colonCount >= 2;
++        }
 +        for (int i = 0; i < h.length(); i++) {
 +            char c = h.charAt(i);
-+            if (c <= 0x20 || c >= 0x7F) return false;
-+            if (c == '/' || c == '\\' || c == '@' || c == ';' || c == ',' || c == ' '
-+                    || c == '?' || c == '#' || c == '"' || c == '\'') {
-+                return false;
-+            }
++            boolean ok =
++                    (c >= 'a' && c <= 'z')
++                            || (c >= 'A' && c <= 'Z')
++                            || (c >= '0' && c <= '9')
++                            || c == '.'
++                            || c == '-'
++                            || c == '_';
++            if (!ok) return false;
 +        }
 +        return true;
 +    }
@@ -356,7 +374,7 @@ index 0000000..99667fc
 +}
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java
 new file mode 100644
-index 0000000..7ad43cc
+index 0000000000..7ad43cc693
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java
 @@ -0,0 +1,49 @@
@@ -409,3 +427,6 @@ index 0000000..7ad43cc
 +        getPrefs().edit().remove(KEY_PROFILE_PROXY_PREFIX + dirName).commit();
 +    }
 +}
+-- 
+2.53.0
+

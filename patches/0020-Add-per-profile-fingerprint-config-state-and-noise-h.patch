@@ -1,11 +1,24 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 084cc850ff7106f0065e716caab8e33815066514 Mon Sep 17 00:00:00 2001
 From: Titanium Builder <builder@titanium.local>
 Date: Sun, 20 Dec 2026 21:45:00 +0700
-Subject: [PATCH] Add per-profile fingerprint config state and deterministic noise helpers
+Subject: [PATCH 20/24] Add per-profile fingerprint config state and deterministic
+ noise helpers
 
 ---
+ third_party/blink/common/BUILD.gn             |   1 +
+ .../profile_fingerprint_state.cc              | 250 ++++++++++++++++++
+ .../renderer_preferences_mojom_traits.cc      |  21 ++
+ third_party/blink/public/common/BUILD.gn      |   1 +
+ .../profile_fingerprint_state.h               | 102 +++++++
+ .../renderer_preferences.h                    |  12 +
+ .../renderer_preferences_mojom_traits.h       |  45 ++++
+ .../public/mojom/renderer_preferences.mojom   |  12 +
+ 8 files changed, 444 insertions(+)
+ create mode 100644 third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
+ create mode 100644 third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
+
 diff --git a/third_party/blink/common/BUILD.gn b/third_party/blink/common/BUILD.gn
-index 1ee8ee0..cf7739d 100644
+index 1ee8ee081a..cf7739def1 100644
 --- a/third_party/blink/common/BUILD.gn
 +++ b/third_party/blink/common/BUILD.gn
 @@ -253,6 +253,7 @@ source_set("common") {
@@ -18,10 +31,10 @@ index 1ee8ee0..cf7739d 100644
      "scheduler/web_scheduler_tracked_feature.cc",
 diff --git a/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
 new file mode 100644
-index 0000000..7b88b9f
+index 0000000000..8de1e64a16
 --- /dev/null
 +++ b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,250 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -185,6 +198,8 @@ index 0000000..7b88b9f
 +void ApplyWebGLReadPixelsNoise(base::span<uint8_t> data,
 +                               int width,
 +                               int height,
++                               int origin_x,
++                               int origin_y,
 +                               uint32_t format,
 +                               uint32_t type,
 +                               int pack_alignment,
@@ -224,13 +239,16 @@ index 0000000..7b88b9f
 +  const uint64_t base_seed = DeriveNoiseSeed(profile_seed, origin, "webgl");
 +  for (int y = 0; y < height; ++y) {
 +    const size_t row_base = start_offset + static_cast<size_t>(y) * row_stride;
++    const uint64_t cy =
++        static_cast<uint64_t>(static_cast<int64_t>(y) + origin_y);
 +    for (int x = 0; x < width; ++x) {
 +      const size_t off = row_base + static_cast<size_t>(x) * bpp;
 +      if (bpp == 4u && data[off + 3] == 0) {
 +        continue;
 +      }
-+      const uint64_t h = MixCoord(base_seed, static_cast<uint64_t>(x),
-+                                  static_cast<uint64_t>(y));
++      const uint64_t cx =
++          static_cast<uint64_t>(static_cast<int64_t>(x) + origin_x);
++      const uint64_t h = MixCoord(base_seed, cx, cy);
 +      if ((h & 7ULL) != 0ULL) {
 +        continue;
 +      }
@@ -268,7 +286,7 @@ index 0000000..7b88b9f
 +}  // namespace fingerprint
 +}  // namespace blink
 diff --git a/third_party/blink/common/renderer_preferences/renderer_preferences_mojom_traits.cc b/third_party/blink/common/renderer_preferences/renderer_preferences_mojom_traits.cc
-index 85d0e3e..7de2104 100644
+index 85d0e3e56c..7de2104914 100644
 --- a/third_party/blink/common/renderer_preferences/renderer_preferences_mojom_traits.cc
 +++ b/third_party/blink/common/renderer_preferences/renderer_preferences_mojom_traits.cc
 @@ -141,6 +141,27 @@ bool StructTraits<blink::mojom::RendererPreferencesDataView,
@@ -300,7 +318,7 @@ index 85d0e3e..7de2104 100644
  }
  
 diff --git a/third_party/blink/public/common/BUILD.gn b/third_party/blink/public/common/BUILD.gn
-index f836542..e546d5b 100644
+index f83654282e..e546d5bb11 100644
 --- a/third_party/blink/public/common/BUILD.gn
 +++ b/third_party/blink/public/common/BUILD.gn
 @@ -270,6 +270,7 @@ source_set("headers") {
@@ -313,10 +331,10 @@ index f836542..e546d5b 100644
      "scheduler/task_attribution_id.h",
 diff --git a/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h b/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
 new file mode 100644
-index 0000000..d742295
+index 0000000000..a0189442a8
 --- /dev/null
 +++ b/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,102 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -399,6 +417,8 @@ index 0000000..d742295
 +    base::span<uint8_t> data,
 +    int width,
 +    int height,
++    int origin_x,
++    int origin_y,
 +    uint32_t format,
 +    uint32_t type,
 +    int pack_alignment,
@@ -418,7 +438,7 @@ index 0000000..d742295
 +
 +#endif  // THIRD_PARTY_BLINK_PUBLIC_COMMON_RENDERER_PREFERENCES_PROFILE_FINGERPRINT_STATE_H_
 diff --git a/third_party/blink/public/common/renderer_preferences/renderer_preferences.h b/third_party/blink/public/common/renderer_preferences/renderer_preferences.h
-index c6b9d9c..7f3eee8 100644
+index c6b9d9c09a..7f3eee8e68 100644
 --- a/third_party/blink/public/common/renderer_preferences/renderer_preferences.h
 +++ b/third_party/blink/public/common/renderer_preferences/renderer_preferences.h
 @@ -108,6 +108,18 @@ struct BLINK_COMMON_EXPORT RendererPreferences {
@@ -441,7 +461,7 @@ index c6b9d9c..7f3eee8 100644
    RendererPreferences(const RendererPreferences& other);
    RendererPreferences(RendererPreferences&& other);
 diff --git a/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h b/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h
-index 3066545..c179a11 100644
+index 3066545282..c179a11343 100644
 --- a/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h
 +++ b/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h
 @@ -310,6 +310,51 @@ struct BLINK_COMMON_EXPORT
@@ -497,7 +517,7 @@ index 3066545..c179a11 100644
                     ::blink::RendererPreferences* out);
  };
 diff --git a/third_party/blink/public/mojom/renderer_preferences.mojom b/third_party/blink/public/mojom/renderer_preferences.mojom
-index 2c3e229..dca011d 100644
+index 2c3e229927..dca011d326 100644
 --- a/third_party/blink/public/mojom/renderer_preferences.mojom
 +++ b/third_party/blink/public/mojom/renderer_preferences.mojom
 @@ -229,4 +229,16 @@ struct RendererPreferences {
@@ -517,3 +537,6 @@ index 2c3e229..dca011d 100644
 +  string fp_webgl_vendor;
 +  string fp_webgl_renderer;
  };
+-- 
+2.53.0
+

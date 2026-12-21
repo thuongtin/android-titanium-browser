@@ -86,13 +86,36 @@ public final class BrowserProfileProxyTest {
                 BrowserProfileProxyConfig.fromJsonString("{bad json"),
                 "corrupt JSON -> direct");
 
-        // Injection & invalid host/port rejections.
+        // Injection & invalid host/port rejections (including Chromium ProxyRules '=' delimiter).
         check(!BrowserProfileProxyConfig.isValidHost(""), "empty host invalid");
+        check(!BrowserProfileProxyConfig.isValidHost("."), "single dot invalid");
+        check(!BrowserProfileProxyConfig.isValidHost("proxy=example.com"), "equals invalid");
+        check(!BrowserProfileProxyConfig.isValidHost("http=127.0.0.1"), "scheme equals invalid");
+        check(!BrowserProfileProxyConfig.isValidHost("[proxy=a]"), "bracketed equals invalid");
         check(!BrowserProfileProxyConfig.isValidHost("127.0.0.1;DIRECT"), "semicolon invalid");
+        check(!BrowserProfileProxyConfig.isValidHost("127.0.0.1,DIRECT"), "comma invalid");
         check(!BrowserProfileProxyConfig.isValidHost("proxy host"), "space invalid");
+        check(!BrowserProfileProxyConfig.isValidHost("proxy\thost"), "tab invalid");
         check(!BrowserProfileProxyConfig.isValidHost("user@host"), "at-sign invalid");
         check(!BrowserProfileProxyConfig.isValidHost("http://host"), "slash invalid");
+        check(!BrowserProfileProxyConfig.isValidHost("example.com:8080"), "host:port invalid");
+        check(!BrowserProfileProxyConfig.isValidHost("127.0.0.1:8080"), "ipv4:port invalid");
+        check(!BrowserProfileProxyConfig.isValidHost("proxy[1].com"), "embedded brackets invalid");
+        BrowserProfileProxyConfig eqProxy =
+                new BrowserProfileProxyConfig(
+                        BrowserProfileProxyConfig.TYPE_HTTP, "proxy=example.com", 8080, "", "");
+        checkEq(
+                BrowserProfileProxyConfig.ERROR_INVALID_HOST,
+                eqProxy.validate(),
+                "host with '=' must fail validate()");
+        check(!eqProxy.isEnabled(), "host with '=' must not be enabled");
+        check(BrowserProfileProxyConfig.isValidHost("127.0.0.1"), "ipv4 valid");
         check(BrowserProfileProxyConfig.isValidHost("proxy-01.example.com"), "domain valid");
+        check(BrowserProfileProxyConfig.isValidHost("my_proxy.internal"), "underscore host valid");
+        check(BrowserProfileProxyConfig.isValidHost("::1"), "ipv6 loopback valid");
+        check(BrowserProfileProxyConfig.isValidHost("[::1]"), "bracketed ipv6 valid");
+        check(BrowserProfileProxyConfig.isValidHost("2001:db8::1"), "ipv6 full valid");
+        check(BrowserProfileProxyConfig.isValidHost("::ffff:127.0.0.1"), "ipv4-mapped ipv6 valid");
         checkEq(-1, BrowserProfileProxyConfig.parsePort("0"), "port 0 invalid");
         checkEq(-1, BrowserProfileProxyConfig.parsePort("65536"), "port 65536 invalid");
         checkEq(-1, BrowserProfileProxyConfig.parsePort("abc"), "non-numeric port invalid");

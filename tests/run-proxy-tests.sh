@@ -114,6 +114,7 @@ assert "IsProxyEnabled(" in p13 and "SaveUserPreloadingPrefIfUnset(" in p13, "R2
 p20 = (repo / "patches/0020-Add-per-profile-fingerprint-config-state-and-noise-h.patch").read_text()
 assert "pack_alignment" in p20 and "pack_row_length" in p20 and "pack_skip_pixels" in p20 and "pack_skip_rows" in p20, "R2 #5: pack params missing in 0020"
 assert "SetRendererPreferencesObserver" in p20, "R2 #3: renderer prefs observer missing in 0020"
+assert "int origin_x," in p20 and "int origin_y," in p20 and "static_cast<int64_t>(x) + origin_x" in p20, "R9 #1: WebGL noise must anchor to framebuffer (origin_x, origin_y) in 0020"
 
 p21 = (repo / "patches/0021-Wire-per-profile-fingerprint-registry-UA-CH-and-pref.patch").read_text()
 assert "ClearPref(language::prefs::kAcceptLanguages)" not in p21, "R1 #2 regression"
@@ -129,6 +130,7 @@ assert "GetPackPixelStoreParams()" in p22, "R2 #5: WebGL pack store params not p
 assert "LocaleConfigurationChangeNotification()" in p22 and "NotifyLocaleChangeOnMainThread" in p22 and "NotifyLocaleChangeOnWorkerThread" in p22, "R5 #2: V8 locale cache invalidation missing in 0022"
 assert "offscreen_canvas.cc" in p22 and "ApplyCanvasRgbaNoise" in p22, "R6 #4: OffscreenCanvas::convertToBlob noise missing in 0022"
 assert "webgl2_rendering_context_base.cc" in p22 and "GetBufferSubDataCHROMIUM" in p22 and "BufferSubData" in p22, "R7 #2: WebGL2 PBO readPixels noise missing in 0022"
+assert p22.count("height, x, y, format,") == 2, "R9 #1: both WebGL1/2 readPixels call sites must forward (x, y) in 0022"
 audio_section = p22[p22.index("offline_audio_context.cc"):]
 assert audio_section.index("ApplyAudioChannelNoise") < audio_section.index("resolver->Resolve(rendered_buffer.Get())"), "R6 #5: audio noise must run BEFORE resolver->Resolve()"
 
@@ -155,62 +157,82 @@ uint64_t SplitMix64(uint64_t x) {
   return x ^ (x >> 31);
 }
 
+uint64_t MixCoord(uint64_t base_seed, uint64_t a, uint64_t b) {
+  return SplitMix64(base_seed ^ (a * 0x9e3779b185ebca87ULL) ^
+                    (b * 0xc2b2ae3d27d4eb4fULL));
+}
+
+uint8_t PerturbChannel(uint8_t cur, int delta, int max_val) {
+  if (max_val <= 0) return 0;
+  int next = static_cast<int>(cur) + delta;
+  if (next < 0) next = 1;
+  else if (next > max_val) next = max_val - 1;
+  return static_cast<uint8_t>(next);
+}
+
 void ApplyWebGLReadPixelsNoiseRef(uint8_t* data,
                                   size_t byte_length,
                                   int width,
                                   int height,
+                                  int origin_x,
+                                  int origin_y,
                                   int bytes_per_pixel,
                                   int pack_alignment,
                                   int pack_row_length,
                                   int pack_skip_pixels,
                                   int pack_skip_rows,
-                                  uint64_t seed) {
+                                  uint64_t base_seed) {
   if (!data || width <= 0 || height <= 0 || bytes_per_pixel < 3) return;
-  const int alignment = std::max(1, pack_alignment);
+  const size_t align =
+      (pack_alignment == 1 || pack_alignment == 2 || pack_alignment == 4 || pack_alignment == 8)
+          ? static_cast<size_t>(pack_alignment)
+          : 4u;
   const size_t bpp = static_cast<size_t>(bytes_per_pixel);
   const size_t row_pixels =
       pack_row_length > 0 ? static_cast<size_t>(pack_row_length) : static_cast<size_t>(width);
   const size_t unaligned_row_bytes = row_pixels * bpp;
-  const size_t row_stride =
-      ((unaligned_row_bytes + static_cast<size_t>(alignment) - 1) /
-       static_cast<size_t>(alignment)) *
-      static_cast<size_t>(alignment);
-  const size_t base_offset =
+  const size_t row_stride = ((unaligned_row_bytes + align - 1u) / align) * align;
+  const size_t start_offset =
       static_cast<size_t>(std::max(0, pack_skip_rows)) * row_stride +
       static_cast<size_t>(std::max(0, pack_skip_pixels)) * bpp;
-  const size_t active_row_bytes = static_cast<size_t>(width) * bpp;
-  const int channels = std::min(3, bytes_per_pixel);
+  const size_t last_row_end =
+      start_offset + static_cast<size_t>(height - 1) * row_stride +
+      static_cast<size_t>(width) * bpp;
+  if (last_row_end > byte_length) return;
   for (int y = 0; y < height; ++y) {
-    const size_t row_start = base_offset + static_cast<size_t>(y) * row_stride;
-    if (row_start + active_row_bytes > byte_length) break;
+    const size_t row_base = start_offset + static_cast<size_t>(y) * row_stride;
+    const uint64_t cy = static_cast<uint64_t>(static_cast<int64_t>(y) + origin_y);
     for (int x = 0; x < width; ++x) {
-      const size_t idx = row_start + static_cast<size_t>(x) * bpp;
-      if (bytes_per_pixel >= 4 && data[idx + 3] == 0) continue;
-      for (int c = 0; c < channels; ++c) {
-        uint64_t h = SplitMix64(seed ^ (static_cast<uint64_t>(y) << 32) ^
-                                (static_cast<uint64_t>(x) << 8) ^ static_cast<uint64_t>(c));
-        int delta = static_cast<int>(h % 3) - 1;
-        int val = std::clamp(static_cast<int>(data[idx + c]) + delta, 0, 255);
-        data[idx + c] = static_cast<uint8_t>(val);
-      }
+      const size_t off = row_base + static_cast<size_t>(x) * bpp;
+      if (bpp == 4u && data[off + 3] == 0) continue;
+      const uint64_t cx = static_cast<uint64_t>(static_cast<int64_t>(x) + origin_x);
+      const uint64_t h = MixCoord(base_seed, cx, cy);
+      if ((h & 7ULL) != 0ULL) continue;
+      const size_t ch = static_cast<size_t>((h >> 3) % 3ULL);
+      const int delta = ((h >> 5) & 1ULL) ? 1 : -1;
+      data[off + ch] = PerturbChannel(data[off + ch], delta, 255);
     }
   }
 }
 }  // namespace
 
 int main() {
-  // Case 1: RGB8 (3 bpp), width=2, height=2, PACK_ROW_LENGTH=4, PACK_ALIGNMENT=4,
+  // Find a deterministic seed where (0,0) is SKIPPED by the 1/8 mask (reproduces Codex R9 #1).
+  uint64_t seed = 0x123456789ABCDEF0ULL;
+  while ((MixCoord(seed, 0, 0) & 7ULL) == 0ULL) seed++;
+  assert((MixCoord(seed, 0, 0) & 7ULL) != 0ULL);
+
+  // Case 1: RGB8 (3 bpp), width=4, height=4, PACK_ROW_LENGTH=6, PACK_ALIGNMENT=4,
   // PACK_SKIP_PIXELS=1, PACK_SKIP_ROWS=1.
-  // row_stride = align4(4 * 3) = 12. Total 4 rows = 48 bytes.
-  // Active pixels: rows 1..2, cols 1..2 => byte offsets:
-  //   row 1: [12+3 .. 12+8] = [15..20]
-  //   row 2: [24+3 .. 24+8] = [27..32]
-  std::vector<uint8_t> buf(48, 0x5A);
+  // row_stride = align4(6 * 3) = 20. Total 6 rows = 120 bytes.
+  std::vector<uint8_t> buf(120, 0x5A);
   std::vector<uint8_t> orig = buf;
-  ApplyWebGLReadPixelsNoiseRef(buf.data(), buf.size(), 2, 2, 3, 4, 4, 1, 1, 0x123456789ABCDEF0ULL);
+  ApplyWebGLReadPixelsNoiseRef(buf.data(), buf.size(), 4, 4, 2, 3, 3, 4, 6, 1, 1, seed);
   int active_changed = 0;
   for (size_t i = 0; i < buf.size(); ++i) {
-    bool is_active = (i >= 15 && i <= 20) || (i >= 27 && i <= 32);
+    size_t row = i / 20;
+    size_t col_byte = i % 20;
+    bool is_active = (row >= 1 && row <= 4) && (col_byte >= 3 && col_byte < 15);
     if (!is_active) {
       assert(buf[i] == orig[i] && "padding/skipped byte was corrupted!");
     } else {
@@ -226,35 +248,92 @@ int main() {
   std::vector<uint8_t> buf2(8, 0x80);
   buf2[3] = 0xAA;
   buf2[7] = 0xBB;
-  ApplyWebGLReadPixelsNoiseRef(buf2.data(), buf2.size(), 1, 2, 3, 4, 0, 0, 0, 0xCAFEBABE11223344ULL);
+  ApplyWebGLReadPixelsNoiseRef(buf2.data(), buf2.size(), 1, 2, 0, 0, 3, 4, 0, 0, 0, 0xCAFEBABE11223344ULL);
   assert(buf2[3] == 0xAA && buf2[7] == 0xBB);
 
   // Case 3: RGBA8 with alpha == 0 skipped
   std::vector<uint8_t> buf3 = {100, 100, 100, 0, 100, 100, 100, 255};
-  ApplyWebGLReadPixelsNoiseRef(buf3.data(), buf3.size(), 2, 1, 4, 4, 0, 0, 0, 0xDEADBEEF00112233ULL);
+  ApplyWebGLReadPixelsNoiseRef(buf3.data(), buf3.size(), 2, 1, 0, 0, 4, 4, 0, 0, 0, 0xDEADBEEF00112233ULL);
   assert(buf3[0] == 100 && buf3[1] == 100 && buf3[2] == 100 && buf3[3] == 0);
 
-  // Case 4 (Codex R7 #2): PBO offset=16 + PACK_ROW_LENGTH=4, PACK_ALIGNMENT=4,
-  // PACK_SKIP_PIXELS=1, PACK_SKIP_ROWS=1 -> in-place sub-span perturbation at
-  // [offset + start_bytes, offset + start_bytes + span_bytes) with skip=0 MUST match
-  // direct readPixels bit-for-bit and leave prefix/skipped/padding/trailing bytes untouched.
+  // Case 4 (Codex R7 #2): PBO offset=16 + PACK_ROW_LENGTH=6, PACK_ALIGNMENT=4,
+  // PACK_SKIP_PIXELS=1, PACK_SKIP_ROWS=1 at origin (2, 3) -> in-place sub-span perturbation
+  // with skip=0 MUST match direct Case 1 bit-for-bit and leave surrounding bytes untouched.
   const size_t pbo_offset = 16;
-  const size_t start_bytes = 1 * 12 + 1 * 3;  // 15
-  const size_t span_bytes = (2 - 1) * 12 + 2 * 3;  // 18
-  std::vector<uint8_t> pbo(pbo_offset + 48 + 8, 0x5A);
+  const size_t start_bytes = 1 * 20 + 1 * 3;  // 23
+  const size_t span_bytes = (4 - 1) * 20 + 4 * 3;  // 72
+  std::vector<uint8_t> pbo(pbo_offset + 120 + 8, 0x5A);
   std::vector<uint8_t> pbo_orig = pbo;
   ApplyWebGLReadPixelsNoiseRef(
       pbo.data() + pbo_offset + start_bytes, span_bytes,
-      2, 2, 3, 4, 4, 0, 0, 0x123456789ABCDEF0ULL);
-  // Every byte inside [pbo_offset .. pbo_offset + 48) MUST equal direct Case 1 `buf`!
-  for (size_t i = 0; i < 48; ++i) {
+      4, 4, 2, 3, 3, 4, 6, 0, 0, seed);
+  for (size_t i = 0; i < 120; ++i) {
     assert(pbo[pbo_offset + i] == buf[i] && "PBO readback diverged from direct readPixels!");
   }
-  // Prefix [0..16) and trailing [64..72) bytes MUST stay untouched!
   for (size_t i = 0; i < pbo_offset; ++i) assert(pbo[i] == pbo_orig[i]);
-  for (size_t i = pbo_offset + 48; i < pbo.size(); ++i) assert(pbo[i] == pbo_orig[i]);
+  for (size_t i = pbo_offset + 120; i < pbo.size(); ++i) assert(pbo[i] == pbo_orig[i]);
 
-  std::cout << "PASS: WebGL2 PACK_* & PBO offset parity unit test" << std::endl;
+  // Case 5 (Codex R9 #1): Full-frame 16x16 vs 256 stitched 1x1 tiles, arbitrary sub-rect,
+  // PBO sub-rect, and negative-origin readback MUST match pixel-for-pixel, and 1x1 tiles
+  // MUST be perturbed even when (0,0) is skipped by the 1/8 mask.
+  constexpr int kW = 16, kH = 16;
+  std::vector<uint8_t> src_fb(kW * kH * 4);
+  for (int y = 0; y < kH; ++y) {
+    for (int x = 0; x < kW; ++x) {
+      size_t o = static_cast<size_t>((y * kW + x) * 4);
+      src_fb[o + 0] = static_cast<uint8_t>((x * 13 + y * 7) & 0xFF);
+      src_fb[o + 1] = static_cast<uint8_t>((x * 5 + y * 19 + 40) & 0xFF);
+      src_fb[o + 2] = static_cast<uint8_t>((x * 11 + y * 3 + 90) & 0xFF);
+      src_fb[o + 3] = 255;
+    }
+  }
+  std::vector<uint8_t> full = src_fb;
+  ApplyWebGLReadPixelsNoiseRef(full.data(), full.size(), kW, kH, 0, 0, 4, 4, 0, 0, 0, seed);
+
+  // Stitched 1x1 tiles:
+  std::vector<uint8_t> stitched(kW * kH * 4, 0);
+  int tiles_perturbed = 0;
+  for (int y = 0; y < kH; ++y) {
+    for (int x = 0; x < kW; ++x) {
+      size_t o = static_cast<size_t>((y * kW + x) * 4);
+      uint8_t tile[4] = {src_fb[o], src_fb[o + 1], src_fb[o + 2], src_fb[o + 3]};
+      ApplyWebGLReadPixelsNoiseRef(tile, 4, 1, 1, x, y, 4, 4, 0, 0, 0, seed);
+      if (std::memcmp(tile, &src_fb[o], 4) != 0) tiles_perturbed++;
+      std::memcpy(&stitched[o], tile, 4);
+    }
+  }
+  assert(tiles_perturbed > 0 && "1x1 tiles must still be perturbed when (0,0) is skipped!");
+  assert(stitched == full && "Stitched 1x1 tiles diverged from full-frame readPixels!");
+
+  // Arbitrary sub-rect (origin_x=3, origin_y=5, width=7, height=6):
+  std::vector<uint8_t> sub(7 * 6 * 4);
+  for (int y = 0; y < 6; ++y) {
+    std::memcpy(&sub[y * 7 * 4], &src_fb[((y + 5) * kW + 3) * 4], 7 * 4);
+  }
+  ApplyWebGLReadPixelsNoiseRef(sub.data(), sub.size(), 7, 6, 3, 5, 4, 4, 0, 0, 0, seed);
+  for (int y = 0; y < 6; ++y) {
+    assert(std::memcmp(&sub[y * 7 * 4], &full[((y + 5) * kW + 3) * 4], 7 * 4) == 0 &&
+           "Sub-rect readPixels diverged from full-frame slice!");
+  }
+
+  // Negative-origin readback (origin_x=-2, origin_y=-1, width=6, height=5):
+  // Buffer (2+dx, 1+dy) maps to framebuffer (dx, dy) for dx in [0..4), dy in [0..4).
+  std::vector<uint8_t> neg(6 * 5 * 4, 0);
+  for (int dy = 0; dy < 4; ++dy) {
+    for (int dx = 0; dx < 4; ++dx) {
+      std::memcpy(&neg[((dy + 1) * 6 + (dx + 2)) * 4], &src_fb[(dy * kW + dx) * 4], 4);
+    }
+  }
+  ApplyWebGLReadPixelsNoiseRef(neg.data(), neg.size(), 6, 5, -2, -1, 4, 4, 0, 0, 0, seed);
+  for (int dy = 0; dy < 4; ++dy) {
+    for (int dx = 0; dx < 4; ++dx) {
+      assert(std::memcmp(&neg[((dy + 1) * 6 + (dx + 2)) * 4], &full[(dy * kW + dx) * 4], 4) == 0 &&
+             "Negative-origin readPixels diverged from full-frame slice!");
+    }
+  }
+
+  std::cout << "PASS: WebGL2 PACK_*, PBO offset, and tiled/framebuffer-anchored parity unit test (tiles_perturbed="
+            << tiles_perturbed << "/" << (kW * kH) << ")" << std::endl;
   return 0;
 }
 CPP

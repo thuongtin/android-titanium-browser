@@ -1,7 +1,7 @@
-From bf01bac4ff8d22bc6cf4350b474ca21ba514d625 Mon Sep 17 00:00:00 2001
+From cc4a42196a419930fb4c5a67f88af17ef61404d7 Mon Sep 17 00:00:00 2001
 From: Titanium <titanium@local>
 Date: Sun, 20 Dec 2026 15:13:47 -0800
-Subject: [PATCH] Apply Blink page/worker timezone, locale, hardware, screen,
+Subject: [PATCH 22/24] Apply Blink page/worker timezone, locale, hardware, screen,
  canvas, OffscreenCanvas, WebGL2/PBO, and audio hooks
 
 ---
@@ -17,12 +17,12 @@ Subject: [PATCH] Apply Blink page/worker timezone, locale, hardware, screen,
  .../web_service_worker_fetch_context_impl.cc  |   7 +-
  .../modules/webaudio/offline_audio_context.cc |  20 +++
  .../webgl/webgl2_rendering_context_base.cc    |  66 +++++++++
- .../webgl/webgl_rendering_context_base.cc     |  23 ++++
+ .../webgl/webgl_rendering_context_base.cc     |  24 ++++
  ...shared_worker_global_scope_context_impl.cc |   7 +-
- 14 files changed, 369 insertions(+), 11 deletions(-)
+ 14 files changed, 370 insertions(+), 11 deletions(-)
 
 diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc b/third_party/blink/renderer/core/execution_context/navigator_base.cc
-index 83f427c..8bdcc44 100644
+index 83f427c5ec..8bdcc44b8c 100644
 --- a/third_party/blink/renderer/core/execution_context/navigator_base.cc
 +++ b/third_party/blink/renderer/core/execution_context/navigator_base.cc
 @@ -7,6 +7,7 @@
@@ -45,7 +45,7 @@ index 83f427c..8bdcc44 100644
    probe::ApplyHardwareConcurrencyOverride(
        probe::ToCoreProbeSink(GetExecutionContext()), hardware_concurrency);
 diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
-index 8f1bbc2..7210d40 100644
+index 8f1bbc293b..7210d40cc5 100644
 --- a/third_party/blink/renderer/core/exported/web_view_impl.cc
 +++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
 @@ -53,6 +53,7 @@
@@ -66,7 +66,7 @@ index 8f1bbc2..7210d40 100644
      GetPage()->SetRendererPreferences(preferences);
    }
 diff --git a/third_party/blink/renderer/core/frame/navigator_device_memory.cc b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
-index 05fa33e..d5f304f 100644
+index 05fa33e456..d5f304f3be 100644
 --- a/third_party/blink/renderer/core/frame/navigator_device_memory.cc
 +++ b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
 @@ -5,6 +5,7 @@
@@ -89,7 +89,7 @@ index 05fa33e..d5f304f 100644
  }
  
 diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink/renderer/core/frame/screen.cc
-index ed50289..59afadb 100644
+index ed5028943e..59afadbace 100644
 --- a/third_party/blink/renderer/core/frame/screen.cc
 +++ b/third_party/blink/renderer/core/frame/screen.cc
 @@ -27,6 +27,7 @@
@@ -122,7 +122,7 @@ index ed50289..59afadb 100644
    const display::ScreenInfo& screen_info = GetScreenInfo();
    gfx::Rect rect = available ? screen_info.available_rect : screen_info.rect;
 diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
-index 31dc363..7a8d41d 100644
+index 31dc363472..7a8d41d638 100644
 --- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 +++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 @@ -26,6 +26,10 @@
@@ -207,7 +207,7 @@ index 31dc363..7a8d41d 100644
      auto* options = ImageEncodeOptions::Create();
      options->setType(ImageEncoderUtils::MimeTypeName(encoding_mime_type));
 diff --git a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
-index 5f1c6f5..695bfbd 100644
+index 5f1c6f5ed3..695bfbda65 100644
 --- a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
 +++ b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
 @@ -7,7 +7,12 @@
@@ -269,7 +269,7 @@ index 5f1c6f5..695bfbd 100644
          image_bitmap, options, function_type, start_time, execution_context,
          resolver);
 diff --git a/third_party/blink/renderer/core/timezone/timezone_controller.cc b/third_party/blink/renderer/core/timezone/timezone_controller.cc
-index 270c78b..3744165 100644
+index 270c78bfd0..3744165fc1 100644
 --- a/third_party/blink/renderer/core/timezone/timezone_controller.cc
 +++ b/third_party/blink/renderer/core/timezone/timezone_controller.cc
 @@ -3,6 +3,10 @@
@@ -441,7 +441,7 @@ index 270c78b..3744165 100644
  void TimeZoneController::ChangeTimeZoneForTesting(const String& timezone) {
    instance().OnTimeZoneChange(timezone);
 diff --git a/third_party/blink/renderer/core/timezone/timezone_controller.h b/third_party/blink/renderer/core/timezone/timezone_controller.h
-index 3a64ead..4e86c16 100644
+index 3a64ead085..4e86c16ac3 100644
 --- a/third_party/blink/renderer/core/timezone/timezone_controller.h
 +++ b/third_party/blink/renderer/core/timezone/timezone_controller.h
 @@ -75,6 +75,8 @@ class CORE_EXPORT TimeZoneController final
@@ -462,7 +462,7 @@ index 3a64ead..4e86c16 100644
  
  }  // namespace blink
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-index aa563c4..fea2b16 100644
+index aa563c4ad3..fea2b1625d 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 @@ -3,6 +3,8 @@
@@ -498,7 +498,7 @@ index aa563c4..fea2b16 100644
    }
  
 diff --git a/third_party/blink/renderer/modules/service_worker/web_service_worker_fetch_context_impl.cc b/third_party/blink/renderer/modules/service_worker/web_service_worker_fetch_context_impl.cc
-index fba29a7..730cae5 100644
+index fba29a76a1..730cae5622 100644
 --- a/third_party/blink/renderer/modules/service_worker/web_service_worker_fetch_context_impl.cc
 +++ b/third_party/blink/renderer/modules/service_worker/web_service_worker_fetch_context_impl.cc
 @@ -3,6 +3,7 @@
@@ -530,7 +530,7 @@ index fba29a7..730cae5 100644
  
  WebString WebServiceWorkerFetchContextImpl::GetAcceptLanguages() const {
 diff --git a/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc b/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
-index 3200c45..74e0ac6 100644
+index 3200c4522c..74e0ac667b 100644
 --- a/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
 +++ b/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
 @@ -24,6 +24,8 @@
@@ -568,7 +568,7 @@ index 3200c45..74e0ac6 100644
    // can enqueue more chunks without starting a duplicate render.
    resolver->Resolve(rendered_buffer.Get());
 diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
-index e1a2649..2719664 100644
+index e1a2649107..b77913ac67 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 @@ -12,7 +12,12 @@
@@ -641,9 +641,9 @@ index e1a2649..2719664 100644
 +          GL_PIXEL_PACK_BUFFER, pbo_start,
 +          static_cast<GLsizeiptr>(span_bytes), tmp.data());
 +      blink::fingerprint::ApplyWebGLReadPixelsNoise(
-+          tmp.as_span(), width, height, format, type, pack_params.alignment,
-+          pack_params.row_length, /*pack_skip_pixels=*/0,
-+          /*pack_skip_rows=*/0, fp.seed, origin);
++          tmp.as_span(), width, height, x, y, format, type,
++          pack_params.alignment, pack_params.row_length,
++          /*pack_skip_pixels=*/0, /*pack_skip_rows=*/0, fp.seed, origin);
 +      ContextGL()->BufferSubData(
 +          GL_PIXEL_PACK_BUFFER, pbo_start,
 +          static_cast<GLsizeiptr>(span_bytes), tmp.data());
@@ -653,7 +653,7 @@ index e1a2649..2719664 100644
  
  void WebGL2RenderingContextBase::RenderbufferStorageHelper(
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index afc9879..d92c624 100644
+index afc98792b6..0ab0a7c8f2 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 @@ -24,6 +24,8 @@
@@ -687,7 +687,7 @@ index afc9879..d92c624 100644
          return WebGLAny(script_state,
                          String(ContextGL()->GetString(GL_VENDOR)));
        }
-@@ -5504,6 +5514,19 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+@@ -5504,6 +5514,20 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
      }
      ContextGL()->ReadPixels(x, y, width, height, format, type, data);
    }
@@ -701,14 +701,15 @@ index afc9879..d92c624 100644
 +    const auto pack_params = GetPackPixelStoreParams();
 +    blink::fingerprint::ApplyWebGLReadPixelsNoise(
 +        UNSAFE_TODO(base::span<uint8_t>(data, buffer_size.ValueOrDie())), width,
-+        height, format, type, pack_params.alignment, pack_params.row_length,
-+        pack_params.skip_pixels, pack_params.skip_rows, fp.seed, origin);
++        height, x, y, format, type, pack_params.alignment,
++        pack_params.row_length, pack_params.skip_pixels, pack_params.skip_rows,
++        fp.seed, origin);
 +  }
  }
  
  void WebGLRenderingContextBase::RenderbufferStorageImpl(
 diff --git a/third_party/blink/renderer/platform/loader/fetch/url_loader/dedicated_or_shared_worker_global_scope_context_impl.cc b/third_party/blink/renderer/platform/loader/fetch/url_loader/dedicated_or_shared_worker_global_scope_context_impl.cc
-index 96e26be..c7ec364 100644
+index 96e26be679..c7ec3649de 100644
 --- a/third_party/blink/renderer/platform/loader/fetch/url_loader/dedicated_or_shared_worker_global_scope_context_impl.cc
 +++ b/third_party/blink/renderer/platform/loader/fetch/url_loader/dedicated_or_shared_worker_global_scope_context_impl.cc
 @@ -3,6 +3,7 @@
