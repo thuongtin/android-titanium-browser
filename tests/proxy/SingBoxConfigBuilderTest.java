@@ -558,10 +558,40 @@ public final class SingBoxConfigBuilderTest {
             check(SingBoxCoreManager.getLastError() != null
                             && SingBoxCoreManager.getLastError().contains("unavailable"),
                     "lastError reports unavailable ABI");
+            checkEq(
+                    null,
+                    SingBoxCoreManager.syncAndResolveProxyServerForProfile("Profile 1", sbCfg, map),
+                    "unsupported ABI resolves null proxy target");
         } finally {
             libbox.Libbox.resetForTest();
         }
         check(SingBoxCoreManager.isCoreAvailable(), "isCoreAvailable restored after mock reset");
+    }
+
+    private static void testStartFailureRemainsFailClosed() {
+        libbox.Libbox.resetForTest();
+        try {
+            BrowserProfileProxyConfig sbCfg =
+                    BrowserProfileProxyConfig.singBox("hy2://pw@127.0.0.1/");
+            Map<String, BrowserProfileProxyConfig> map = new LinkedHashMap<>();
+            map.put("Profile 1", sbCfg);
+
+            // Simulate port-in-use / runtime core startup failure on a supported ABI.
+            libbox.Libbox.sFailStartKeepRunning = true;
+            String proxyTarget =
+                    SingBoxCoreManager.syncAndResolveProxyServerForProfile("Profile 1", sbCfg, map);
+            check(
+                    proxyTarget != null && proxyTarget.startsWith("socks5://127.0.0.1:"),
+                    "R11 #1 P1: core start failure must stay fail-closed on loopback port, never DIRECT");
+            check(!SingBoxCoreManager.isCoreRunning(), "core is stopped after start failure");
+            check(
+                    SingBoxCoreManager.getLastError() != null
+                            && !SingBoxCoreManager.getLastError().isEmpty(),
+                    "lastError surfaces start failure reason for UI");
+        } finally {
+            libbox.Libbox.resetForTest();
+            SingBoxCoreManager.syncAllProfiles(new LinkedHashMap<>());
+        }
     }
 
     public static void main(String[] args) {
@@ -569,6 +599,7 @@ public final class SingBoxConfigBuilderTest {
         testPortAllocationAndMultiProfileCoreConfig();
         testCoreManagerFaultIsolation();
         testUnsupportedAbiFailsClosed();
+        testStartFailureRemainsFailClosed();
         System.out.println("ALL_SINGBOX_JVM_TESTS_PASSED (" + sPassed + " assertions)");
     }
 }

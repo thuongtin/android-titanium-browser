@@ -1,4 +1,4 @@
-From cdaa5003a986ac51a3e18da747050ad5c359bf71 Mon Sep 17 00:00:00 2001
+From 7978b7e4fea5e38eb64afe7510fb167b5ccadd65 Mon Sep 17 00:00:00 2001
 From: Titanium Dev <dev@titanium.local>
 Date: Sun, 20 Dec 2026 20:30:25 +0700
 Subject: [PATCH 19/19] Add sing-box UI mode, core status kill-switch toggle, and
@@ -7,10 +7,10 @@ Subject: [PATCH 19/19] Add sing-box UI mode, core status kill-switch toggle, and
 ---
  .../layout/browser_profile_proxy_dialog.xml   |  92 +++++++++-
  .../profiles/BrowserProfileManagerSheet.java  |  23 ++-
- .../profiles/BrowserProfileProxyDialog.java   | 166 ++++++++++++++++--
+ .../profiles/BrowserProfileProxyDialog.java   | 173 ++++++++++++++++--
  .../strings/android_chrome_strings.grd        |  24 +++
  .../android_chrome_strings_vi.xtb             |   8 +
- 5 files changed, 289 insertions(+), 24 deletions(-)
+ 5 files changed, 296 insertions(+), 24 deletions(-)
 
 diff --git a/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml b/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
 index b35f857e13..000478e0d0 100644
@@ -189,7 +189,7 @@ index 014cf557ba..f44aaf6fd4 100644
                                                      mContext,
                                                      savedConfig.isEnabled()
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
-index 7cda460b0e..558db2df7a 100644
+index 7cda460b0e..0588a3aac5 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
 @@ -23,7 +23,7 @@ import com.google.android.material.textfield.TextInputLayout;
@@ -225,7 +225,7 @@ index 7cda460b0e..558db2df7a 100644
          MaterialButton testButton = content.findViewById(R.id.profile_proxy_test_button);
          TextView testStatus = content.findViewById(R.id.profile_proxy_test_status);
  
-@@ -60,17 +70,55 @@ public final class BrowserProfileProxyDialog {
+@@ -60,17 +70,62 @@ public final class BrowserProfileProxyDialog {
              modeGroup.check(R.id.profile_proxy_mode_socks5);
          } else if (current.type == BrowserProfileProxyConfig.TYPE_HTTP) {
              modeGroup.check(R.id.profile_proxy_mode_http);
@@ -269,11 +269,18 @@ index 7cda460b0e..558db2df7a 100644
 +                                        ver));
 +                        toggleCoreButton.setText(R.string.browser_profile_proxy_singbox_stop_core);
 +                    } else {
-+                        coreStatusView.setTextColor(Color.parseColor("#D97706"));
-+                        coreStatusView.setText(
++                        String lastErr = SingBoxCoreManager.getLastError();
++                        boolean hasErr =
++                                !SingBoxCoreManager.isManuallyStopped()
++                                        && lastErr != null
++                                        && !lastErr.isEmpty();
++                        coreStatusView.setTextColor(
++                                Color.parseColor(hasErr ? "#E11D48" : "#D97706"));
++                        String baseText =
 +                                context.getString(
 +                                        R.string.browser_profile_proxy_singbox_status_stopped,
-+                                        ver));
++                                        ver);
++                        coreStatusView.setText(hasErr ? baseText + " · " + lastErr : baseText);
 +                        toggleCoreButton.setText(R.string.browser_profile_proxy_singbox_start_core);
 +                    }
 +                };
@@ -282,7 +289,7 @@ index 7cda460b0e..558db2df7a 100644
          AlertDialog dialog =
                  new AlertDialog.Builder(context)
                          .setTitle(R.string.browser_profile_proxy_dialog_title)
-@@ -86,17 +134,56 @@ public final class BrowserProfileProxyDialog {
+@@ -86,17 +141,56 @@ public final class BrowserProfileProxyDialog {
                      Runnable validate =
                              () -> {
                                  int mode = getSelectedType(modeGroup);
@@ -342,7 +349,7 @@ index 7cda460b0e..558db2df7a 100644
                                  String host = readText(hostInput);
                                  String portRaw = readText(portInput);
                                  boolean hostOk = BrowserProfileProxyConfig.isValidHost(host);
-@@ -140,17 +227,33 @@ public final class BrowserProfileProxyDialog {
+@@ -140,17 +234,33 @@ public final class BrowserProfileProxyDialog {
                      portInput.addTextChangedListener(watcher);
                      userInput.addTextChangedListener(watcher);
                      passInput.addTextChangedListener(watcher);
@@ -377,7 +384,7 @@ index 7cda460b0e..558db2df7a 100644
                                  if (!candidate.isEnabled()) {
                                      validate.run();
                                      return;
-@@ -162,25 +265,37 @@ public final class BrowserProfileProxyDialog {
+@@ -162,25 +272,37 @@ public final class BrowserProfileProxyDialog {
                                          new Thread(
                                                  () -> {
                                                      LocalSocks5AuthBridge.TestResult res =
@@ -423,7 +430,7 @@ index 7cda460b0e..558db2df7a 100644
                                                                                      res.errorDetail));
                                                                  }
                                                              });
-@@ -194,11 +309,25 @@ public final class BrowserProfileProxyDialog {
+@@ -194,11 +316,25 @@ public final class BrowserProfileProxyDialog {
                              v -> {
                                  BrowserProfileProxyConfig candidate =
                                          buildCandidate(
@@ -450,7 +457,7 @@ index 7cda460b0e..558db2df7a 100644
                                  dialog.dismiss();
                                  listener.onSaved(candidate);
                              });
-@@ -213,6 +342,7 @@ public final class BrowserProfileProxyDialog {
+@@ -213,6 +349,7 @@ public final class BrowserProfileProxyDialog {
          int id = modeGroup.getCheckedRadioButtonId();
          if (id == R.id.profile_proxy_mode_socks5) return BrowserProfileProxyConfig.TYPE_SOCKS5;
          if (id == R.id.profile_proxy_mode_http) return BrowserProfileProxyConfig.TYPE_HTTP;
@@ -458,7 +465,7 @@ index 7cda460b0e..558db2df7a 100644
          return BrowserProfileProxyConfig.TYPE_DIRECT;
      }
  
-@@ -226,11 +356,15 @@ public final class BrowserProfileProxyDialog {
+@@ -226,11 +363,15 @@ public final class BrowserProfileProxyDialog {
              TextInputEditText hostInput,
              TextInputEditText portInput,
              TextInputEditText userInput,

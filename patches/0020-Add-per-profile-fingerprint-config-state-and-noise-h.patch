@@ -1,4 +1,4 @@
-From 1463a6d7d60f8c1da5659ca92843d6b286cef2c3 Mon Sep 17 00:00:00 2001
+From 298df5e6611abeac8fc6f930510fbcaa778e7122 Mon Sep 17 00:00:00 2001
 From: Titanium Builder <builder@titanium.local>
 Date: Sun, 20 Dec 2026 21:45:00 +0700
 Subject: [PATCH 20/24] Add per-profile fingerprint config state and deterministic
@@ -6,14 +6,14 @@ Subject: [PATCH 20/24] Add per-profile fingerprint config state and deterministi
 
 ---
  third_party/blink/common/BUILD.gn             |   1 +
- .../profile_fingerprint_state.cc              | 456 ++++++++++++++++++
+ .../profile_fingerprint_state.cc              | 474 ++++++++++++++++++
  .../renderer_preferences_mojom_traits.cc      |  21 +
  third_party/blink/public/common/BUILD.gn      |   1 +
  .../profile_fingerprint_state.h               | 120 +++++
  .../renderer_preferences.h                    |  12 +
  .../renderer_preferences_mojom_traits.h       |  45 ++
  .../public/mojom/renderer_preferences.mojom   |  12 +
- 8 files changed, 668 insertions(+)
+ 8 files changed, 686 insertions(+)
  create mode 100644 third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
  create mode 100644 third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
 
@@ -31,10 +31,10 @@ index 1ee8ee081a..cf7739def1 100644
      "scheduler/web_scheduler_tracked_feature.cc",
 diff --git a/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
 new file mode 100644
-index 0000000000..5980e03558
+index 0000000000..3600b573f9
 --- /dev/null
 +++ b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,474 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -56,6 +56,9 @@ index 0000000000..5980e03558
 +constexpr uint32_t kGlRgb = 0x1907;
 +constexpr uint32_t kGlRgba = 0x1908;
 +constexpr uint32_t kGlUnsignedByte = 0x1401;
++constexpr uint32_t kGlFloat = 0x1406;
++constexpr uint32_t kGlHalfFloat = 0x140B;
++constexpr uint32_t kGlHalfFloatOes = 0x8D61;
 +
 +inline uint64_t SplitMix64(uint64_t x) {
 +  x += 0x9e3779b97f4a7c15ULL;
@@ -415,52 +418,67 @@ index 0000000000..5980e03558
 +                               std::string_view profile_seed,
 +                               std::string_view origin) {
 +  if (profile_seed.empty() || width <= 0 || height <= 0 ||
-+      type != kGlUnsignedByte || pack_skip_pixels < 0 || pack_skip_rows < 0) {
++      pack_skip_pixels < 0 || pack_skip_rows < 0) {
 +    return;
 +  }
-+  const size_t bpp = (format == kGlRgba) ? 4u : (format == kGlRgb ? 3u : 0u);
-+  if (bpp == 0u) {
-+    return;
-+  }
++  const size_t channels = (format == kGlRgba) ? 4u : (format == kGlRgb ? 3u : 0u);
++  const size_t elem_size =
++      (type == kGlUnsignedByte)
++          ? 1u
++          : ((type == kGlHalfFloat || type == kGlHalfFloatOes)
++                 ? 2u
++                 : (type == kGlFloat ? 4u : 0u));
++  const size_t bpp = channels * elem_size;
++  if (bpp == 0u) return;
 +  const size_t align =
 +      (pack_alignment == 1 || pack_alignment == 2 || pack_alignment == 4 ||
-+       pack_alignment == 8)
-+          ? static_cast<size_t>(pack_alignment)
-+          : 4u;
++       pack_alignment == 8) ? static_cast<size_t>(pack_alignment) : 4u;
 +  const size_t pixels_per_row =
 +      (pack_row_length > 0) ? static_cast<size_t>(pack_row_length)
 +                            : static_cast<size_t>(width);
-+  const size_t unaligned_row_bytes = pixels_per_row * bpp;
 +  const size_t row_stride =
-+      ((unaligned_row_bytes + align - 1u) / align) * align;
-+  const size_t start_offset =
-+      static_cast<size_t>(pack_skip_rows) * row_stride +
-+      static_cast<size_t>(pack_skip_pixels) * bpp;
++      ((pixels_per_row * bpp + align - 1u) / align) * align;
++  const size_t start_offset = static_cast<size_t>(pack_skip_rows) * row_stride +
++                              static_cast<size_t>(pack_skip_pixels) * bpp;
 +  const size_t last_row_end =
 +      start_offset + static_cast<size_t>(height - 1) * row_stride +
 +      static_cast<size_t>(width) * bpp;
-+  if (last_row_end > data.size()) {
-+    return;
-+  }
++  if (last_row_end > data.size()) return;
 +  const uint64_t base_seed = DeriveNoiseSeed(profile_seed, origin, "webgl");
 +  for (int y = 0; y < height; ++y) {
 +    const size_t row_base = start_offset + static_cast<size_t>(y) * row_stride;
-+    const uint64_t cy =
-+        static_cast<uint64_t>(static_cast<int64_t>(y) + origin_y);
++    const uint64_t cy = static_cast<uint64_t>(static_cast<int64_t>(y) + origin_y);
 +    for (int x = 0; x < width; ++x) {
 +      const size_t off = row_base + static_cast<size_t>(x) * bpp;
-+      if (bpp == 4u && data[off + 3] == 0) {
-+        continue;
-+      }
-+      const uint64_t cx =
-+          static_cast<uint64_t>(static_cast<int64_t>(x) + origin_x);
++      const uint64_t cx = static_cast<uint64_t>(static_cast<int64_t>(x) + origin_x);
 +      const uint64_t h = MixCoord(base_seed, cx, cy);
-+      if ((h & 7ULL) != 0ULL) {
-+        continue;
-+      }
++      if ((h & 7ULL) != 0ULL) continue;
 +      const size_t ch = static_cast<size_t>((h >> 3) % 3ULL);
 +      const int delta = ((h >> 5) & 1ULL) ? 1 : -1;
-+      data[off + ch] = PerturbChannel(data[off + ch], delta, 255);
++      if (elem_size == 1u) {
++        if (channels == 4u && data[off + 3u] == 0u) continue;
++        data[off + ch] = PerturbChannel(data[off + ch], delta, 255);
++      } else if (elem_size == 2u) {
++        if (channels == 4u) {
++          uint16_t a = 0;
++          std::memcpy(&a, data.subspan(off + 6u, 2u).data(), 2u);
++          if ((a & 0x7fffu) == 0u || (a & 0x7c00u) == 0x7c00u) continue;
++        }
++        uint16_t v = 0;
++        std::memcpy(&v, data.subspan(off + ch * 2u, 2u).data(), 2u);
++        v = PerturbHalfChannel(v, delta);
++        std::memcpy(data.subspan(off + ch * 2u, 2u).data(), &v, 2u);
++      } else {
++        if (channels == 4u) {
++          float a = 0.0f;
++          std::memcpy(&a, data.subspan(off + 12u, 4u).data(), 4u);
++          if (!std::isfinite(a) || a == 0.0f) continue;
++        }
++        float v = 0.0f;
++        std::memcpy(&v, data.subspan(off + ch * 4u, 4u).data(), 4u);
++        v = PerturbFloatChannel(v, delta);
++        std::memcpy(data.subspan(off + ch * 4u, 4u).data(), &v, 4u);
++      }
 +    }
 +  }
 +}

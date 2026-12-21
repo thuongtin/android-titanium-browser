@@ -1,4 +1,4 @@
-From 56acefdca12ee16a03c7e554255e7bdd9eb5b73b Mon Sep 17 00:00:00 2001
+From c018ce6fca4a9e936c78762c5f8e528c290c85e4 Mon Sep 17 00:00:00 2001
 From: Titanium <titanium@local>
 Date: Sun, 20 Dec 2026 15:13:47 -0800
 Subject: [PATCH 22/24] Apply Blink page/worker timezone, locale, hardware, screen,
@@ -16,10 +16,10 @@ Subject: [PATCH 22/24] Apply Blink page/worker timezone, locale, hardware, scree
  .../canvas2d/base_rendering_context_2d.cc     |  27 ++++
  .../web_service_worker_fetch_context_impl.cc  |   7 +-
  .../modules/webaudio/offline_audio_context.cc |  20 +++
- .../webgl/webgl2_rendering_context_base.cc    |  66 +++++++++
+ .../webgl/webgl2_rendering_context_base.cc    |  72 ++++++++++
  .../webgl/webgl_rendering_context_base.cc     |  24 ++++
  ...shared_worker_global_scope_context_impl.cc |   7 +-
- 14 files changed, 379 insertions(+), 11 deletions(-)
+ 14 files changed, 385 insertions(+), 11 deletions(-)
 
 diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc b/third_party/blink/renderer/core/execution_context/navigator_base.cc
 index 83f427c5ec..8bdcc44b8c 100644
@@ -577,7 +577,7 @@ index 3200c4522c..74e0ac667b 100644
    // can enqueue more chunks without starting a duplicate render.
    resolver->Resolve(rendered_buffer.Get());
 diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
-index e1a2649107..b77913ac67 100644
+index e1a2649107..fedf4757c0 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 @@ -12,7 +12,12 @@
@@ -593,7 +593,7 @@ index e1a2649107..b77913ac67 100644
  #include "third_party/blink/public/platform/web_graphics_context_3d_provider.h"
  #include "third_party/blink/renderer/bindings/modules/v8/webgl_any.h"
  #include "third_party/blink/renderer/core/dom/document.h"
-@@ -927,6 +932,67 @@ void WebGL2RenderingContextBase::readPixels(GLint x,
+@@ -927,6 +932,73 @@ void WebGL2RenderingContextBase::readPixels(GLint x,
      ContextGL()->ReadPixels(x, y, width, height, format, type,
                              reinterpret_cast<void*>(offset));
    }
@@ -601,12 +601,18 @@ index e1a2649107..b77913ac67 100644
 +  // Perturb PBO-backed readback in-place (preserving offset, PACK_ROW_LENGTH,
 +  // PACK_ALIGNMENT, PACK_SKIP_PIXELS, PACK_SKIP_ROWS, and all untouched bytes)
 +  // so getBufferSubData()/copyBufferSubData() match direct readPixels().
++  const size_t fp_elem_size =
++      (type == GL_UNSIGNED_BYTE)
++          ? 1u
++          : ((type == GL_HALF_FLOAT || type == GL_HALF_FLOAT_OES)
++                 ? 2u
++                 : (type == GL_FLOAT ? 4u : 0u));
 +  if (auto fp = ProfileFingerprintState::Get().Snapshot();
 +      fp.enabled && !fp.seed.empty() && width > 0 && height > 0 &&
-+      type == GL_UNSIGNED_BYTE && (format == GL_RGBA || format == GL_RGB)) {
++      fp_elem_size > 0u && (format == GL_RGBA || format == GL_RGB)) {
 +    const WebGLImageConversion::PixelStoreParams pack_params =
 +        GetPackPixelStoreParams();
-+    const size_t bpp = (format == GL_RGBA) ? 4u : 3u;
++    const size_t bpp = ((format == GL_RGBA) ? 4u : 3u) * fp_elem_size;
 +    const size_t align =
 +        (pack_params.alignment == 1 || pack_params.alignment == 2 ||
 +         pack_params.alignment == 4 || pack_params.alignment == 8)

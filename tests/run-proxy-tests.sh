@@ -116,6 +116,7 @@ assert "IsProxyEnabled(" in p13 and "SaveUserPreloadingPrefIfUnset(" in p13, "R2
 
 p18 = (repo / "patches/0018-Add-single-core-SingBoxCoreManager-and-per-profile-l.patch").read_text()
 assert "isCoreAvailable()" in p18 and "CORE_UNAVAILABLE_ERROR" in p18, "R10 #2: libbox ABI availability check missing in 0018"
+assert "syncAndResolveProxyServerForProfile(" in p18 and "if (!synced" not in p18, "R11 #1 P1: saved sing-box profile must stay fail-closed on core start failure in 0018"
 p19 = (repo / "patches/0019-Add-sing-box-UI-mode-core-status-kill-switch-toggle-.patch").read_text()
 assert "singBoxRadio.setVisibility(View.GONE)" in p19 and "SingBoxCoreManager.isCoreAvailable()" in p19, "R10 #2: sing-box UI ABI guard missing in 0019"
 
@@ -124,11 +125,13 @@ assert "pack_alignment" in p20 and "pack_row_length" in p20 and "pack_skip_pixel
 assert "SetRendererPreferencesObserver" in p20, "R2 #3: renderer prefs observer missing in 0020"
 assert "int origin_x," in p20 and "int origin_y," in p20 and "static_cast<int64_t>(x) + origin_x" in p20, "R9 #1: WebGL noise must anchor to framebuffer (origin_x, origin_y) in 0020"
 assert "ApplyCanvasRgbaF16Noise" in p20 and "ApplyCanvasRgbaF32Noise" in p20, "R10 #1: floating-point canvas noise helpers missing in 0020"
+assert "kGlFloat" in p20 and "kGlHalfFloat" in p20 and "kGlHalfFloatOes" in p20, "R11 #2: WebGL float/half-float readPixels support missing in 0020"
 
 p21 = (repo / "patches/0021-Wire-per-profile-fingerprint-registry-UA-CH-and-pref.patch").read_text()
 assert "ClearPref(language::prefs::kAcceptLanguages)" not in p21, "R1 #2 regression"
 assert "std::move(auth_required_callback)" not in p21, "R2 #1: stale auth_required_callback hunk in 0021"
 assert "render_process_host_impl.cc" not in p21, "R7 #1: must not bake preset UA/metadata into renderer process default"
+assert "BrowserContext* browser_context = nullptr" in p21 and "data, frame_tree_node, context);" in p21 and "ftn_for_devtools_override, context);" in p21, "R11 #4: prefetch Client Hints BrowserContext forwarding missing in 0021"
 
 p22 = (repo / "patches/0022-Apply-Blink-timezone-hardware-screen-canvas-webgl-an.patch").read_text()
 assert "host_locale" in p22 and "icu::Locale::setDefault(*locale_state->host_locale" in p22, "R1 #3 regression"
@@ -139,6 +142,10 @@ assert "GetPackPixelStoreParams()" in p22, "R2 #5: WebGL pack store params not p
 assert "LocaleConfigurationChangeNotification()" in p22 and "NotifyLocaleChangeOnMainThread" in p22 and "NotifyLocaleChangeOnWorkerThread" in p22, "R5 #2: V8 locale cache invalidation missing in 0022"
 assert "offscreen_canvas.cc" in p22 and "ApplyCanvasRgbaNoise" in p22, "R6 #4: OffscreenCanvas::convertToBlob noise missing in 0022"
 assert "kRGBA_F16_SkColorType" in p22 and "kRGBA_F32_SkColorType" in p22, "R10 #1: floating-point ImageData hooks missing in 0022"
+assert "fp_elem_size" in p22 and "GL_FLOAT" in p22 and "GL_HALF_FLOAT" in p22, "R11 #2: WebGL2 PBO float/half-float support missing in 0022"
+
+ext01 = (repo / "extensions/patches/0001-Prevent-download-loss-when-external-manager-is-uncon.patch").read_text()
+assert "retireFallbackToken(token);" in ext01 and "enqueueFallbackToken(url)" in ext01, "R11 #3: idempotent fallback token retirement missing in extensions/patches/0001"
 assert "webgl2_rendering_context_base.cc" in p22 and "GetBufferSubDataCHROMIUM" in p22 and "BufferSubData" in p22, "R7 #2: WebGL2 PBO readPixels noise missing in 0022"
 assert p22.count("height, x, y, format,") == 2, "R9 #1: both WebGL1/2 readPixels call sites must forward (x, y) in 0022"
 audio_section = p22[p22.index("offline_audio_context.cc"):]
@@ -402,14 +409,178 @@ int main() {
   uint16_t hdr = float_to_half(2.5f);
   assert(perturb_half(hdr, 1) != hdr && (perturb_half(hdr, 1) & 0x7c00u) != 0x7c00u);
 
-  std::cout << "PASS: WebGL2 PACK_*, PBO offset, tiled parity & Canvas F16/F32 noise unit test (tiles_perturbed="
-            << tiles_perturbed << "/" << (kW * kH) << ")" << std::endl;
+  // Case 7 (Codex R11 #2): WebGL GL_FLOAT (RGBA32F) full-frame 16x16 vs 256 1x1 tiles
+  // vs PBO sub-rect with PACK_ROW_LENGTH=10, PACK_ALIGNMENT=4, PACK_SKIP_PIXELS=2, PACK_SKIP_ROWS=1
+  // & NaN/Inf/alpha=0 preservation.
+  auto apply_webgl_f32 = [&](uint8_t* data, size_t len, int w, int h, int ox, int oy,
+                             int align_in, int row_len, int skip_x, int skip_y) {
+    size_t bpp = 16u;
+    size_t align = (align_in == 1 || align_in == 2 || align_in == 4 || align_in == 8) ? size_t(align_in) : 4u;
+    size_t ppr = row_len > 0 ? size_t(row_len) : size_t(w);
+    size_t stride = ((ppr * bpp + align - 1u) / align) * align;
+    size_t start = size_t(skip_y) * stride + size_t(skip_x) * bpp;
+    if (start + size_t(h - 1) * stride + size_t(w) * bpp > len) return;
+    for (int y = 0; y < h; ++y) {
+      uint64_t cy = uint64_t(int64_t(y) + oy);
+      for (int x = 0; x < w; ++x) {
+        size_t off = start + size_t(y) * stride + size_t(x) * bpp;
+        uint64_t cx = uint64_t(int64_t(x) + ox);
+        uint64_t hv = MixCoord(seed, cx, cy);
+        if ((hv & 7ULL) != 0ULL) continue;
+        float alpha = 0.0f; std::memcpy(&alpha, data + off + 12, 4);
+        if (!(alpha == alpha) || alpha == 0.0f || alpha > 1e38f || alpha < -1e38f) continue;
+        size_t ch = size_t((hv >> 3) % 3ULL);
+        int delta = ((hv >> 5) & 1ULL) ? 1 : -1;
+        float v = 0.0f; std::memcpy(&v, data + off + ch * 4, 4);
+        if (!(v == v) || v > 1e38f || v < -1e38f) continue;
+        constexpr float kStep = 1.0f / 512.0f;
+        float nv = v + float(delta) * kStep;
+        if (nv < 0.0f) nv = kStep; else if (nv > 1.0f) nv = 1.0f - kStep;
+        std::memcpy(data + off + ch * 4, &nv, 4);
+      }
+    }
+  };
+  std::vector<float> fsrc(kW * kH * 4);
+  for (int i = 0; i < kW * kH; ++i) {
+    fsrc[i * 4 + 0] = 0.25f; fsrc[i * 4 + 1] = 0.50f; fsrc[i * 4 + 2] = 0.75f; fsrc[i * 4 + 3] = 1.0f;
+  }
+  fsrc[0] = 0.0f / 0.0f;  // NaN in pixel 0
+  fsrc[4 * 4 + 3] = 0.0f; // alpha==0 pixel
+  std::vector<float> ffull = fsrc;
+  apply_webgl_f32(reinterpret_cast<uint8_t*>(ffull.data()), ffull.size() * 4, kW, kH, 0, 0, 4, 0, 0, 0);
+  assert(ffull[0] != ffull[0] && "NaN preserved in WebGL FLOAT readback");
+  assert(ffull[4 * 4 + 0] == 0.25f && ffull[4 * 4 + 3] == 0.0f && "alpha==0 skipped in WebGL FLOAT");
+  int f32_tiles_perturbed = 0;
+  for (int y = 0; y < kH; ++y) {
+    for (int x = 0; x < kW; ++x) {
+      float tile[4];
+      std::memcpy(tile, &fsrc[(y * kW + x) * 4], 16);
+      apply_webgl_f32(reinterpret_cast<uint8_t*>(tile), 16, 1, 1, x, y, 4, 0, 0, 0);
+      if (std::memcmp(tile, &fsrc[(y * kW + x) * 4], 16) != 0) f32_tiles_perturbed++;
+      assert(std::memcmp(tile, &ffull[(y * kW + x) * 4], 16) == 0 && "WebGL FLOAT 1x1 tile diverged from full-frame!");
+    }
+  }
+  assert(f32_tiles_perturbed > 0);
+  // PBO sub-rect (3,5,7,6) with offset=32, PACK_ROW_LENGTH=10, PACK_SKIP_PIXELS=2, PACK_SKIP_ROWS=1
+  const size_t fpbo_off = 32, fstride = 10 * 16, fstart = 1 * fstride + 2 * 16, fspan = 5 * fstride + 7 * 16;
+  std::vector<uint8_t> fpbo(fpbo_off + 8 * fstride + 16, 0xCC);
+  for (int y = 0; y < 6; ++y) {
+    std::memcpy(fpbo.data() + fpbo_off + fstart + size_t(y) * fstride,
+                &fsrc[((y + 5) * kW + 3) * 4], 7 * 16);
+  }
+  apply_webgl_f32(fpbo.data() + fpbo_off + fstart, fspan, 7, 6, 3, 5, 4, 10, 0, 0);
+  for (int y = 0; y < 6; ++y) {
+    assert(std::memcmp(fpbo.data() + fpbo_off + fstart + size_t(y) * fstride,
+                       &ffull[((y + 5) * kW + 3) * 4], 7 * 16) == 0 &&
+           "WebGL FLOAT PBO sub-rect diverged from full-frame!");
+  }
+  for (size_t i = 0; i < fpbo_off; ++i) assert(fpbo[i] == 0xCC);
+
+  std::cout << "PASS: WebGL2 PACK_*, PBO offset, FLOAT/F16 tiled parity & Canvas F16/F32 noise unit test (u8_tiles="
+            << tiles_perturbed << "/256, f32_tiles=" << f32_tiles_perturbed << "/256)" << std::endl;
   return 0;
 }
 CPP
 clang++ -std=c++20 -Wall -Wextra -Werror "$TMP_CPP/webgl_pack_test.cc" -o "$TMP_CPP/webgl_pack_test"
 "$TMP_CPP/webgl_pack_test"
 rm -rf "$TMP_CPP"
+
+echo "=== 2d. Extension fallback token retirement test (Codex R11 #3) ==="
+node - "$REPO_ROOT/extensions/patches/0001-Prevent-download-loss-when-external-manager-is-uncon.patch" <<'NODE'
+const fs = require("fs");
+const assert = require("assert");
+const patchText = fs.readFileSync(process.argv[2], "utf8");
+assert(patchText.includes("retireFallbackToken(token);"));
+
+// Mirror exact patched src/background.js fallback state machine & race order tests
+function createHarness() {
+  const handledIds = new Set();
+  const fallbackTokens = new Map();
+  function enqueueFallbackToken(url) {
+    const token = { url, consumed: false };
+    let queue = fallbackTokens.get(url);
+    if (!queue) { queue = []; fallbackTokens.set(url, queue); }
+    queue.push(token);
+    return token;
+  }
+  function retireFallbackToken(token) {
+    if (!token || token.consumed) return false;
+    token.consumed = true;
+    const queue = fallbackTokens.get(token.url);
+    if (!queue) return true;
+    const idx = queue.indexOf(token);
+    if (idx >= 0) queue.splice(idx, 1);
+    if (queue.length === 0) fallbackTokens.delete(token.url);
+    return true;
+  }
+  function consumeFallbackUrl(...urls) {
+    for (const url of urls) {
+      if (!url) continue;
+      const queue = fallbackTokens.get(url);
+      if (!queue || queue.length === 0) continue;
+      const token = queue.shift();
+      if (queue.length === 0) fallbackTokens.delete(url);
+      if (token && !token.consumed) { token.consumed = true; return true; }
+    }
+    return false;
+  }
+  function shouldRedirect(item, settings) {
+    if (!settings.enabled) return "disabled in settings";
+    if (!settings.packageName || !settings.packageName.trim()) return "no download manager package configured";
+    if (handledIds.has(item.id)) return "already handled";
+    const url = item.finalUrl || item.url;
+    if (consumeFallbackUrl(url, item.url)) {
+      handledIds.add(item.id);
+      return "browser fallback download";
+    }
+    return null;
+  }
+  return { handledIds, fallbackTokens, enqueueFallbackToken, retireFallbackToken, shouldRedirect };
+}
+
+const settings = { enabled: true, packageName: "com.dv.adm" };
+const sameUrl = "https://example.com/archive.zip";
+
+// Scenario 1 (Order B: chrome.downloads.download resolves BEFORE onCreated finishes getSettings):
+// Repeat x2 on the same URL — each independent subsequent download MUST still redirect (return null)!
+{
+  const h = createHarness();
+  for (let round = 1; round <= 2; round++) {
+    const token = h.enqueueFallbackToken(sameUrl);
+    const fbId = 100 + round;
+    // download() resolves first:
+    h.handledIds.add(fbId);
+    h.retireFallbackToken(token);
+    // onCreated resumes afterwards:
+    assert.strictEqual(h.shouldRedirect({ id: fbId, url: sameUrl }, settings), "already handled");
+    assert.strictEqual(h.fallbackTokens.size, 0, `round ${round}: stale token leaked!`);
+    // Subsequent independent download of the SAME URL MUST redirect (null = redirect to ADM):
+    assert.strictEqual(h.shouldRedirect({ id: 200 + round, url: sameUrl }, settings), null);
+  }
+}
+
+// Scenario 2 (Order A: onCreated consumes token BEFORE chrome.downloads.download resolves):
+{
+  const h = createHarness();
+  const t1 = h.enqueueFallbackToken(sameUrl);
+  const t2 = h.enqueueFallbackToken(sameUrl);
+  // onCreated for #1 runs first:
+  assert.strictEqual(h.shouldRedirect({ id: 301, url: sameUrl }, settings), "browser fallback download");
+  // download #1 resolves afterwards -> must NOT consume t2!
+  h.handledIds.add(301);
+  h.retireFallbackToken(t1);
+  assert.strictEqual(h.fallbackTokens.get(sameUrl).length, 1, "t2 must remain intact");
+  // download #2 resolves before onCreated -> retires t2 cleanly:
+  h.handledIds.add(302);
+  h.retireFallbackToken(t2);
+  assert.strictEqual(h.shouldRedirect({ id: 302, url: sameUrl }, settings), "already handled");
+  assert.strictEqual(h.fallbackTokens.size, 0);
+  // Independent download #3 of SAME URL redirects!
+  assert.strictEqual(h.shouldRedirect({ id: 303, url: sameUrl }, settings), null);
+}
+
+console.log("PASS: Extension fallback token retirement test (Order A, Order B x2, concurrent same-URL)");
+NODE
 
 echo "=== 3. JVM unit tests extracted directly from patches/0011, 0012, 0017, 0018, 0023 ==="
 TMP_DIR="$(mktemp -d)"

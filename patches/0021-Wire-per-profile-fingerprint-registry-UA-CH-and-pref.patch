@@ -1,11 +1,32 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From a5a652ee854c0a677eb6bd3cf7ef79f98d564d86 Mon Sep 17 00:00:00 2001
 From: Titanium Builder <builder@titanium.local>
 Date: Sun, 20 Dec 2026 21:45:00 +0700
-Subject: [PATCH] Wire per-profile fingerprint registry, UA/Client Hints, Accept-Language, and PrefWatcher
+Subject: [PATCH 21/24] Wire per-profile fingerprint registry, UA/Client Hints,
+ Accept-Language, and PrefWatcher
 
 ---
+ .../browser/chrome_content_browser_client.cc  |  31 ++++++
+ .../browser/chrome_content_browser_client.h   |   4 +
+ .../net/profile_network_context_service.cc    |   9 ++
+ .../net/profile_network_context_service.h     |   7 +-
+ chrome/browser/profiles/BUILD.gn              |   2 +
+ .../profiles/profile_fingerprint_registry.cc  | 103 ++++++++++++++++++
+ .../profiles/profile_fingerprint_registry.h   |  69 ++++++++++++
+ .../profiles/profile_manager_android.cc       |  74 +++++++++++++
+ chrome/browser/renderer_preferences_util.cc   |  34 ++++++
+ content/browser/client_hints/client_hints.cc  |  29 ++++-
+ .../renderer_host/navigation_request.cc       |  13 ++-
+ .../service_worker/service_worker_version.cc  |  11 +-
+ .../browser/worker_host/shared_worker_host.cc |   6 +-
+ .../public/browser/content_browser_client.cc  |  11 ++
+ .../public/browser/content_browser_client.h   |   6 +
+ content/renderer/render_frame_impl.cc         |  16 ++-
+ 16 files changed, 403 insertions(+), 22 deletions(-)
+ create mode 100644 chrome/browser/profiles/profile_fingerprint_registry.cc
+ create mode 100644 chrome/browser/profiles/profile_fingerprint_registry.h
+
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 5bdf6dd..10ae67a 100644
+index 5bdf6dd793..10ae67a087 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
 @@ -173,6 +173,7 @@
@@ -54,7 +75,7 @@ index 5bdf6dd..10ae67a 100644
    // This icon is available on Android, but adds 19KiB to the APK. Since it
    // isn't used on Android we exclude it to avoid bloat.
 diff --git a/chrome/browser/chrome_content_browser_client.h b/chrome/browser/chrome_content_browser_client.h
-index d5c5ea5..0f63f21 100644
+index d5c5ea55f1..0f63f211b2 100644
 --- a/chrome/browser/chrome_content_browser_client.h
 +++ b/chrome/browser/chrome_content_browser_client.h
 @@ -898,6 +898,10 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
@@ -69,7 +90,7 @@ index d5c5ea5..0f63f21 100644
    std::optional<gfx::ImageSkia> GetProductLogo() override;
  
 diff --git a/chrome/browser/net/profile_network_context_service.cc b/chrome/browser/net/profile_network_context_service.cc
-index 00af603..090e0a9 100644
+index 00af603d20..090e0a9894 100644
 --- a/chrome/browser/net/profile_network_context_service.cc
 +++ b/chrome/browser/net/profile_network_context_service.cc
 @@ -40,6 +40,7 @@
@@ -96,7 +117,7 @@ index 00af603..090e0a9 100644
        profile_->IsOffTheRecord()
            ? language::GetIncognitoLanguageList(pref_accept_language_.GetValue())
 diff --git a/chrome/browser/net/profile_network_context_service.h b/chrome/browser/net/profile_network_context_service.h
-index 2145297..6a32234 100644
+index 21452974f1..6a322346fb 100644
 --- a/chrome/browser/net/profile_network_context_service.h
 +++ b/chrome/browser/net/profile_network_context_service.h
 @@ -92,6 +92,9 @@ class ProfileNetworkContextService
@@ -121,7 +142,7 @@ index 2145297..6a32234 100644
    // Computes appropriate value of Accept-Language header based on
    // |pref_accept_language_|
 diff --git a/chrome/browser/profiles/BUILD.gn b/chrome/browser/profiles/BUILD.gn
-index 8a59d1c..e7cc6a1 100644
+index ee63ec7bc5..3b8739be88 100644
 --- a/chrome/browser/profiles/BUILD.gn
 +++ b/chrome/browser/profiles/BUILD.gn
 @@ -170,6 +170,8 @@ source_set("misc") {
@@ -135,7 +156,7 @@ index 8a59d1c..e7cc6a1 100644
        "//chrome/browser/android:profile_key_startup_accessor",
 diff --git a/chrome/browser/profiles/profile_fingerprint_registry.cc b/chrome/browser/profiles/profile_fingerprint_registry.cc
 new file mode 100644
-index 0000000..8a398d4
+index 0000000000..8a398d45aa
 --- /dev/null
 +++ b/chrome/browser/profiles/profile_fingerprint_registry.cc
 @@ -0,0 +1,103 @@
@@ -244,7 +265,7 @@ index 0000000..8a398d4
 +}  // namespace titanium
 diff --git a/chrome/browser/profiles/profile_fingerprint_registry.h b/chrome/browser/profiles/profile_fingerprint_registry.h
 new file mode 100644
-index 0000000..4c1c2f5
+index 0000000000..4c1c2f5ea4
 --- /dev/null
 +++ b/chrome/browser/profiles/profile_fingerprint_registry.h
 @@ -0,0 +1,69 @@
@@ -318,10 +339,10 @@ index 0000000..4c1c2f5
 +
 +#endif  // CHROME_BROWSER_PROFILES_PROFILE_FINGERPRINT_REGISTRY_H_
 diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
-index 86b2cde..06ef3a8 100644
+index 2d20561d85..b1dc9e5569 100644
 --- a/chrome/browser/profiles/profile_manager_android.cc
 +++ b/chrome/browser/profiles/profile_manager_android.cc
-@@ -24,6 +24,9 @@
+@@ -25,6 +25,9 @@
  #include "chrome/browser/profiles/profile_attributes_storage.h"
  #include "chrome/browser/profiles/profile_destroyer.h"
  #include "chrome/browser/profiles/profile_proxy_auth_registry.h"
@@ -331,7 +352,7 @@ index 86b2cde..06ef3a8 100644
  #include "chrome/browser/ui/prefs/pref_watcher.h"
  #include "chrome/common/chrome_constants.h"
  #include "chrome/common/pref_names.h"
-@@ -119,6 +122,8 @@ void ProfileManagerAndroid::OnProfileAdded(Profile* profile) {
+@@ -120,6 +123,8 @@ void ProfileManagerAndroid::OnProfileAdded(Profile* profile) {
    if (profile && !profile->IsOffTheRecord()) {
      Java_ProfileManager_syncProfileProxyForDirectory(
          env, profile->GetBaseName().AsUTF8Unsafe());
@@ -340,7 +361,7 @@ index 86b2cde..06ef3a8 100644
    }
  }
  
-@@ -393,6 +398,74 @@ static void JNI_ProfileManager_ApplyBrowserProfileProxy(
+@@ -394,6 +399,74 @@ static void JNI_ProfileManager_ApplyBrowserProfileProxy(
    }
  }
  
@@ -415,7 +436,7 @@ index 86b2cde..06ef3a8 100644
  // static
  static jboolean JNI_ProfileManager_DeleteBrowserProfile(
      JNIEnv* env,
-@@ -422,6 +495,7 @@ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
+@@ -433,6 +506,7 @@ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
    storage.RemoveProfile(target_path);
    titanium::ProfileProxyAuthRegistry::GetInstance().Clear(dir_name);
    titanium::ProfileProxyAuthRegistry::GetInstance().SetProxyEnabled(dir_name, false);
@@ -424,7 +445,7 @@ index 86b2cde..06ef3a8 100644
      g_browser_process->local_state()->CommitPendingWrite();
    }
 diff --git a/chrome/browser/renderer_preferences_util.cc b/chrome/browser/renderer_preferences_util.cc
-index e1cd773..590c514 100644
+index e1cd7733f1..590c5143d5 100644
 --- a/chrome/browser/renderer_preferences_util.cc
 +++ b/chrome/browser/renderer_preferences_util.cc
 @@ -24,6 +24,7 @@
@@ -476,22 +497,37 @@ index e1cd773..590c514 100644
    // Check the session type from the environment variable (XDG_SESSION_TYPE)
    // instead of the Ozone platform, because XWayland sessions still require
 diff --git a/content/browser/client_hints/client_hints.cc b/content/browser/client_hints/client_hints.cc
-index 4c0a8d8..b66d651 100644
+index 4c0a8d8c89..e1998c0574 100644
 --- a/content/browser/client_hints/client_hints.cc
 +++ b/content/browser/client_hints/client_hints.cc
-@@ -709,8 +709,21 @@ void UpdateNavigationRequestClientUaHeadersImpl(
+@@ -680,7 +680,8 @@ void UpdateNavigationRequestClientUaHeadersImpl(
+     net::HttpRequestHeaders* headers,
+     const network::ParsedPermissionsPolicy& container_policy,
+     const ClientHintsExtendedData& data,
+-    FrameTreeNode* ftn_for_devtools_override) {
++    FrameTreeNode* ftn_for_devtools_override,
++    BrowserContext* browser_context = nullptr) {
+   std::optional<blink::UserAgentMetadata> ua_metadata;
+   bool disable_due_to_custom_ua = false;
+   if (is_ua_override_on) {
+@@ -709,8 +710,26 @@ void UpdateNavigationRequestClientUaHeadersImpl(
    }
  
    if (!disable_due_to_custom_ua) {
 -    if (!ua_metadata.has_value())
 -      ua_metadata = delegate->GetUserAgentMetadata();
 +    if (!ua_metadata.has_value()) {
-+      BrowserContext* ctx =
-+          ftn_for_web_contents_override
-+              ? ftn_for_web_contents_override->navigator()
-+                    .controller()
-+                    .GetBrowserContext()
-+              : nullptr;
++      BrowserContext* ctx = browser_context;
++      if (!ctx && ftn_for_web_contents_override) {
++        ctx = ftn_for_web_contents_override->navigator()
++                  .controller()
++                  .GetBrowserContext();
++      }
++      if (!ctx && ftn_for_devtools_override) {
++        ctx = ftn_for_devtools_override->navigator()
++                  .controller()
++                  .GetBrowserContext();
++      }
 +      if (ctx) {
 +        ua_metadata = GetContentClient()
 +                          ->browser()
@@ -503,8 +539,26 @@ index 4c0a8d8..b66d651 100644
  
      // The `Sec-CH-UA` client hint is attached to all outgoing requests. This is
      // (intentionally) different than other client hints.
+@@ -884,7 +903,7 @@ void AddRequestClientHintsHeaders(
+     UpdateNavigationRequestClientUaHeadersImpl(
+         delegate, is_ua_override_on, frame_tree_node,
+         ClientUaHeaderCallType::kDuringCreation, headers, container_policy,
+-        data, frame_tree_node);
++        data, frame_tree_node, context);
+     return;
+   }
+ 
+@@ -928,7 +947,7 @@ void AddRequestClientHintsHeaders(
+   UpdateNavigationRequestClientUaHeadersImpl(
+       delegate, is_ua_override_on, frame_tree_node,
+       ClientUaHeaderCallType::kDuringCreation, headers, container_policy, data,
+-      ftn_for_devtools_override);
++      ftn_for_devtools_override, context);
+ 
+   if (ShouldAddClientHint(data, WebClientHintsType::kPrefersColorScheme)) {
+     AddPrefersColorSchemeHeader(headers, frame_tree_node);
 diff --git a/content/browser/renderer_host/navigation_request.cc b/content/browser/renderer_host/navigation_request.cc
-index 9be8534..10b2953 100644
+index 9be85348a3..10b295389c 100644
 --- a/content/browser/renderer_host/navigation_request.cc
 +++ b/content/browser/renderer_host/navigation_request.cc
 @@ -375,7 +375,8 @@ bool NeedsHTTPOrigin(const std::string& method) {
@@ -556,7 +610,7 @@ index 9be8534..10b2953 100644
    // |request_headers_| comes from |begin_params_|. Clear |request_headers_| now
    // so that if |request_headers_| are needed, they will be updated.
 diff --git a/content/browser/service_worker/service_worker_version.cc b/content/browser/service_worker/service_worker_version.cc
-index 9baaa2d..00e8417 100644
+index 9baaa2d84b..00e8417d4b 100644
 --- a/content/browser/service_worker/service_worker_version.cc
 +++ b/content/browser/service_worker/service_worker_version.cc
 @@ -2893,8 +2893,15 @@ void ServiceWorkerVersion::StartWorkerInternal() {
@@ -578,7 +632,7 @@ index 9baaa2d..00e8417 100644
    params->script_url_to_skip_throttling = updated_script_url_;
    params->main_script_load_params = std::move(main_script_load_params_);
 diff --git a/content/browser/worker_host/shared_worker_host.cc b/content/browser/worker_host/shared_worker_host.cc
-index bff93b8..31030ea 100644
+index bff93b8183..31030ea6dd 100644
 --- a/content/browser/worker_host/shared_worker_host.cc
 +++ b/content/browser/worker_host/shared_worker_host.cc
 @@ -484,8 +484,10 @@ void SharedWorkerHost::Start(
@@ -595,7 +649,7 @@ index bff93b8..31030ea 100644
        std::move(renderer_preferences), std::move(preference_watcher_receiver),
        std::move(content_settings), std::move(container_info),
 diff --git a/content/public/browser/content_browser_client.cc b/content/public/browser/content_browser_client.cc
-index 3b1deaf..1ce85da 100644
+index 3b1deaf461..1ce85da1b1 100644
 --- a/content/public/browser/content_browser_client.cc
 +++ b/content/public/browser/content_browser_client.cc
 @@ -1488,6 +1488,17 @@ blink::UserAgentMetadata ContentBrowserClient::GetUserAgentMetadata() {
@@ -617,7 +671,7 @@ index 3b1deaf..1ce85da 100644
    return std::nullopt;
  }
 diff --git a/content/public/browser/content_browser_client.h b/content/public/browser/content_browser_client.h
-index 41e8367..aa58eb2 100644
+index 41e8367731..aa58eb298c 100644
 --- a/content/public/browser/content_browser_client.h
 +++ b/content/public/browser/content_browser_client.h
 @@ -2606,6 +2606,12 @@ class CONTENT_EXPORT ContentBrowserClient {
@@ -634,7 +688,7 @@ index 41e8367..aa58eb2 100644
    // the browser icon, if available.
    virtual std::optional<gfx::ImageSkia> GetProductLogo();
 diff --git a/content/renderer/render_frame_impl.cc b/content/renderer/render_frame_impl.cc
-index 20628c6..2e8ab79 100644
+index 20628c6022..2e8ab79106 100644
 --- a/content/renderer/render_frame_impl.cc
 +++ b/content/renderer/render_frame_impl.cc
 @@ -5066,10 +5066,12 @@ blink::WebEncryptedMediaClient* RenderFrameImpl::EncryptedMediaClient() {
@@ -669,3 +723,6 @@ index 20628c6..2e8ab79 100644
    }
    return std::nullopt;
  }
+-- 
+2.53.0
+
