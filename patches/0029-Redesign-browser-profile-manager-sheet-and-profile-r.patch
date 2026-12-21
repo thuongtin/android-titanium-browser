@@ -7,7 +7,7 @@ Subject: [PATCH] Redesign browser profile manager sheet and profile row layouts
 diff --git a/chrome/android/java/res/layout/browser_profile_list_item.xml b/chrome/android/java/res/layout/browser_profile_list_item.xml
 --- a/chrome/android/java/res/layout/browser_profile_list_item.xml
 +++ b/chrome/android/java/res/layout/browser_profile_list_item.xml
-@@ -5,127 +5,115 @@ Use of this source code is governed by a BSD-style license that can be
+@@ -5,127 +5,119 @@ Use of this source code is governed by a BSD-style license that can be
  found in the LICENSE file.
  -->
  <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -87,11 +87,13 @@ diff --git a/chrome/android/java/res/layout/browser_profile_list_item.xml b/chro
                  android:maxLines="1"
 -                android:textSize="15sp"
 -                android:textStyle="bold" />
--
--            <TextView
++                android:textAppearance="@style/TextAppearance.TextLarge.Primary" />
+ 
+             <TextView
 -                android:id="@+id/profile_item_proxy_badge"
--                android:layout_width="wrap_content"
--                android:layout_height="wrap_content"
++                android:id="@+id/profile_item_meta"
+                 android:layout_width="wrap_content"
+                 android:layout_height="wrap_content"
 -                android:layout_marginStart="6dp"
 -                android:paddingHorizontal="6dp"
 -                android:paddingVertical="2dp"
@@ -99,13 +101,11 @@ diff --git a/chrome/android/java/res/layout/browser_profile_list_item.xml b/chro
 -                android:textSize="10sp"
 -                android:textStyle="bold"
 -                android:visibility="gone" />
-+                android:textAppearance="@style/TextAppearance.TextLarge.Primary" />
- 
-             <TextView
+-
+-            <TextView
 -                android:id="@+id/profile_item_fp_badge"
-+                android:id="@+id/profile_item_meta"
-                 android:layout_width="wrap_content"
-                 android:layout_height="wrap_content"
+-                android:layout_width="wrap_content"
+-                android:layout_height="wrap_content"
 -                android:layout_marginStart="4dp"
 -                android:paddingHorizontal="6dp"
 -                android:paddingVertical="2dp"
@@ -129,15 +129,6 @@ diff --git a/chrome/android/java/res/layout/browser_profile_list_item.xml b/chro
 -            android:textColor="?android:attr/textColorSecondary"
 -            android:textSize="12sp" />
 -    </LinearLayout>
--
--    <ImageView
--        android:id="@+id/profile_item_active_check"
--        android:layout_width="22dp"
--        android:layout_height="22dp"
--        android:layout_marginEnd="6dp"
--        android:contentDescription="@string/browser_profile_status_active"
--        android:src="@drawable/ic_checkmark_24dp"
--        android:visibility="gone" />
 +        <ImageView
 +            android:id="@+id/profile_item_active_check"
 +            android:layout_width="24dp"
@@ -148,6 +139,15 @@ diff --git a/chrome/android/java/res/layout/browser_profile_list_item.xml b/chro
 +            android:visibility="gone"
 +            app:tint="?attr/colorPrimary" />
  
+-    <ImageView
+-        android:id="@+id/profile_item_active_check"
+-        android:layout_width="22dp"
+-        android:layout_height="22dp"
+-        android:layout_marginEnd="6dp"
+-        android:contentDescription="@string/browser_profile_status_active"
+-        android:src="@drawable/ic_checkmark_24dp"
+-        android:visibility="gone" />
+-
 -    <ImageButton
 -        android:id="@+id/profile_item_proxy"
 -        android:layout_width="40dp"
@@ -172,12 +172,17 @@ diff --git a/chrome/android/java/res/layout/browser_profile_list_item.xml b/chro
 -        android:background="?attr/selectableItemBackgroundBorderless"
 -        android:contentDescription="@string/browser_profile_fp_action"
 -        android:src="@drawable/ic_profile_fingerprint_20dp" />
-+    <LinearLayout
++    <!-- ChipGroup wraps the fingerprint chip onto its own line when a long proxy
++         endpoint fills the row on narrow phones, so both chips stay fully visible
++         and tappable. Each chip is also capped to the row width and ellipsized. -->
++    <com.google.android.material.chip.ChipGroup
 +        android:id="@+id/profile_item_chip_row"
 +        android:layout_width="match_parent"
 +        android:layout_height="wrap_content"
 +        android:layout_marginStart="56dp"
-+        android:orientation="horizontal">
++        app:chipSpacingHorizontal="8dp"
++        app:chipSpacingVertical="0dp"
++        app:singleLine="false">
  
 -    <ImageButton
 -        android:id="@+id/profile_item_edit"
@@ -191,7 +196,6 @@ diff --git a/chrome/android/java/res/layout/browser_profile_list_item.xml b/chro
 +            style="@style/Widget.Material3.Chip.Assist"
 +            android:layout_width="wrap_content"
 +            android:layout_height="wrap_content"
-+            android:layout_marginEnd="8dp"
 +            android:ellipsize="end"
 +            android:maxWidth="280dp"
 +            android:singleLine="true"
@@ -217,7 +221,7 @@ diff --git a/chrome/android/java/res/layout/browser_profile_list_item.xml b/chro
 +            app:chipIcon="@drawable/ic_profile_fingerprint_20dp"
 +            app:chipIconSize="18dp"
 +            app:ensureMinTouchTargetSize="true" />
-+    </LinearLayout>
++    </com.google.android.material.chip.ChipGroup>
  </LinearLayout>
 diff --git a/chrome/android/java/res/layout/browser_profile_manager_sheet.xml b/chrome/android/java/res/layout/browser_profile_manager_sheet.xml
 --- a/chrome/android/java/res/layout/browser_profile_manager_sheet.xml

@@ -96,6 +96,35 @@ for rel in sorted(owned):
                     checks += 1
                     assert m and int(m.group(1)) >= 48, f"{rel}: ImageButton {dim}={v} < 48dp"
 
+# Narrow screens: rows holding several Chips must wrap (ChipGroup, not singleLine) so a long
+# chip such as a host:port proxy summary can never push its sibling off screen (Codex PR #2 P2).
+APP = "{http://schemas.android.com/apk/res-auto}"
+for rel in sorted(owned):
+    if rel.startswith(L):
+        for parent in ET.fromstring(src(rel)).iter():
+            chips = [c for c in parent if c.tag.endswith(".chip.Chip")]
+            if len(chips) < 2:
+                continue
+            checks += 2
+            assert parent.tag.endswith(".chip.ChipGroup"), \
+                f"{rel}: {len(chips)} chips share a non-wrapping {parent.tag}"
+            assert parent.get(APP + "singleLine", "false") != "true", \
+                f"{rel}: ChipGroup with several chips must wrap (singleLine=false)"
+            for c in chips:
+                cid = c.get(ANDROID + "id", "?")
+                checks += 5
+                assert c.get(ANDROID + "layout_width") == "wrap_content", f"{rel}: {cid} width"
+                assert c.get(ANDROID + "ellipsize") == "end", f"{rel}: {cid} must ellipsize end"
+                assert c.get(ANDROID + "singleLine") == "true", f"{rel}: {cid} must be singleLine"
+                assert c.get(APP + "ensureMinTouchTargetSize") == "true", f"{rel}: {cid} touch"
+                assert "Material3.Chip" in c.get("style", ""), f"{rel}: {cid} M3 chip style"
+row = ET.fromstring(src(L + "browser_profile_list_item.xml")).find(
+    ".//*[@" + ANDROID + "id='@+id/profile_item_chip_row']")
+checks += 2
+assert row is not None and row.tag.endswith(".chip.ChipGroup"), "profile chip row must be a ChipGroup"
+assert {c.get(ANDROID + "id") for c in row} == {
+    "@+id/profile_item_proxy_chip", "@+id/profile_item_fp_chip"}, "profile chip row children"
+
 # Redesign patches: series header style, no U+2014, no literal braces inside new grd messages.
 redesign = [p for p in patches if int(os.path.basename(p)[:4]) >= 25]
 for p in redesign:

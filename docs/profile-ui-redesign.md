@@ -27,7 +27,8 @@ ABI guard, noise tất định và toàn bộ finding Codex đã sửa ở 0001-
 
 - **Manager sheet**: rộng tối đa 640dp, mỗi hồ sơ là một thẻ có avatar, trạng thái
   "Đang dùng · Mặc định", hai chip (proxy, fingerprint) chạm để sửa, nút overflow 48dp. Hồ sơ đang
-  dùng hoặc mặc định không có mục Xoá.
+  dùng hoặc mặc định không có mục Xoá. Hai chip nằm trong `ChipGroup` tự xuống dòng, mỗi chip
+  `ellipsize="end"`: endpoint proxy dài trên màn hẹp không đẩy chip fingerprint ra ngoài.
 - **Proxy**: lỗi hiện ngay dưới ô nhập (host, port 1-65535, link/JSON), Save và Test bị tắt khi
   cấu hình chưa hợp lệ. Kết quả Test được phân loại (từ chối kết nối, hết thời gian, DNS, xác thực,
   không tới được, core không có trên ABI, cấu hình sai, giao thức) kèm một dòng chi tiết đã bỏ IP LAN
@@ -46,7 +47,9 @@ ABI guard, noise tất định và toàn bộ finding Codex đã sửa ở 0001-
 1. Dựng lại các file UI do series tạo ra từ chính các patch, rồi kiểm các guard còn nguyên:
    `isCoreAvailable`, ẩn/disable radio sing-box, `validateSingleConfig`, `candidate.isValid()`,
    `isValidHost`, `parsePort`, tag `"TitaniumProxyTest"`, chặn xoá hồ sơ active/default, xác nhận
-   seed mới, `password_toggle` + `textPassword`, không log secret, ImageButton >= 48dp.
+   seed mới, `password_toggle` + `textPassword`, không log secret, ImageButton >= 48dp. Mọi view
+   chứa từ hai `Chip` trở lên phải là `ChipGroup` không `singleLine`, chip `wrap_content`,
+   `ellipsize="end"`, `singleLine`, `ensureMinTouchTargetSize` và style Material 3.
 2. Kiểm patch 0025+: header chuẩn series, không có U+2014, message grd mới không chứa `{`/`}`.
 3. Chạy `BrowserProfileUiFormatTest` (phân loại lỗi, `shortDetail`, endpoint IPv6, tên giao thức,
    mô tả preset) kèm phép thử ngẫu nhiên có seed cố định.
@@ -60,6 +63,9 @@ ABI guard, noise tất định và toàn bộ finding Codex đã sửa ở 0001-
   build hỏng. Không đặt JSON mẫu trong chuỗi giao diện.
 - **MaterialSwitch kèm text**: Chrome đặt `materialSwitchStyle` có `scaleX/scaleY` nhỏ hơn 1, làm
   switch có text bị thu nhỏ và lệch lề. Đặt `android:scaleX="1"` và `android:scaleY="1"` trên switch.
+- **Hàng chip ngang tràn trên phone**: `LinearLayout` ngang với nhiều chip `wrap_content` để chip
+  đầu (proxy `host:port`) chiếm hết chiều rộng, chip sau bị cắt. Dùng `ChipGroup` có wrap
+  (Codex PR #2 P2); test layout chặn tái phát.
 - **Đổi locale riêng của app** bằng `cmd locale set-app-locales` làm hệ thống dừng app; đó không
   phải crash, chỉ cần mở lại.
 - Bottom bar chỉ có trên phone (`BottomBarConfigUtils.isBottomBarEligible`); trên tablet điểm vào
