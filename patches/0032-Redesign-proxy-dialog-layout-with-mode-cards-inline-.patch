@@ -1,0 +1,536 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Mon, 21 Dec 2026 12:08:00 +0700
+Subject: [PATCH] Redesign proxy dialog layout with mode cards, inline validation and sing-box tabs
+
+---
+diff --git a/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml b/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
+--- a/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
++++ b/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
+@@ -13,102 +13,115 @@ found in the LICENSE file.
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+         android:orientation="vertical"
+-        android:paddingHorizontal="20dp"
+-        android:paddingTop="12dp"
+-        android:paddingBottom="8dp">
++        android:paddingHorizontal="24dp"
++        android:paddingBottom="4dp">
+ 
+         <TextView
+             android:id="@+id/profile_proxy_subtitle"
+-            android:layout_width="match_parent"
++            android:layout_width="wrap_content"
+             android:layout_height="wrap_content"
+-            android:layout_marginBottom="10dp"
+-            android:textColor="?android:attr/textColorSecondary"
+-            android:textSize="13sp" />
++            android:layout_marginBottom="16dp"
++            android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
++
++        <TextView
++            style="@style/BrowserProfileSectionLabel"
++            android:text="@string/browser_profile_proxy_mode_label" />
+ 
+-        <RadioGroup
++        <com.google.android.material.button.MaterialButtonToggleGroup
+             android:id="@+id/profile_proxy_mode_group"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:orientation="horizontal">
++            app:selectionRequired="true"
++            app:singleSelection="true">
+ 
+-            <RadioButton
++            <Button
+                 android:id="@+id/profile_proxy_mode_direct"
+-                android:layout_width="0dp"
+-                android:layout_height="wrap_content"
+-                android:layout_weight="1"
+-                android:text="@string/browser_profile_proxy_mode_direct"
+-                android:textSize="12sp" />
++                style="@style/BrowserProfileSegment"
++                android:text="@string/browser_profile_proxy_mode_direct" />
+ 
+-            <RadioButton
++            <Button
+                 android:id="@+id/profile_proxy_mode_socks5"
+-                android:layout_width="0dp"
+-                android:layout_height="wrap_content"
+-                android:layout_weight="1"
+-                android:text="@string/browser_profile_proxy_mode_socks5"
+-                android:textSize="12sp" />
++                style="@style/BrowserProfileSegment"
++                android:text="@string/browser_profile_proxy_mode_socks5" />
+ 
+-            <RadioButton
++            <Button
+                 android:id="@+id/profile_proxy_mode_http"
+-                android:layout_width="0dp"
+-                android:layout_height="wrap_content"
+-                android:layout_weight="1"
+-                android:text="@string/browser_profile_proxy_mode_http"
+-                android:textSize="12sp" />
++                style="@style/BrowserProfileSegment"
++                android:text="@string/browser_profile_proxy_mode_http" />
+ 
+-            <RadioButton
++            <Button
+                 android:id="@+id/profile_proxy_mode_singbox"
+-                android:layout_width="0dp"
+-                android:layout_height="wrap_content"
+-                android:layout_weight="1.15"
+-                android:text="@string/browser_profile_proxy_mode_singbox"
+-                android:textSize="12sp" />
+-        </RadioGroup>
++                style="@style/BrowserProfileSegment"
++                android:text="@string/browser_profile_proxy_mode_singbox" />
++        </com.google.android.material.button.MaterialButtonToggleGroup>
++
++        <TextView
++            android:id="@+id/profile_proxy_mode_description"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="8dp"
++            android:accessibilityLiveRegion="polite"
++            android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
+ 
+         <LinearLayout
+             android:id="@+id/profile_proxy_fields_container"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:layout_marginTop="10dp"
+             android:orientation="vertical">
+ 
+-            <com.google.android.material.textfield.TextInputLayout
+-                android:id="@+id/profile_proxy_host_layout"
+-                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
++            <TextView
++                style="@style/BrowserProfileSectionLabel"
++                android:layout_marginTop="20dp"
++                android:text="@string/browser_profile_proxy_server_label" />
++
++            <LinearLayout
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+-                android:hint="@string/browser_profile_proxy_host_hint"
+-                app:errorEnabled="true">
++                android:orientation="horizontal">
+ 
+-                <com.google.android.material.textfield.TextInputEditText
+-                    android:id="@+id/profile_proxy_host_input"
+-                    android:layout_width="match_parent"
++                <com.google.android.material.textfield.TextInputLayout
++                    android:id="@+id/profile_proxy_host_layout"
++                    android:layout_width="0dp"
+                     android:layout_height="wrap_content"
+-                    android:imeOptions="actionNext"
+-                    android:inputType="textNoSuggestions|textUri"
+-                    android:maxLines="1" />
+-            </com.google.android.material.textfield.TextInputLayout>
++                    android:layout_weight="1"
++                    android:hint="@string/browser_profile_proxy_host_hint"
++                    app:errorEnabled="true">
+ 
+-            <com.google.android.material.textfield.TextInputLayout
+-                android:id="@+id/profile_proxy_port_layout"
+-                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+-                android:layout_width="match_parent"
+-                android:layout_height="wrap_content"
+-                android:hint="@string/browser_profile_proxy_port_hint"
+-                app:errorEnabled="true">
++                    <com.google.android.material.textfield.TextInputEditText
++                        android:id="@+id/profile_proxy_host_input"
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:imeOptions="actionNext"
++                        android:inputType="textUri|textNoSuggestions"
++                        android:maxLines="1" />
++                </com.google.android.material.textfield.TextInputLayout>
+ 
+-                <com.google.android.material.textfield.TextInputEditText
+-                    android:id="@+id/profile_proxy_port_input"
+-                    android:layout_width="match_parent"
++                <com.google.android.material.textfield.TextInputLayout
++                    android:id="@+id/profile_proxy_port_layout"
++                    android:layout_width="112dp"
+                     android:layout_height="wrap_content"
+-                    android:imeOptions="actionNext"
+-                    android:inputType="number"
+-                    android:maxLength="5"
+-                    android:maxLines="1" />
+-            </com.google.android.material.textfield.TextInputLayout>
++                    android:layout_marginStart="8dp"
++                    android:hint="@string/browser_profile_proxy_port_hint"
++                    app:errorEnabled="true">
++
++                    <com.google.android.material.textfield.TextInputEditText
++                        android:id="@+id/profile_proxy_port_input"
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:imeOptions="actionNext"
++                        android:inputType="number"
++                        android:maxLength="5"
++                        android:maxLines="1" />
++                </com.google.android.material.textfield.TextInputLayout>
++            </LinearLayout>
++
++            <TextView
++                style="@style/BrowserProfileSectionLabel"
++                android:layout_marginTop="8dp"
++                android:text="@string/browser_profile_proxy_auth_label" />
+ 
+             <com.google.android.material.textfield.TextInputLayout
+                 android:id="@+id/profile_proxy_user_layout"
+-                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+                 android:hint="@string/browser_profile_proxy_username_hint">
+@@ -118,16 +131,16 @@ found in the LICENSE file.
+                     android:layout_width="match_parent"
+                     android:layout_height="wrap_content"
+                     android:imeOptions="actionNext"
++                    android:importantForAutofill="no"
+                     android:inputType="textNoSuggestions"
+                     android:maxLines="1" />
+             </com.google.android.material.textfield.TextInputLayout>
+ 
+             <com.google.android.material.textfield.TextInputLayout
+                 android:id="@+id/profile_proxy_pass_layout"
+-                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+-                android:layout_marginTop="10dp"
++                android:layout_marginTop="8dp"
+                 android:hint="@string/browser_profile_proxy_password_hint"
+                 app:endIconMode="password_toggle">
+ 
+@@ -136,6 +149,7 @@ found in the LICENSE file.
+                     android:layout_width="match_parent"
+                     android:layout_height="wrap_content"
+                     android:imeOptions="actionDone"
++                    android:importantForAutofill="no"
+                     android:inputType="textPassword"
+                     android:maxLines="1" />
+             </com.google.android.material.textfield.TextInputLayout>
+@@ -145,63 +159,176 @@ found in the LICENSE file.
+             android:id="@+id/profile_proxy_singbox_container"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:layout_marginTop="10dp"
+-            android:orientation="vertical"
+-            android:visibility="gone">
++            android:layout_marginTop="20dp"
++            android:orientation="vertical">
+ 
+-            <com.google.android.material.textfield.TextInputLayout
+-                android:id="@+id/profile_proxy_singbox_layout"
+-                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+-                android:layout_width="match_parent"
+-                android:layout_height="wrap_content"
+-                android:hint="@string/browser_profile_proxy_singbox_hint"
+-                app:errorEnabled="true">
++            <LinearLayout
++                android:id="@+id/profile_proxy_singbox_unavailable"
++                style="@style/BrowserProfileNoteRow"
++                android:visibility="gone">
+ 
+-                <com.google.android.material.textfield.TextInputEditText
+-                    android:id="@+id/profile_proxy_singbox_input"
+-                    android:layout_width="match_parent"
+-                    android:layout_height="wrap_content"
+-                    android:gravity="top|start"
+-                    android:inputType="textMultiLine|textNoSuggestions"
+-                    android:maxLines="5"
+-                    android:minLines="3"
+-                    android:textSize="13sp" />
+-            </com.google.android.material.textfield.TextInputLayout>
++                <ImageView
++                    style="@style/BrowserProfileNoteIcon"
++                    android:src="@drawable/ic_profile_error_20dp"
++                    app:tint="?attr/colorError" />
+ 
+-            <TextView
+-                android:id="@+id/profile_proxy_singbox_parsed"
+-                android:layout_width="match_parent"
+-                android:layout_height="wrap_content"
+-                android:layout_marginBottom="8dp"
+-                android:ellipsize="end"
+-                android:maxLines="1"
+-                android:textColor="?android:attr/textColorSecondary"
+-                android:textSize="12sp" />
++                <TextView
++                    android:layout_width="0dp"
++                    android:layout_height="wrap_content"
++                    android:layout_weight="1"
++                    android:text="@string/browser_profile_proxy_singbox_unavailable"
++                    android:textAppearance="@style/TextAppearance.TextMedium.Primary" />
++            </LinearLayout>
+ 
+             <LinearLayout
++                android:id="@+id/profile_proxy_singbox_input_container"
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+-                android:gravity="center_vertical"
+-                android:orientation="horizontal">
++                android:orientation="vertical">
+ 
+-                <TextView
+-                    android:id="@+id/profile_proxy_singbox_core_status"
+-                    android:layout_width="0dp"
++                <com.google.android.material.button.MaterialButtonToggleGroup
++                    android:id="@+id/profile_proxy_singbox_kind_group"
++                    android:layout_width="wrap_content"
+                     android:layout_height="wrap_content"
+-                    android:layout_weight="1"
+-                    android:ellipsize="end"
+-                    android:maxLines="2"
+-                    android:textSize="12sp"
+-                    android:textStyle="bold" />
++                    android:layout_marginBottom="8dp"
++                    app:selectionRequired="true"
++                    app:singleSelection="true">
+ 
+-                <com.google.android.material.button.MaterialButton
+-                    android:id="@+id/profile_proxy_singbox_toggle_core"
+-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+-                    android:layout_width="wrap_content"
++                    <Button
++                        android:id="@+id/profile_proxy_singbox_kind_link"
++                        style="@style/BrowserProfileSegment.Wrap"
++                        android:text="@string/browser_profile_proxy_singbox_link_tab" />
++
++                    <Button
++                        android:id="@+id/profile_proxy_singbox_kind_json"
++                        style="@style/BrowserProfileSegment.Wrap"
++                        android:text="@string/browser_profile_proxy_singbox_json_tab" />
++                </com.google.android.material.button.MaterialButtonToggleGroup>
++
++                <com.google.android.material.textfield.TextInputLayout
++                    android:id="@+id/profile_proxy_singbox_link_layout"
++                    android:layout_width="match_parent"
+                     android:layout_height="wrap_content"
+-                    android:layout_marginStart="8dp"
+-                    android:textAllCaps="false"
+-                    android:textSize="12sp" />
++                    android:hint="@string/browser_profile_proxy_singbox_link_field"
++                    app:errorEnabled="true"
++                    app:helperText="@string/browser_profile_proxy_singbox_hint"
++                    app:helperTextEnabled="true">
++
++                    <com.google.android.material.textfield.TextInputEditText
++                        android:id="@+id/profile_proxy_singbox_link_input"
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:importantForAutofill="no"
++                        android:inputType="textUri|textNoSuggestions|textMultiLine"
++                        android:maxLines="3" />
++                </com.google.android.material.textfield.TextInputLayout>
++
++                <com.google.android.material.textfield.TextInputLayout
++                    android:id="@+id/profile_proxy_singbox_json_layout"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:hint="@string/browser_profile_proxy_singbox_json_field"
++                    android:visibility="gone"
++                    app:errorEnabled="true"
++                    app:helperText="@string/browser_profile_proxy_singbox_json_helper"
++                    app:helperTextEnabled="true">
++
++                    <com.google.android.material.textfield.TextInputEditText
++                        android:id="@+id/profile_proxy_singbox_json_input"
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:fontFamily="monospace"
++                        android:gravity="top|start"
++                        android:importantForAutofill="no"
++                        android:inputType="textMultiLine|textNoSuggestions"
++                        android:maxLines="10"
++                        android:minLines="4"
++                        android:textSize="13sp" />
++                </com.google.android.material.textfield.TextInputLayout>
++
++                <LinearLayout
++                    android:id="@+id/profile_proxy_singbox_parsed_row"
++                    style="@style/BrowserProfileNoteRow"
++                    android:layout_marginTop="4dp"
++                    android:visibility="gone">
++
++                    <ImageView
++                        style="@style/BrowserProfileNoteIcon"
++                        android:src="@drawable/ic_profile_check_circle_20dp"
++                        app:tint="?attr/colorPrimary" />
++
++                    <TextView
++                        android:id="@+id/profile_proxy_singbox_parsed"
++                        android:layout_width="0dp"
++                        android:layout_height="wrap_content"
++                        android:layout_weight="1"
++                        android:accessibilityLiveRegion="polite"
++                        android:textAppearance="@style/TextAppearance.TextMediumThick.Primary" />
++                </LinearLayout>
++
++                <LinearLayout
++                    android:id="@+id/profile_proxy_singbox_core_card"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:layout_marginTop="12dp"
++                    android:background="@drawable/browser_profile_section_background"
++                    android:orientation="vertical"
++                    android:paddingHorizontal="16dp"
++                    android:paddingTop="12dp"
++                    android:paddingBottom="8dp">
++
++                    <LinearLayout
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:gravity="center_vertical"
++                        android:orientation="horizontal">
++
++                        <View
++                            android:id="@+id/profile_proxy_singbox_core_dot"
++                            android:layout_width="10dp"
++                            android:layout_height="10dp"
++                            android:layout_marginEnd="12dp"
++                            android:importantForAccessibility="no" />
++
++                        <LinearLayout
++                            android:layout_width="0dp"
++                            android:layout_height="wrap_content"
++                            android:layout_weight="1"
++                            android:orientation="vertical">
++
++                            <TextView
++                                android:layout_width="wrap_content"
++                                android:layout_height="wrap_content"
++                                android:text="@string/browser_profile_proxy_singbox_core_title"
++                                android:textAppearance="@style/TextAppearance.TextMediumThick.Primary" />
++
++                            <TextView
++                                android:id="@+id/profile_proxy_singbox_core_status"
++                                android:layout_width="wrap_content"
++                                android:layout_height="wrap_content"
++                                android:accessibilityLiveRegion="polite"
++                                android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
++                        </LinearLayout>
++
++                        <com.google.android.material.button.MaterialButton
++                            android:id="@+id/profile_proxy_singbox_toggle_core"
++                            style="@style/Widget.Material3.Button.TonalButton"
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:layout_marginStart="8dp"
++                            android:minHeight="48dp"
++                            android:textAllCaps="false" />
++                    </LinearLayout>
++
++                    <TextView
++                        android:id="@+id/profile_proxy_singbox_kill_switch"
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:layout_marginStart="22dp"
++                        android:layout_marginTop="4dp"
++                        android:layout_marginBottom="4dp"
++                        android:textAppearance="@style/TextAppearance.TextSmall.Secondary" />
++                </LinearLayout>
+             </LinearLayout>
+         </LinearLayout>
+ 
+@@ -209,7 +336,7 @@ found in the LICENSE file.
+             android:id="@+id/profile_proxy_actions_container"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:layout_marginTop="10dp"
++            android:layout_marginTop="16dp"
+             android:orientation="vertical">
+ 
+             <LinearLayout
+@@ -220,31 +347,73 @@ found in the LICENSE file.
+ 
+                 <com.google.android.material.button.MaterialButton
+                     android:id="@+id/profile_proxy_test_button"
+-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
++                    style="@style/Widget.Material3.Button.TonalButton"
+                     android:layout_width="wrap_content"
+                     android:layout_height="wrap_content"
++                    android:minHeight="48dp"
+                     android:text="@string/browser_profile_proxy_test_button"
+                     android:textAllCaps="false" />
+ 
+-                <TextView
+-                    android:id="@+id/profile_proxy_test_status"
++                <ProgressBar
++                    android:id="@+id/profile_proxy_test_progress"
++                    style="?android:attr/progressBarStyleSmall"
++                    android:layout_width="20dp"
++                    android:layout_height="20dp"
++                    android:layout_marginStart="16dp"
++                    android:importantForAccessibility="no"
++                    android:visibility="gone" />
++            </LinearLayout>
++
++            <LinearLayout
++                android:id="@+id/profile_proxy_test_result_row"
++                style="@style/BrowserProfileNoteRow"
++                android:layout_marginTop="4dp"
++                android:visibility="gone">
++
++                <ImageView
++                    android:id="@+id/profile_proxy_test_icon"
++                    style="@style/BrowserProfileNoteIcon" />
++
++                <LinearLayout
+                     android:layout_width="0dp"
+                     android:layout_height="wrap_content"
+-                    android:layout_marginStart="12dp"
+                     android:layout_weight="1"
+-                    android:ellipsize="end"
+-                    android:maxLines="2"
+-                    android:textColor="?android:attr/textColorSecondary"
+-                    android:textSize="12sp" />
++                    android:orientation="vertical">
++
++                    <TextView
++                        android:id="@+id/profile_proxy_test_status"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:accessibilityLiveRegion="polite"
++                        android:textAppearance="@style/TextAppearance.TextMediumThick.Primary" />
++
++                    <TextView
++                        android:id="@+id/profile_proxy_test_detail"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:layout_marginTop="2dp"
++                        android:textAppearance="@style/TextAppearance.TextSmall.Secondary"
++                        android:visibility="gone" />
++                </LinearLayout>
+             </LinearLayout>
+ 
+-            <TextView
+-                android:layout_width="match_parent"
+-                android:layout_height="wrap_content"
+-                android:layout_marginTop="8dp"
+-                android:text="@string/browser_profile_proxy_leak_guard_note"
+-                android:textColor="?android:attr/textColorSecondary"
+-                android:textSize="12sp" />
++            <LinearLayout
++                android:id="@+id/profile_proxy_leak_note"
++                style="@style/BrowserProfileNoteRow"
++                android:layout_marginTop="12dp">
++
++                <ImageView
++                    style="@style/BrowserProfileNoteIcon"
++                    android:src="@drawable/ic_profile_shield_20dp"
++                    app:tint="?attr/colorPrimary" />
++
++                <TextView
++                    android:layout_width="0dp"
++                    android:layout_height="wrap_content"
++                    android:layout_weight="1"
++                    android:text="@string/browser_profile_proxy_leak_guard_note"
++                    android:textAppearance="@style/TextAppearance.TextSmall.Secondary" />
++            </LinearLayout>
+         </LinearLayout>
+     </LinearLayout>
+ </ScrollView>

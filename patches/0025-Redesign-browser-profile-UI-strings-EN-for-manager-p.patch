@@ -1,0 +1,375 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Mon, 21 Dec 2026 12:01:00 +0700
+Subject: [PATCH] Redesign browser profile UI strings (EN) for manager, proxy, sing-box and fingerprint
+
+---
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -8334,7 +8334,7 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+         Next profile
+       </message>
+       <message name="IDS_BROWSER_PROFILE_CHIP_CONTENT_DESCRIPTION" desc="Content description for the active browser profile pill button in the bottom bar.">
+-        Profile <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>. Tap to manage profiles, hold to quick-switch.
++        Profile <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>. Tap to manage profiles, touch and hold to quick-switch.
+       </message>
+       <message name="IDS_BROWSER_PROFILE_POSITION_TOAST" desc="Toast showing the full active profile name and its index among all profiles.">
+         <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph> (<ph name="INDEX">%2$d<ex>2</ex></ph>/<ph name="TOTAL">%3$d<ex>3</ex></ph>)
+@@ -8358,13 +8358,13 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+         <ph name="COUNT">%1$d<ex>3</ex></ph> profiles
+       </message>
+       <message name="IDS_BROWSER_PROFILE_NEW_BUTTON" desc="Primary button in profile manager header to create a new profile.">
+-        + New
++        New profile
+       </message>
+       <message name="IDS_BROWSER_PROFILE_EMPTY_TITLE" desc="Title of onboarding card when only the default profile exists.">
+         Keep browsing separate
+       </message>
+       <message name="IDS_BROWSER_PROFILE_EMPTY_DESCRIPTION" desc="Description of onboarding card explaining profile isolation.">
+-        Each profile has its own tabs, cookies, history, and site data. Switch anytime from the bottom bar.
++        Each profile keeps its own tabs, cookies, history, and site data, with an optional proxy and fingerprint.
+       </message>
+       <message name="IDS_BROWSER_PROFILE_CREATE_FIRST_BUTTON" desc="Button on onboarding card to create the first additional profile.">
+         Create profile
+@@ -8397,13 +8397,13 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+         New profile
+       </message>
+       <message name="IDS_BROWSER_PROFILE_COLOR_LABEL" desc="Section label above the profile color swatch picker.">
+-        Badge color
++        Color
+       </message>
+       <message name="IDS_BROWSER_PROFILE_SWITCH_IMMEDIATELY" desc="Checkbox label to switch to a newly created profile immediately.">
+         Switch to this profile now
+       </message>
+-      <message name="IDS_BROWSER_PROFILE_EDIT_ACTION" desc="Accessibility label for editing a browser profile.">
+-        Edit profile
++      <message name="IDS_BROWSER_PROFILE_EDIT_ACTION" desc="Menu action to rename or recolor a browser profile.">
++        Rename or change color
+       </message>
+       <message name="IDS_BROWSER_PROFILE_DELETE_ACTION" desc="Button and accessibility label for deleting a browser profile.">
+         Delete
+@@ -8429,14 +8429,14 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+       <message name="IDS_BROWSER_PROFILE_ERROR_DELETE_FAILED" desc="Toast shown when profile deletion fails.">
+         Couldn’t delete profile
+       </message>
+-      <message name="IDS_BROWSER_PROFILE_PROXY_ACTION" desc="Accessibility label for configuring a profile proxy.">
+-        Profile proxy
++      <message name="IDS_BROWSER_PROFILE_PROXY_ACTION" desc="Menu action to open the proxy settings of a browser profile.">
++        Proxy settings
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_DIALOG_TITLE" desc="Title of dialog configuring per-profile proxy settings.">
+         Profile proxy
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_DIALOG_SUBTITLE" desc="Subtitle naming which profile the proxy applies to.">
+-        Traffic for “<ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>” only
++        Applies only to “<ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>”
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_MODE_DIRECT" desc="Radio option for direct (no custom proxy) mode.">
+         Direct
+@@ -8448,16 +8448,16 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+         HTTP
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_HOST_HINT" desc="Hint for proxy hostname or IP address field.">
+-        Host (IP or domain)
++        Host or IP
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_PORT_HINT" desc="Hint for proxy port field.">
+-        Port (1–65535)
++        Port
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_USERNAME_HINT" desc="Hint for optional proxy username field.">
+-        Username (optional)
++        Username
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_PASSWORD_HINT" desc="Hint for optional proxy password field.">
+-        Password (optional)
++        Password
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_TEST_BUTTON" desc="Button label to test connectivity to the configured proxy.">
+         Test connection
+@@ -8466,19 +8466,19 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+         Testing…
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_TEST_OK" desc="Status when proxy connectivity test succeeds.">
+-        Connected (<ph name="LATENCY_MS">%1$d<ex>18</ex></ph> ms)
++        Connected · <ph name="LATENCY_MS">%1$d<ex>18</ex></ph> ms
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_TEST_FAILED" desc="Status when proxy connectivity test fails.">
+-        Failed: <ph name="REASON">%1$s<ex>Connection refused</ex></ph>
++        Couldn’t connect: <ph name="REASON">%1$s<ex>Connection reset</ex></ph>
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_ERROR_HOST" desc="Validation error for invalid proxy host.">
+         Enter a valid hostname or IP address
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_ERROR_PORT" desc="Validation error for invalid proxy port.">
+-        Enter a port between 1 and 65535
++        Enter a port from 1 to 65535
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_LEAK_GUARD_NOTE" desc="Note explaining leak protections applied to proxied profiles.">
+-        Remote DNS, WebRTC UDP guard, and preloading off apply to this profile.
++        Leak protection is on: DNS goes through the proxy, WebRTC can’t bypass it, and preloading is off for this profile.
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_SAVED" desc="Toast shown when a profile proxy configuration is saved.">
+         Profile proxy saved
+@@ -8489,20 +8489,20 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+       <message name="IDS_BROWSER_PROFILE_PROXY_MODE_SINGBOX" desc="Radio option for embedded sing-box core mode.">
+         sing-box
+       </message>
+-      <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_HINT" desc="Hint for sing-box proxy URI or outbound JSON input.">
+-        Link (vless/vmess/trojan/ss/hy2/tuic/socks/http) or outbound JSON
++      <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_HINT" desc="Helper text listing supported sing-box share link schemes.">
++        Supports vless, vmess, trojan, ss, hy2, tuic, socks, and http links
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_ERROR" desc="Validation error for invalid sing-box URI or outbound JSON.">
+-        Paste a supported proxy URI or valid sing-box outbound JSON
++        This link or JSON isn’t a supported sing-box outbound
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_PARSED_LABEL" desc="Safe parsed protocol and endpoint preview for sing-box config.">
+-        Outbound: <ph name="SUMMARY">%1$s<ex>VLESS · 1.2.3.4:443</ex></ph>
++        Detected <ph name="SUMMARY">%1$s<ex>VLESS · example.com:443</ex></ph>
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_STATUS_RUNNING" desc="Status line when embedded sing-box core is running.">
+-        sing-box <ph name="VERSION">%1$s<ex>1.12.22</ex></ph> · Running
++        Running · version <ph name="VERSION">%1$s<ex>1.12.22</ex></ph>
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_STATUS_STOPPED" desc="Status line when embedded sing-box core is stopped (fail-closed kill switch).">
+-        sing-box <ph name="VERSION">%1$s<ex>1.12.22</ex></ph> · Stopped (kill switch)
++        Stopped · version <ph name="VERSION">%1$s<ex>1.12.22</ex></ph>
+       </message>
+       <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_STOP_CORE" desc="Button to stop embedded sing-box core (activates fail-closed kill switch).">
+         Stop core
+@@ -8510,37 +8510,224 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+       <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_START_CORE" desc="Button to start embedded sing-box core.">
+         Start core
+       </message>
+-      <message name="IDS_BROWSER_PROFILE_FP_ACTION" desc="Accessibility label for fingerprint settings button on a browser profile row.">
+-        Configure fingerprint
++      <message name="IDS_BROWSER_PROFILE_FP_ACTION" desc="Menu action to open the fingerprint settings of a browser profile.">
++        Fingerprint settings
+       </message>
+       <message name="IDS_BROWSER_PROFILE_FP_DIALOG_TITLE" desc="Title of the per-profile fingerprint dialog.">
+         Fingerprint · <ph name="PROFILE_NAME">%1$s<ex>Alpha</ex></ph>
+       </message>
+       <message name="IDS_BROWSER_PROFILE_FP_ENABLE_LABEL" desc="Switch label to enable deterministic per-profile fingerprint protection.">
+-        Fingerprint profile
++        Use a separate fingerprint
+       </message>
+       <message name="IDS_BROWSER_PROFILE_FP_HINT" desc="Hint explaining deterministic per-profile fingerprint protection.">
+-        Deterministic per-profile seed keeps Timezone, Language, UA/Client Hints, Hardware, Canvas, WebGL, and Audio consistent across reloads and isolated from other profiles.
++        Sites see one consistent device for this profile, different from your other profiles.
+       </message>
+       <message name="IDS_BROWSER_PROFILE_FP_PRESET_LABEL" desc="Section label for selecting a quick fingerprint preset.">
+-        Profile preset
++        Device preset
+       </message>
+       <message name="IDS_BROWSER_PROFILE_FP_SEED_LABEL" desc="Label displaying the shortened 256-bit fingerprint seed.">
+         Seed: <ph name="SEED">%1$s<ex>a3f9c0…81e4</ex></ph>
+       </message>
+       <message name="IDS_BROWSER_PROFILE_FP_REGENERATE" desc="Button label to generate a new 256-bit fingerprint seed.">
+-        Regenerate
++        New seed
+       </message>
+       <message name="IDS_BROWSER_PROFILE_FP_REGENERATED" desc="Toast shown when a new fingerprint seed is generated.">
+-        Generated new fingerprint seed
++        New seed ready. Save to apply it.
+       </message>
+       <message name="IDS_BROWSER_PROFILE_FP_SAVED" desc="Toast shown when per-profile fingerprint settings are enabled and saved.">
+-        Fingerprint profile saved
++        Fingerprint saved
+       </message>
+       <message name="IDS_BROWSER_PROFILE_FP_DISABLED" desc="Toast shown when per-profile fingerprint settings are turned off.">
+-        Fingerprint profile disabled
++        Fingerprint turned off
+       </message>
+ 
++      <!-- Browser profile redesign strings -->
++      <message name="IDS_MENU_BROWSER_PROFILES_WITH_ACTIVE" desc="App menu entry to open the profile manager, showing the active profile name.">
++        Profiles · <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_INDICATOR_DESCRIPTION" desc="Accessibility label of the small proxy icon on the bottom bar profile chip.">
++        Using <ph name="PROXY_TYPE">%1$s<ex>SOCKS5</ex></ph> proxy
++      </message>
++      <message name="IDS_BROWSER_PROFILE_ROW_DESCRIPTION" desc="Accessibility label of a profile row: name, status, proxy, fingerprint.">
++        <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>, <ph name="STATUS">%2$s<ex>Active</ex></ph>. Proxy: <ph name="PROXY">%3$s<ex>Direct connection</ex></ph>. Fingerprint: <ph name="FINGERPRINT">%4$s<ex>Off</ex></ph>.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_MORE_OPTIONS" desc="Accessibility label of the overflow button on a profile row.">
++        More options for <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>
++      </message>
++      <message name="IDS_BROWSER_PROFILE_CHIP_DIRECT" desc="Chip label on a profile row when the profile uses no proxy.">
++        Direct connection
++      </message>
++      <message name="IDS_BROWSER_PROFILE_CHIP_FP_OFF" desc="Chip label on a profile row when the fingerprint is turned off.">
++        Real device
++      </message>
++      <message name="IDS_BROWSER_PROFILE_CHIP_PROXY_DESCRIPTION" desc="Accessibility label of the proxy chip on a profile row.">
++        Proxy: <ph name="PROXY">%1$s<ex>Direct connection</ex></ph>. Tap to change.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_CHIP_FP_DESCRIPTION" desc="Accessibility label of the fingerprint chip on a profile row.">
++        Fingerprint: <ph name="FINGERPRINT">%1$s<ex>Real device</ex></ph>. Tap to change.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_DELETE_ACTIVE_HINT" desc="Message shown when trying to delete the profile currently in use.">
++        Switch to another profile before deleting this one
++      </message>
++      <message name="IDS_BROWSER_PROFILE_EDITOR_HELPER" desc="Helper text under the profile name field.">
++        Tabs, cookies, history, and site data stay inside this profile.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_COLOR_SELECTED" desc="Accessibility label of the selected color swatch.">
++        <ph name="COLOR_NAME">%1$s<ex>Blue</ex></ph>, selected
++      </message>
++      <message name="IDS_BROWSER_PROFILE_COLOR_BLUE" desc="Profile color name.">
++        Blue
++      </message>
++      <message name="IDS_BROWSER_PROFILE_COLOR_TEAL" desc="Profile color name.">
++        Teal
++      </message>
++      <message name="IDS_BROWSER_PROFILE_COLOR_ROSE" desc="Profile color name.">
++        Rose
++      </message>
++      <message name="IDS_BROWSER_PROFILE_COLOR_AMBER" desc="Profile color name.">
++        Amber
++      </message>
++      <message name="IDS_BROWSER_PROFILE_COLOR_PURPLE" desc="Profile color name.">
++        Purple
++      </message>
++      <message name="IDS_BROWSER_PROFILE_COLOR_GREEN" desc="Profile color name.">
++        Green
++      </message>
++      <message name="IDS_BROWSER_PROFILE_COLOR_ORANGE" desc="Profile color name.">
++        Orange
++      </message>
++      <message name="IDS_BROWSER_PROFILE_COLOR_INDIGO" desc="Profile color name.">
++        Indigo
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_MODE_LABEL" desc="Section label above the proxy connection type selector.">
++        Connection type
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_DESC_DIRECT" desc="Explains the direct (no proxy) mode.">
++        This profile connects without a proxy, using the device’s network.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_DESC_SOCKS5" desc="Explains the SOCKS5 proxy mode.">
++        Send this profile’s traffic through a SOCKS5 server. Host names are resolved by the proxy.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_DESC_HTTP" desc="Explains the HTTP CONNECT proxy mode.">
++        Send this profile’s traffic through an HTTP proxy that supports CONNECT.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_DESC_SINGBOX" desc="Explains the embedded sing-box mode.">
++        Use the built-in sing-box core with a share link or outbound JSON, for VLESS, VMess, Trojan, Shadowsocks, Hysteria2, or TUIC.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_SERVER_LABEL" desc="Section label above proxy host and port fields.">
++        Server
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_AUTH_LABEL" desc="Section label above optional proxy username and password fields.">
++        Sign-in (optional)
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_LINK_TAB" desc="Toggle option to enter a sing-box share link.">
++        Link
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_JSON_TAB" desc="Toggle option to enter sing-box outbound JSON.">
++        Outbound JSON
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_LINK_FIELD" desc="Hint of the sing-box share link field.">
++        Paste a share link
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_JSON_FIELD" desc="Hint of the sing-box outbound JSON field.">
++        Paste one outbound object
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_JSON_HELPER" desc="Helper text of the sing-box outbound JSON field.">
++        One sing-box outbound JSON object with type, server and server_port
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_CORE_TITLE" desc="Title of the sing-box core status card.">
++        sing-box core
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_UNAVAILABLE" desc="Shown when the embedded sing-box core cannot run on this device CPU architecture.">
++        sing-box isn’t available on this device’s processor. Choose another connection type.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_SINGBOX_START_FAILED" desc="Status shown when the sing-box core failed to start.">
++        Couldn’t start · version <ph name="VERSION">%1$s<ex>1.12.22</ex></ph>
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_KILL_SWITCH_ON" desc="Explains that the kill switch blocks sing-box traffic while the core is stopped.">
++        Kill switch is on: sing-box profiles can’t load pages until the core runs, so nothing leaks through your real connection.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_KILL_SWITCH_READY" desc="Explains the kill switch while the sing-box core is running.">
++        If the core stops, sing-box profiles are blocked instead of falling back to your real connection.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_TIMEOUT" desc="Friendly proxy test error: timeout.">
++        Timed out. The server didn’t answer within 5 seconds.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_REFUSED" desc="Friendly proxy test error: connection refused.">
++        The server refused the connection. Check the host and port.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_DNS" desc="Friendly proxy test error: host not found.">
++        Couldn’t find this server. Check the address.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_AUTH" desc="Friendly proxy test error: authentication rejected or required.">
++        The proxy rejected the sign-in. Check the username and password.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_UNREACHABLE" desc="Friendly proxy test error: network unreachable.">
++        The network can’t reach this server. Check your connection.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_PROTOCOL" desc="Friendly proxy test error: the server is not a SOCKS5 proxy.">
++        The server didn’t answer like a SOCKS5 proxy.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_INVALID_CONFIG" desc="Friendly sing-box test error: configuration rejected.">
++        sing-box rejected this configuration.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_CONFIG_VALID" desc="Test result when the sing-box config is valid and has no TCP endpoint to probe.">
++        Configuration is valid
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_CONFIG_VALID_UDP" desc="Test result for QUIC/UDP-only sing-box protocols, which cannot be probed over TCP.">
++        Configuration is valid. QUIC/UDP servers can’t be pinged, so connect to check it.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_DETAIL" desc="Secondary technical detail under a friendly proxy test error.">
++        Details: <ph name="DETAIL">%1$s<ex>Connection reset</ex></ph>
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_APPLY_FAILED" desc="Message shown when a saved proxy could not be applied and the kill switch keeps the profile blocked.">
++        Saved, but the proxy couldn’t start. This profile stays blocked until it does.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_OFF_HINT" desc="Shown when the per-profile fingerprint is off.">
++        Off: this profile shows the device’s real language, time zone, and hardware.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_PREVIEW_LABEL" desc="Section label above the fingerprint preview.">
++        What sites will see
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_ROW_LANGUAGE" desc="Fingerprint preview row label.">
++        Language
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_ROW_TIMEZONE" desc="Fingerprint preview row label.">
++        Time zone
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_ROW_DEVICE" desc="Fingerprint preview row label.">
++        Device
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_ROW_HARDWARE" desc="Fingerprint preview row label.">
++        Hardware
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_ROW_SCREEN" desc="Fingerprint preview row label.">
++        Screen
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_ROW_GPU" desc="Fingerprint preview row label.">
++        GPU
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_ROW_CLIENT_HINTS" desc="Fingerprint preview row label.">
++        Client Hints
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_ROW_USER_AGENT" desc="Fingerprint preview row label.">
++        User agent
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_HARDWARE_VALUE" desc="Fingerprint preview hardware value: CPU cores and memory in GB.">
++        <ph name="CORES">%1$d<ex>8</ex></ph> cores · <ph name="MEMORY_GB">%2$s<ex>8</ex></ph> GB RAM
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_SEED_HELP" desc="Explains what the fingerprint seed controls.">
++        Canvas, WebGL, and audio noise come from this seed, so they stay stable across visits.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_REGENERATE_CONFIRM_TITLE" desc="Title of the confirmation before generating a new fingerprint seed.">
++        Generate a new seed?
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_REGENERATE_CONFIRM_MESSAGE" desc="Body of the confirmation before generating a new fingerprint seed.">
++        Sites that recognized this profile will see a different device. The change applies when you save.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_FP_REGENERATE_CONFIRM_ACTION" desc="Confirm button for generating a new fingerprint seed.">
++        Generate
++      </message>
+       <!-- Loading modal dialog strings -->
+       <message name="IDS_LOADING_MODAL_DIALOG_CONTENT_DESCRIPTION" desc="Accessibility content description for the fullscreen loading modal dialog.">
+         Loading…

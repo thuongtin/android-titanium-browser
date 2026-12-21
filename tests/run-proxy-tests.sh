@@ -22,7 +22,7 @@ fi
 echo "PASS: all patches/docs/tests/scripts/singbox files < 800 lines"
 
 echo "=== 2. Shell syntax, build-local.sh RETURN-trap, & all-path libbox wiring gate ==="
-bash -n "$REPO_ROOT/common.sh" "$REPO_ROOT/build.sh" "$REPO_ROOT/foss.sh" "$REPO_ROOT/build-local.sh" "$REPO_ROOT/scripts/build-libbox.sh" "$REPO_ROOT/tests/run-proxy-tests.sh"
+bash -n "$REPO_ROOT/common.sh" "$REPO_ROOT/build.sh" "$REPO_ROOT/foss.sh" "$REPO_ROOT/build-local.sh" "$REPO_ROOT/scripts/build-libbox.sh" "$REPO_ROOT/tests/run-proxy-tests.sh" "$REPO_ROOT/tests/run-ui-redesign-tests.sh"
 # Verify all build entrypoints (build-local.sh, build.sh, foss.sh) invoke ensure_singbox_libbox (Codex R6 #1)
 grep -q "ensure_singbox_libbox" "$REPO_ROOT/build-local.sh"
 grep -q "ensure_singbox_libbox" "$REPO_ROOT/build.sh"
@@ -782,3 +782,6 @@ mkdir -p "$TMP_DIR/classes"
 "$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.SingBoxConfigBuilderTest
 "$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.BrowserProfileFingerprintTest
 "$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.MultiInstanceStoreQueueTest
+
+echo "=== 4. Profile UI redesign guards and UI helper tests (patches 0025+) ==="
+bash "$REPO_ROOT/tests/run-ui-redesign-tests.sh"

@@ -1,0 +1,362 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Mon, 21 Dec 2026 12:11:00 +0700
+Subject: [PATCH] Refresh profile bottom bar pill and app menu entry with active profile name
+
+---
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java
+--- a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java
+@@ -59,7 +59,9 @@ import org.chromium.chrome.browser.omaha.UpdateMenuItemHelper;
+ import org.chromium.chrome.browser.open_in_app.OpenInAppMenuItemProvider;
+ import org.chromium.chrome.browser.preferences.Pref;
+ import org.chromium.chrome.browser.printing.PrintingDelegate;
++import org.chromium.chrome.browser.profiles.BrowserProfileInfo;
+ import org.chromium.chrome.browser.profiles.Profile;
++import org.chromium.chrome.browser.profiles.ProfileManager;
+ import org.chromium.chrome.browser.readaloud.ReadAloudController;
+ import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelper;
+ import org.chromium.chrome.browser.recent_tabs.RecentlyClosedEntriesManager;
+@@ -1384,8 +1386,7 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
+     }
+ 
+     private ListItem buildBrowserProfilesItem() {
+-        return new ListItem(
+-                AppMenuHandler.AppMenuItemType.STANDARD,
++        PropertyModel model =
+                 AppMenuItemUtils.buildModelForStandardMenuItem(
+                         mContext,
+                         getAppMenuItemTheme(),
+@@ -1394,7 +1395,23 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
+                         shouldShowIconBeforeItem()
+                                 ? R.drawable.ic_browser_profiles_24dp
+                                 : Resources.ID_NULL,
+-                        isMenuIconAtStart()));
++                        isMenuIconAtStart());
++        // With several profiles, name the active one so it is visible without the bottom bar
++        // (tablets have no profile chip).
++        if (ProfileManager.isInitialized()) {
++            List<BrowserProfileInfo> profiles = ProfileManager.getBrowserProfiles();
++            if (profiles.size() > 1) {
++                for (BrowserProfileInfo info : profiles) {
++                    if (!info.isActive) continue;
++                    model.set(
++                            AppMenuItemProperties.TITLE,
++                            mContext.getString(
++                                    R.string.menu_browser_profiles_with_active, info.displayName));
++                    break;
++                }
++            }
++        }
++        return new ListItem(AppMenuHandler.AppMenuItemType.STANDARD, model);
+     }
+ 
+     private ListItem buildSettingsItem() {
+diff --git a/chrome/browser/ui/android/bottombar/BUILD.gn b/chrome/browser/ui/android/bottombar/BUILD.gn
+--- a/chrome/browser/ui/android/bottombar/BUILD.gn
++++ b/chrome/browser/ui/android/bottombar/BUILD.gn
+@@ -16,6 +16,7 @@ android_resources("java_resources") {
+     "java/res/drawable/bottom_bar_profile_pill_background.xml",
+     "java/res/drawable/ic_profile_chevron_left_24dp.xml",
+     "java/res/drawable/ic_profile_chevron_right_24dp.xml",
++    "java/res/drawable/ic_profile_proxy_indicator_16dp.xml",
+     "java/res/layout/bottom_bar_app_menu_template.xml",
+     "java/res/layout/bottom_bar_education_content.xml",
+     "java/res/layout/bottom_bar_generic_template.xml",
+diff --git a/chrome/browser/ui/android/bottombar/java/res/drawable/bottom_bar_profile_pill_background.xml b/chrome/browser/ui/android/bottombar/java/res/drawable/bottom_bar_profile_pill_background.xml
+--- a/chrome/browser/ui/android/bottombar/java/res/drawable/bottom_bar_profile_pill_background.xml
++++ b/chrome/browser/ui/android/bottombar/java/res/drawable/bottom_bar_profile_pill_background.xml
+@@ -4,15 +4,14 @@ Copyright 2026 The Chromium Authors
+ Use of this source code is governed by a BSD-style license that can be
+ found in the LICENSE file.
+ -->
++<!-- Default pill; BottomBarProfileController re-tints it from the bar icon color so it
++     follows light, dark, and incognito schemes. -->
+ <ripple xmlns:android="http://schemas.android.com/apk/res/android"
+     android:color="?attr/colorControlHighlight">
+     <item>
+         <shape android:shape="rectangle">
+             <corners android:radius="18dp" />
+-            <solid android:color="#18808080" />
+-            <stroke
+-                android:width="1dp"
+-                android:color="#28808080" />
++            <solid android:color="#1F808080" />
+         </shape>
+     </item>
+ </ripple>
+diff --git a/chrome/browser/ui/android/bottombar/java/res/drawable/ic_profile_proxy_indicator_16dp.xml b/chrome/browser/ui/android/bottombar/java/res/drawable/ic_profile_proxy_indicator_16dp.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/android/bottombar/java/res/drawable/ic_profile_proxy_indicator_16dp.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<!-- Globe glyph marking that the active profile routes traffic through a proxy. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="16dp"
++    android:height="16dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM11,19.93c-3.95,-0.49 -7,-3.85 -7,-7.93 0,-0.62 0.08,-1.21 0.21,-1.79L9,15v1c0,1.1 0.9,2 2,2v1.93zM17.9,17.39c-0.26,-0.81 -1,-1.39 -1.9,-1.39h-1v-3c0,-0.55 -0.45,-1 -1,-1H8v-2h2c0.55,0 1,-0.45 1,-1V7h2c1.1,0 2,-0.9 2,-2v-0.41c2.93,1.19 5,4.06 5,7.41 0,2.08 -0.8,3.97 -2.1,5.39z" />
++</vector>
+diff --git a/chrome/browser/ui/android/bottombar/java/res/layout/bottom_bar_layout.xml b/chrome/browser/ui/android/bottombar/java/res/layout/bottom_bar_layout.xml
+--- a/chrome/browser/ui/android/bottombar/java/res/layout/bottom_bar_layout.xml
++++ b/chrome/browser/ui/android/bottombar/java/res/layout/bottom_bar_layout.xml
+@@ -19,14 +19,15 @@ found in the LICENSE file.
+     android:baselineAligned="false"
+     android:background="@android:color/transparent">
+ 
+-    <!-- Left-corner quick profile switcher: < [avatar + name] > -->
++    <!-- Left-corner quick profile switcher: < [avatar + name] >. The arrows are
++         hidden while there is only one profile. -->
+     <LinearLayout
+         android:id="@+id/profile_switcher_container"
+         android:layout_width="wrap_content"
+         android:layout_height="match_parent"
+         android:orientation="horizontal"
+         android:gravity="center_vertical"
+-        android:paddingStart="2dp"
++        android:paddingStart="4dp"
+         android:paddingEnd="4dp">
+ 
+         <ImageButton
+@@ -41,12 +42,12 @@ found in the LICENSE file.
+         <LinearLayout
+             android:id="@+id/profile_chip_button"
+             android:layout_width="wrap_content"
+-            android:layout_height="34dp"
++            android:layout_height="@dimen/bottom_bar_profile_chip_height"
+             android:minWidth="48dp"
+             android:orientation="horizontal"
+             android:gravity="center_vertical"
+             android:paddingStart="6dp"
+-            android:paddingEnd="10dp"
++            android:paddingEnd="12dp"
+             android:background="@drawable/bottom_bar_profile_pill_background"
+             android:clickable="true"
+             android:focusable="true"
+@@ -57,21 +58,32 @@ found in the LICENSE file.
+                 android:layout_width="@dimen/bottom_bar_profile_avatar_size"
+                 android:layout_height="@dimen/bottom_bar_profile_avatar_size"
+                 android:gravity="center"
++                android:importantForAccessibility="no"
+                 android:includeFontPadding="false"
+                 android:textColor="@android:color/white"
+-                android:textSize="11sp"
++                android:textSize="12sp"
+                 android:textStyle="bold" />
+ 
+             <TextView
+                 android:id="@+id/profile_chip_name"
+                 android:layout_width="wrap_content"
+                 android:layout_height="wrap_content"
+-                android:layout_marginStart="6dp"
++                android:layout_marginStart="8dp"
++                android:importantForAccessibility="no"
+                 android:maxWidth="@dimen/bottom_bar_profile_name_max_width"
+                 android:maxLines="1"
+                 android:ellipsize="end"
+-                android:textSize="12sp"
+-                android:textStyle="bold" />
++                android:fontFamily="sans-serif-medium"
++                android:textSize="13sp" />
++
++            <ImageView
++                android:id="@+id/profile_chip_proxy_icon"
++                android:layout_width="@dimen/bottom_bar_profile_proxy_icon_size"
++                android:layout_height="@dimen/bottom_bar_profile_proxy_icon_size"
++                android:layout_marginStart="4dp"
++                android:importantForAccessibility="no"
++                android:src="@drawable/ic_profile_proxy_indicator_16dp"
++                android:visibility="gone" />
+         </LinearLayout>
+ 
+         <ImageButton
+diff --git a/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml b/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml
+--- a/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml
++++ b/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml
+@@ -31,7 +31,9 @@ found in the LICENSE file.
+     <!-- How far the long-press menu overlaps the top of the bottom bar, like the
+          toolbar menu. -->
+     <dimen name="bottom_bar_long_press_menu_overlap">2dp</dimen>
+-    <dimen name="bottom_bar_profile_arrow_width">38dp</dimen>
+-    <dimen name="bottom_bar_profile_avatar_size">22dp</dimen>
++    <dimen name="bottom_bar_profile_arrow_width">40dp</dimen>
++    <dimen name="bottom_bar_profile_chip_height">36dp</dimen>
++    <dimen name="bottom_bar_profile_avatar_size">24dp</dimen>
+     <dimen name="bottom_bar_profile_name_max_width">88dp</dimen>
++    <dimen name="bottom_bar_profile_proxy_icon_size">14dp</dimen>
+ </resources>
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
+@@ -6,10 +6,14 @@ package org.chromium.chrome.browser.ui.bottombar;
+ 
+ import android.content.Context;
+ import android.content.res.ColorStateList;
++import android.graphics.Color;
+ import android.graphics.drawable.GradientDrawable;
++import android.graphics.drawable.RippleDrawable;
+ import android.view.Menu;
++import android.view.MenuItem;
+ import android.view.View;
+ import android.widget.ImageButton;
++import android.widget.ImageView;
+ import android.widget.PopupMenu;
+ import android.widget.TextView;
+ import android.widget.Toast;
+@@ -27,11 +31,18 @@ import org.chromium.chrome.browser.profiles.ProfileManager;
+ import java.util.ArrayList;
+ import java.util.List;
+ 
+-/** Controls the left-corner profile switcher (< [●A Name] >) in the bottom bar. */
++/**
++ * Controls the left-corner profile switcher in the bottom bar: a pill with the active profile
++ * avatar and name, a small globe when a proxy is active, and previous/next arrows that only show
++ * when there is more than one profile.
++ */
+ @NullMarked
+ public class BottomBarProfileController implements ProfileManager.Observer, Destroyable {
+-    private static final float DISABLED_ARROW_ALPHA = 0.36f;
+     private static final int MANAGE_MENU_ITEM_ID = 10000;
++    private static final int PROFILE_MENU_GROUP = 0;
++    private static final int MANAGE_MENU_GROUP = 1;
++    private static final int PILL_FILL_ALPHA = 0x1F;
++    private static final int PILL_RIPPLE_ALPHA = 0x33;
+ 
+     private final Context mContext;
+     private final View mContainer;
+@@ -40,6 +51,7 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+     private final View mChipButton;
+     private final TextView mAvatarView;
+     private final TextView mNameView;
++    private final ImageView mProxyIconView;
+     private final NullableObservableSupplier<Profile> mProfileSupplier;
+     private final Callback<@Nullable Profile> mProfileCallback = (profile) -> refresh();
+ 
+@@ -56,6 +68,7 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+         mChipButton = bottomBarView.findViewById(R.id.profile_chip_button);
+         mAvatarView = bottomBarView.findViewById(R.id.profile_chip_avatar);
+         mNameView = bottomBarView.findViewById(R.id.profile_chip_name);
++        mProxyIconView = bottomBarView.findViewById(R.id.profile_chip_proxy_icon);
+         mProfileSupplier = profileSupplier;
+ 
+         mPrevButton.setOnClickListener(v -> cycleProfile(-1));
+@@ -85,12 +98,27 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+         mPrevButton.setImageTintList(tint);
+         mNextButton.setImageTintList(tint);
+         mNameView.setTextColor(tint);
++        mProxyIconView.setImageTintList(tint);
++        // Derive the pill from the bar icon color so it keeps contrast in light, dark, and
++        // incognito schemes instead of a fixed grey.
++        int base = tint.getDefaultColor();
++        GradientDrawable pill = new GradientDrawable();
++        pill.setShape(GradientDrawable.RECTANGLE);
++        pill.setCornerRadius(mChipButton.getResources().getDisplayMetrics().density * 18);
++        pill.setColor(withAlpha(base, PILL_FILL_ALPHA));
++        mChipButton.setBackground(
++                new RippleDrawable(
++                        ColorStateList.valueOf(withAlpha(base, PILL_RIPPLE_ALPHA)), pill, null));
++    }
++
++    private static int withAlpha(int color, int alpha) {
++        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
+     }
+ 
+     public void refresh() {
+         if (!ProfileManager.isInitialized()) {
+             String fallbackName = ProfileManager.getActiveProfileDirectoryName();
+-            bindChip(fallbackName, fallbackName, 0);
++            bindChip(fallbackName, 0, null);
+             updateArrowState(false);
+             return;
+         }
+@@ -112,38 +140,46 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+         if (mActiveIndex >= 0) {
+             BrowserProfileInfo active = profiles.get(mActiveIndex);
+             BrowserProfileProxyConfig proxy = ProfileManager.getBrowserProfileProxy(active.dirName);
+-            String chipLabel =
+-                    proxy.isEnabled()
+-                            ? active.displayName + " · " + proxy.getTypeLabel()
+-                            : active.displayName;
+-            bindChip(active.displayName, chipLabel, active.colorIndex);
+-            mChipButton.setContentDescription(
+-                    mContext.getString(
+-                            R.string.browser_profile_chip_content_description, chipLabel));
++            bindChip(
++                    active.displayName,
++                    active.colorIndex,
++                    proxy.isEnabled() ? proxy.getTypeLabel() : null);
+         } else {
+             String fallback = ProfileManager.getActiveProfileDirectoryName();
+-            bindChip(fallback, fallback, 0);
++            bindChip(fallback, 0, null);
+         }
+ 
+         boolean canCycle = profiles.size() > 1 && mDelegate != null;
+         updateArrowState(canCycle);
+     }
+ 
+-    private void bindChip(String initialSource, String displayLabel, int colorIndex) {
+-        mAvatarView.setText(BrowserProfileInfo.getInitial(initialSource));
++    private void bindChip(String displayName, int colorIndex, @Nullable String proxyType) {
++        mAvatarView.setText(BrowserProfileInfo.getInitial(displayName));
+         GradientDrawable badge = new GradientDrawable();
+         badge.setShape(GradientDrawable.OVAL);
+         badge.setColor(BrowserProfileInfo.getPaletteColor(colorIndex));
+         mAvatarView.setBackground(badge);
+-        mNameView.setText(displayLabel);
++        mNameView.setText(displayName);
++        mProxyIconView.setVisibility(proxyType != null ? View.VISIBLE : View.GONE);
++        String description =
++                mContext.getString(R.string.browser_profile_chip_content_description, displayName);
++        if (proxyType != null) {
++            description +=
++                    " "
++                            + mContext.getString(
++                                    R.string.browser_profile_proxy_indicator_description,
++                                    proxyType);
++        }
++        mChipButton.setContentDescription(description);
+     }
+ 
++    /** Arrows only make sense with two or more profiles; hide them to save bar width. */
+     private void updateArrowState(boolean canCycle) {
++        int visibility = canCycle ? View.VISIBLE : View.GONE;
+         mPrevButton.setEnabled(canCycle);
+         mNextButton.setEnabled(canCycle);
+-        float alpha = canCycle ? 1.0f : DISABLED_ARROW_ALPHA;
+-        mPrevButton.setAlpha(alpha);
+-        mNextButton.setAlpha(alpha);
++        mPrevButton.setVisibility(visibility);
++        mNextButton.setVisibility(visibility);
+     }
+ 
+     private void cycleProfile(int delta) {
+@@ -179,13 +215,15 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+             BrowserProfileProxyConfig proxy = ProfileManager.getBrowserProfileProxy(info.dirName);
+             String name =
+                     proxy.isEnabled()
+-                            ? info.displayName + " (" + proxy.getTypeLabel() + ")"
++                            ? info.displayName + " · " + proxy.getTypeLabel()
+                             : info.displayName;
+-            String label = info.isActive ? "✓  " + name : name;
+-            menu.add(0, i, i, label);
++            MenuItem item = menu.add(PROFILE_MENU_GROUP, i, i, name);
++            item.setCheckable(true);
++            item.setChecked(info.isActive);
+         }
++        menu.setGroupCheckable(PROFILE_MENU_GROUP, true, true);
+         menu.add(
+-                1,
++                MANAGE_MENU_GROUP,
+                 MANAGE_MENU_ITEM_ID,
+                 mProfiles.size(),
+                 mContext.getString(R.string.browser_profile_manage_action));

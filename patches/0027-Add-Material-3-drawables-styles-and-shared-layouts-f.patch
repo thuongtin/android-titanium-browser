@@ -1,0 +1,426 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Mon, 21 Dec 2026 12:03:00 +0700
+Subject: [PATCH] Add Material 3 drawables, styles and shared layouts for browser profile UI
+
+---
+diff --git a/chrome/android/chrome_java_resources.gni b/chrome/android/chrome_java_resources.gni
+--- a/chrome/android/chrome_java_resources.gni
++++ b/chrome/android/chrome_java_resources.gni
+@@ -296,6 +296,16 @@ chrome_java_resources = [
+   "java/res/drawable/ic_profile_edit_20dp.xml",
+   "java/res/drawable/ic_profile_proxy_20dp.xml",
+   "java/res/drawable/ic_profile_fingerprint_20dp.xml",
++  "java/res/drawable/ic_profile_add_20dp.xml",
++  "java/res/drawable/ic_profile_check_circle_20dp.xml",
++  "java/res/drawable/ic_profile_check_20dp.xml",
++  "java/res/drawable/ic_profile_error_20dp.xml",
++  "java/res/drawable/ic_profile_shield_20dp.xml",
++  "java/res/drawable/ic_profile_more_24dp.xml",
++  "java/res/drawable/ic_profile_refresh_20dp.xml",
++  "java/res/drawable/browser_profile_row_background.xml",
++  "java/res/drawable/browser_profile_section_background.xml",
++  "java/res/drawable/browser_profile_option_background.xml",
+   "java/res/drawable/ic_checkmark_24dp.xml",
+   "java/res/drawable/ic_cloud_off_24dp.xml",
+   "java/res/drawable/ic_cloud_offline_24dp.xml",
+@@ -436,6 +446,8 @@ chrome_java_resources = [
+   "java/res/layout/browser_profile_manager_sheet.xml",
+   "java/res/layout/browser_profile_proxy_dialog.xml",
+   "java/res/layout/browser_profile_fingerprint_dialog.xml",
++  "java/res/layout/browser_profile_fingerprint_option.xml",
++  "java/res/layout/browser_profile_fingerprint_preview_row.xml",
+   "java/res/layout/account_chooser_dialog_title.xml",
+   "java/res/layout/account_management_account_row.xml",
+   "java/res/layout/account_management_account_row_with_ai_tier_ring.xml",
+@@ -659,6 +671,7 @@ chrome_java_resources = [
+   "java/res/values-w800dp/dimens.xml",
+   "java/res/values/attrs.xml",
+   "java/res/values/bools.xml",
++  "java/res/values/browser_profile_styles.xml",
+   "java/res/values/colors.xml",
+   "java/res/values/dimens.xml",
+   "java/res/values/drawables.xml",
+diff --git a/chrome/android/java/res/drawable/browser_profile_option_background.xml b/chrome/android/java/res/drawable/browser_profile_option_background.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/drawable/browser_profile_option_background.xml
+@@ -0,0 +1,33 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<ripple xmlns:android="http://schemas.android.com/apk/res/android"
++    android:color="?attr/colorControlHighlight">
++    <item android:id="@android:id/mask">
++        <shape android:shape="rectangle">
++            <corners android:radius="16dp" />
++            <solid android:color="@android:color/white" />
++        </shape>
++    </item>
++    <item>
++        <selector>
++            <item android:state_activated="true">
++                <shape android:shape="rectangle">
++                    <corners android:radius="16dp" />
++                    <solid android:color="?attr/colorSecondaryContainer" />
++                    <stroke android:width="2dp" android:color="?attr/colorPrimary" />
++                </shape>
++            </item>
++            <item>
++                <shape android:shape="rectangle">
++                    <corners android:radius="16dp" />
++                    <solid android:color="@android:color/transparent" />
++                    <stroke android:width="1dp" android:color="?attr/colorOutlineVariant" />
++                </shape>
++            </item>
++        </selector>
++    </item>
++</ripple>
+diff --git a/chrome/android/java/res/drawable/browser_profile_row_background.xml b/chrome/android/java/res/drawable/browser_profile_row_background.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/drawable/browser_profile_row_background.xml
+@@ -0,0 +1,31 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<ripple xmlns:android="http://schemas.android.com/apk/res/android"
++    android:color="?attr/colorControlHighlight">
++    <item android:id="@android:id/mask">
++        <shape android:shape="rectangle">
++            <corners android:radius="20dp" />
++            <solid android:color="@android:color/white" />
++        </shape>
++    </item>
++    <item>
++        <selector>
++            <item android:state_activated="true">
++                <shape android:shape="rectangle">
++                    <corners android:radius="20dp" />
++                    <solid android:color="?attr/colorSecondaryContainer" />
++                </shape>
++            </item>
++            <item>
++                <shape android:shape="rectangle">
++                    <corners android:radius="20dp" />
++                    <solid android:color="@android:color/transparent" />
++                </shape>
++            </item>
++        </selector>
++    </item>
++</ripple>
+diff --git a/chrome/android/java/res/drawable/browser_profile_section_background.xml b/chrome/android/java/res/drawable/browser_profile_section_background.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/drawable/browser_profile_section_background.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<shape xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shape="rectangle">
++    <corners android:radius="16dp" />
++    <solid android:color="?attr/colorSurfaceContainerHigh" />
++</shape>
+diff --git a/chrome/android/java/res/drawable/ic_profile_add_20dp.xml b/chrome/android/java/res/drawable/ic_profile_add_20dp.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/drawable/ic_profile_add_20dp.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
++</vector>
+diff --git a/chrome/android/java/res/drawable/ic_profile_check_20dp.xml b/chrome/android/java/res/drawable/ic_profile_check_20dp.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/drawable/ic_profile_check_20dp.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z" />
++</vector>
+diff --git a/chrome/android/java/res/drawable/ic_profile_check_circle_20dp.xml b/chrome/android/java/res/drawable/ic_profile_check_circle_20dp.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/drawable/ic_profile_check_circle_20dp.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM10,17l-5,-5 1.41,-1.41L10,14.17l7.59,-7.59L19,8l-9,9z" />
++</vector>
+diff --git a/chrome/android/java/res/drawable/ic_profile_error_20dp.xml b/chrome/android/java/res/drawable/ic_profile_error_20dp.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/drawable/ic_profile_error_20dp.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,17h-2v-2h2v2zM13,13h-2L11,7h2v6z" />
++</vector>
+diff --git a/chrome/android/java/res/drawable/ic_profile_more_24dp.xml b/chrome/android/java/res/drawable/ic_profile_more_24dp.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/drawable/ic_profile_more_24dp.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M12,8c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2zM12,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2zM12,16c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z" />
++</vector>
+diff --git a/chrome/android/java/res/drawable/ic_profile_refresh_20dp.xml b/chrome/android/java/res/drawable/ic_profile_refresh_20dp.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/drawable/ic_profile_refresh_20dp.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z" />
++</vector>
+diff --git a/chrome/android/java/res/drawable/ic_profile_shield_20dp.xml b/chrome/android/java/res/drawable/ic_profile_shield_20dp.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/drawable/ic_profile_shield_20dp.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5l-9,-4zM10,17l-4,-4 1.41,-1.41L10,14.17l6.59,-6.59L18,9l-8,8z" />
++</vector>
+diff --git a/chrome/android/java/res/layout/browser_profile_fingerprint_option.xml b/chrome/android/java/res/layout/browser_profile_fingerprint_option.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/layout/browser_profile_fingerprint_option.xml
+@@ -0,0 +1,50 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<!-- One selectable device preset card in the fingerprint dialog. -->
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:layout_marginBottom="8dp"
++    android:background="@drawable/browser_profile_option_background"
++    android:clickable="true"
++    android:focusable="true"
++    android:gravity="center_vertical"
++    android:minHeight="64dp"
++    android:orientation="horizontal"
++    android:paddingVertical="10dp"
++    android:paddingStart="4dp"
++    android:paddingEnd="16dp">
++
++    <RadioButton
++        android:id="@+id/fp_option_radio"
++        android:layout_width="48dp"
++        android:layout_height="48dp"
++        android:clickable="false"
++        android:focusable="false"
++        android:importantForAccessibility="no" />
++
++    <LinearLayout
++        android:layout_width="0dp"
++        android:layout_height="wrap_content"
++        android:layout_marginStart="4dp"
++        android:layout_weight="1"
++        android:orientation="vertical">
++
++        <TextView
++            android:id="@+id/fp_option_title"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:textAppearance="@style/TextAppearance.TextLarge.Primary" />
++
++        <TextView
++            android:id="@+id/fp_option_subtitle"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="2dp"
++            android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
++    </LinearLayout>
++</LinearLayout>
+diff --git a/chrome/android/java/res/layout/browser_profile_fingerprint_preview_row.xml b/chrome/android/java/res/layout/browser_profile_fingerprint_preview_row.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/layout/browser_profile_fingerprint_preview_row.xml
+@@ -0,0 +1,27 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<!-- One "label: value" line in the fingerprint preview. -->
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="horizontal"
++    android:paddingVertical="6dp">
++
++    <TextView
++        android:id="@+id/fp_preview_label"
++        android:layout_width="104dp"
++        android:layout_height="wrap_content"
++        android:layout_marginEnd="12dp"
++        android:textAppearance="@style/TextAppearance.TextSmall.Secondary" />
++
++    <TextView
++        android:id="@+id/fp_preview_value"
++        android:layout_width="0dp"
++        android:layout_height="wrap_content"
++        android:layout_weight="1"
++        android:textAppearance="@style/TextAppearance.TextMedium.Primary" />
++</LinearLayout>
+diff --git a/chrome/android/java/res/values/browser_profile_styles.xml b/chrome/android/java/res/values/browser_profile_styles.xml
+new file mode 100644
+--- /dev/null
++++ b/chrome/android/java/res/values/browser_profile_styles.xml
+@@ -0,0 +1,54 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<resources>
++    <!-- Small section heading used inside browser profile dialogs. -->
++    <style name="BrowserProfileSectionLabel">
++        <item name="android:layout_width">wrap_content</item>
++        <item name="android:layout_height">wrap_content</item>
++        <item name="android:layout_marginBottom">8dp</item>
++        <item name="android:accessibilityHeading">true</item>
++        <item name="android:textAppearance">@style/TextAppearance.TextMediumThick.Secondary</item>
++    </style>
++
++    <!-- Equal-width segment inside a MaterialButtonToggleGroup. -->
++    <style name="BrowserProfileSegment" parent="Widget.Material3.Button.OutlinedButton">
++        <item name="android:layout_width">0dp</item>
++        <item name="android:layout_height">wrap_content</item>
++        <item name="android:layout_weight">1</item>
++        <item name="android:minWidth">0dp</item>
++        <item name="android:minHeight">48dp</item>
++        <item name="android:paddingStart">4dp</item>
++        <item name="android:paddingEnd">4dp</item>
++        <item name="android:maxLines">1</item>
++        <item name="android:ellipsize">end</item>
++        <item name="android:textAllCaps">false</item>
++    </style>
++
++    <!-- Content-sized segment for short toggle groups. -->
++    <style name="BrowserProfileSegment.Wrap">
++        <item name="android:layout_width">wrap_content</item>
++        <item name="android:layout_weight">0</item>
++        <item name="android:paddingStart">16dp</item>
++        <item name="android:paddingEnd">16dp</item>
++    </style>
++
++    <!-- Icon + text note row (leak guard, parsed outbound, test result). -->
++    <style name="BrowserProfileNoteRow">
++        <item name="android:layout_width">match_parent</item>
++        <item name="android:layout_height">wrap_content</item>
++        <item name="android:orientation">horizontal</item>
++        <item name="android:gravity">top</item>
++        <item name="android:paddingVertical">4dp</item>
++    </style>
++
++    <style name="BrowserProfileNoteIcon">
++        <item name="android:layout_width">20dp</item>
++        <item name="android:layout_height">20dp</item>
++        <item name="android:layout_marginEnd">12dp</item>
++        <item name="android:importantForAccessibility">no</item>
++    </style>
++</resources>

@@ -1,0 +1,354 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Mon, 21 Dec 2026 12:07:00 +0700
+Subject: [PATCH] Redesign browser profile editor with avatar preview and named color swatches
+
+---
+diff --git a/chrome/android/java/res/layout/browser_profile_editor_dialog.xml b/chrome/android/java/res/layout/browser_profile_editor_dialog.xml
+--- a/chrome/android/java/res/layout/browser_profile_editor_dialog.xml
++++ b/chrome/android/java/res/layout/browser_profile_editor_dialog.xml
+@@ -4,91 +4,98 @@ Copyright 2026 The Chromium Authors
+ Use of this source code is governed by a BSD-style license that can be
+ found in the LICENSE file.
+ -->
+-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:app="http://schemas.android.com/apk/res-auto"
+     android:layout_width="match_parent"
+-    android:layout_height="wrap_content"
+-    android:orientation="vertical"
+-    android:paddingHorizontal="22dp"
+-    android:paddingTop="14dp"
+-    android:paddingBottom="8dp">
++    android:layout_height="wrap_content">
+ 
+-    <!-- Live pill preview -->
+     <LinearLayout
+-        android:layout_width="wrap_content"
+-        android:layout_height="38dp"
+-        android:layout_gravity="center_horizontal"
+-        android:layout_marginBottom="16dp"
+-        android:background="#14808080"
+-        android:gravity="center_vertical"
+-        android:orientation="horizontal"
+-        android:paddingStart="8dp"
+-        android:paddingEnd="14dp">
+-
+-        <TextView
+-            android:id="@+id/profile_preview_avatar"
+-            android:layout_width="24dp"
+-            android:layout_height="24dp"
+-            android:gravity="center"
+-            android:includeFontPadding="false"
+-            android:textColor="@android:color/white"
+-            android:textSize="12sp"
+-            android:textStyle="bold" />
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:orientation="vertical"
++        android:paddingHorizontal="24dp"
++        android:paddingTop="8dp"
++        android:paddingBottom="4dp">
+ 
+-        <TextView
+-            android:id="@+id/profile_preview_name"
+-            android:layout_width="wrap_content"
++        <LinearLayout
++            android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:layout_marginStart="8dp"
+-            android:ellipsize="end"
+-            android:maxLines="1"
+-            android:maxWidth="180dp"
+-            android:textSize="14sp"
+-            android:textStyle="bold" />
+-    </LinearLayout>
++            android:layout_marginBottom="20dp"
++            android:gravity="center_vertical"
++            android:importantForAccessibility="no"
++            android:orientation="horizontal">
+ 
+-    <com.google.android.material.textfield.TextInputLayout
+-        android:id="@+id/profile_name_input_layout"
+-        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+-        android:layout_width="match_parent"
+-        android:layout_height="wrap_content"
+-        android:hint="@string/browser_profile_name_hint"
+-        app:counterEnabled="true"
+-        app:counterMaxLength="40"
+-        app:errorEnabled="true">
++            <TextView
++                android:id="@+id/profile_preview_avatar"
++                android:layout_width="48dp"
++                android:layout_height="48dp"
++                android:gravity="center"
++                android:importantForAccessibility="no"
++                android:includeFontPadding="false"
++                android:textColor="@android:color/white"
++                android:textSize="20sp"
++                android:textStyle="bold" />
+ 
+-        <com.google.android.material.textfield.TextInputEditText
+-            android:id="@+id/profile_name_input"
++            <TextView
++                android:id="@+id/profile_preview_name"
++                android:layout_width="0dp"
++                android:layout_height="wrap_content"
++                android:layout_marginStart="16dp"
++                android:layout_weight="1"
++                android:ellipsize="end"
++                android:importantForAccessibility="no"
++                android:maxLines="1"
++                android:textAppearance="@style/TextAppearance.TextLarge.Primary" />
++        </LinearLayout>
++
++        <com.google.android.material.textfield.TextInputLayout
++            android:id="@+id/profile_name_input_layout"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:imeOptions="actionDone"
+-            android:inputType="textCapWords|textPersonName"
+-            android:maxLength="40"
+-            android:maxLines="1" />
+-    </com.google.android.material.textfield.TextInputLayout>
++            android:hint="@string/browser_profile_name_hint"
++            app:counterEnabled="true"
++            app:counterMaxLength="40"
++            app:errorEnabled="true"
++            app:helperText="@string/browser_profile_editor_helper"
++            app:helperTextEnabled="true">
+ 
+-    <TextView
+-        android:layout_width="wrap_content"
+-        android:layout_height="wrap_content"
+-        android:layout_marginTop="8dp"
+-        android:layout_marginBottom="8dp"
+-        android:text="@string/browser_profile_color_label"
+-        android:textColor="?android:attr/textColorSecondary"
+-        android:textSize="13sp"
+-        android:textStyle="bold" />
++            <com.google.android.material.textfield.TextInputEditText
++                android:id="@+id/profile_name_input"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:imeOptions="actionDone"
++                android:inputType="textCapWords|textPersonName"
++                android:maxLength="40"
++                android:maxLines="1" />
++        </com.google.android.material.textfield.TextInputLayout>
+ 
+-    <LinearLayout
+-        android:id="@+id/profile_color_swatch_row"
+-        android:layout_width="match_parent"
+-        android:layout_height="wrap_content"
+-        android:gravity="center"
+-        android:orientation="horizontal" />
++        <TextView
++            android:id="@+id/profile_color_label"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="16dp"
++            android:layout_marginBottom="4dp"
++            android:accessibilityHeading="true"
++            android:text="@string/browser_profile_color_label"
++            android:textAppearance="@style/TextAppearance.TextMediumThick.Secondary" />
+ 
+-    <CheckBox
+-        android:id="@+id/profile_switch_now_checkbox"
+-        android:layout_width="match_parent"
+-        android:layout_height="wrap_content"
+-        android:layout_marginTop="12dp"
+-        android:checked="true"
+-        android:text="@string/browser_profile_switch_immediately" />
+-</LinearLayout>
++        <com.google.android.material.chip.ChipGroup
++            android:id="@+id/profile_color_swatch_row"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginStart="-6dp"
++            app:chipSpacingHorizontal="0dp"
++            app:chipSpacingVertical="0dp" />
++
++        <CheckBox
++            android:id="@+id/profile_switch_now_checkbox"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginStart="-6dp"
++            android:layout_marginTop="8dp"
++            android:checked="true"
++            android:minHeight="48dp"
++            android:text="@string/browser_profile_switch_immediately"
++            android:textAppearance="@style/TextAppearance.TextMedium.Primary" />
++    </LinearLayout>
++</ScrollView>
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+@@ -5,16 +5,20 @@
+ package org.chromium.chrome.browser.profiles;
+ 
+ import android.content.Context;
++import android.content.res.ColorStateList;
+ import android.graphics.Color;
+ import android.graphics.drawable.GradientDrawable;
+ import android.text.Editable;
+ import android.text.TextUtils;
+ import android.text.TextWatcher;
++import android.view.Gravity;
+ import android.view.LayoutInflater;
+ import android.view.View;
++import android.view.ViewGroup;
+ import android.widget.Button;
+ import android.widget.CheckBox;
+-import android.widget.LinearLayout;
++import android.widget.FrameLayout;
++import android.widget.ImageView;
+ import android.widget.TextView;
+ 
+ import androidx.appcompat.app.AlertDialog;
+@@ -29,7 +33,7 @@ import org.chromium.chrome.R;
+ import java.util.List;
+ import java.util.Locale;
+ 
+-/** Material 3 create/edit dialog for browser profiles with live pill preview and color picker. */
++/** Material 3 create/edit dialog for browser profiles with live avatar preview and color picker. */
+ @NullMarked
+ public final class BrowserProfileEditorDialog {
+     private static final int MAX_NAME_LENGTH = 40;
+@@ -68,7 +72,7 @@ public final class BrowserProfileEditorDialog {
+         TextView previewName = content.findViewById(R.id.profile_preview_name);
+         TextInputLayout inputLayout = content.findViewById(R.id.profile_name_input_layout);
+         TextInputEditText nameInput = content.findViewById(R.id.profile_name_input);
+-        LinearLayout swatchRow = content.findViewById(R.id.profile_color_swatch_row);
++        ViewGroup swatchRow = content.findViewById(R.id.profile_color_swatch_row);
+         CheckBox switchNowCheck = content.findViewById(R.id.profile_switch_now_checkbox);
+ 
+         boolean isEdit = editing != null;
+@@ -79,56 +83,64 @@ public final class BrowserProfileEditorDialog {
+         }
+ 
+         final int[] selectedColor = {BrowserProfileInfo.normalizeColorIndex(initialColorIndex)};
+-        final View[] swatchViews = new View[BrowserProfileInfo.getPaletteSize()];
+-        float density = context.getResources().getDisplayMetrics().density;
+-        int swatchPx = Math.round(32 * density);
+-        int marginPx = Math.round(4 * density);
++        final FrameLayout[] swatchViews = new FrameLayout[BrowserProfileInfo.getPaletteSize()];
++        int touchPx = BrowserProfileUi.dp(context, 48);
++        int circlePx = BrowserProfileUi.dp(context, 36);
++        int checkPx = BrowserProfileUi.dp(context, 20);
++        int ringColor = BrowserProfileUi.color(context, R.attr.colorOnSurface, Color.BLACK);
+ 
+         Runnable updatePreview =
+                 () -> {
+                     String raw = nameInput.getText() != null ? nameInput.getText().toString() : "";
+                     String trimmed = raw.trim();
+-                    String display =
+-                            trimmed.isEmpty()
+-                                    ? context.getString(R.string.browser_profile_preview_placeholder)
+-                                    : trimmed;
++                    String placeholder =
++                            context.getString(R.string.browser_profile_preview_placeholder);
++                    String display = trimmed.isEmpty() ? placeholder : trimmed;
+                     previewName.setText(display);
+-                    previewAvatar.setText(BrowserProfileInfo.getInitial(display));
+-                    GradientDrawable circle = new GradientDrawable();
+-                    circle.setShape(GradientDrawable.OVAL);
+-                    circle.setColor(BrowserProfileInfo.getPaletteColor(selectedColor[0]));
+-                    previewAvatar.setBackground(circle);
++                    BrowserProfileUi.bindAvatar(previewAvatar, display, selectedColor[0]);
+                 };
+ 
+         Runnable refreshSwatches =
+                 () -> {
+                     for (int i = 0; i < swatchViews.length; i++) {
+-                        View swatch = swatchViews[i];
++                        FrameLayout swatch = swatchViews[i];
+                         if (swatch == null) continue;
+                         boolean active = (i == selectedColor[0]);
+-                        GradientDrawable d = new GradientDrawable();
+-                        d.setShape(GradientDrawable.OVAL);
+-                        d.setColor(BrowserProfileInfo.getPaletteColor(i));
+-                        if (active) {
+-                            d.setStroke(Math.round(3 * density), Color.WHITE);
+-                        }
+-                        swatch.setBackground(d);
+-                        swatch.setScaleX(active ? 1.15f : 1.0f);
+-                        swatch.setScaleY(active ? 1.15f : 1.0f);
++                        GradientDrawable ring = new GradientDrawable();
++                        ring.setShape(GradientDrawable.OVAL);
++                        ring.setColor(Color.TRANSPARENT);
++                        if (active) ring.setStroke(BrowserProfileUi.dp(context, 2), ringColor);
++                        swatch.setBackground(ring);
++                        swatch.getChildAt(1).setVisibility(active ? View.VISIBLE : View.GONE);
+                         swatch.setSelected(active);
++                        String name = BrowserProfileUi.colorName(context, i);
++                        swatch.setContentDescription(
++                                active
++                                        ? context.getString(
++                                                R.string.browser_profile_color_selected, name)
++                                        : name);
+                     }
+                     updatePreview.run();
+                 };
+ 
+         for (int i = 0; i < swatchViews.length; i++) {
+             final int idx = i;
+-            View swatch = new View(context);
+-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(swatchPx, swatchPx);
+-            lp.setMargins(marginPx, marginPx, marginPx, marginPx);
+-            swatch.setLayoutParams(lp);
++            FrameLayout swatch = new FrameLayout(context);
++            swatch.setLayoutParams(new ViewGroup.LayoutParams(touchPx, touchPx));
++            View circle = new View(context);
++            GradientDrawable fill = new GradientDrawable();
++            fill.setShape(GradientDrawable.OVAL);
++            fill.setColor(BrowserProfileInfo.getPaletteColor(idx));
++            circle.setBackground(fill);
++            swatch.addView(
++                    circle, new FrameLayout.LayoutParams(circlePx, circlePx, Gravity.CENTER));
++            ImageView check = new ImageView(context);
++            check.setImageResource(R.drawable.ic_profile_check_20dp);
++            check.setImageTintList(ColorStateList.valueOf(Color.WHITE));
++            check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
++            swatch.addView(check, new FrameLayout.LayoutParams(checkPx, checkPx, Gravity.CENTER));
+             swatch.setClickable(true);
+             swatch.setFocusable(true);
+-            swatch.setContentDescription(BrowserProfileInfo.getPaletteColorName(idx));
+             swatch.setOnClickListener(
+                     v -> {
+                         selectedColor[0] = idx;
+@@ -140,7 +152,7 @@ public final class BrowserProfileEditorDialog {
+         refreshSwatches.run();
+ 
+         AlertDialog dialog =
+-                new AlertDialog.Builder(context)
++                BrowserProfileUi.dialogBuilder(context)
+                         .setTitle(
+                                 isEdit
+                                         ? R.string.browser_profile_edit_dialog_title
+@@ -172,7 +184,8 @@ public final class BrowserProfileEditorDialog {
+                                 }
+                                 if (trimmed.length() > MAX_NAME_LENGTH) {
+                                     inputLayout.setError(
+-                                            context.getString(R.string.browser_profile_error_too_long));
++                                            context.getString(
++                                                    R.string.browser_profile_error_too_long));
+                                     positive.setEnabled(false);
+                                     return;
+                                 }
+@@ -211,6 +224,7 @@ public final class BrowserProfileEditorDialog {
+                                                 ? nameInput.getText().toString().trim()
+                                                 : "";
+                                 if (trimmed.isEmpty()
++                                        || trimmed.length() > MAX_NAME_LENGTH
+                                         || isDuplicateName(trimmed, editing, existingProfiles)) {
+                                     validate.run();
+                                     return;
+@@ -224,6 +238,7 @@ public final class BrowserProfileEditorDialog {
+                 });
+ 
+         dialog.show();
++        BrowserProfileUi.applyDialogWidth(dialog);
+     }
+ 
+     private static boolean isDuplicateName(
