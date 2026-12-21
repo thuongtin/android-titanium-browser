@@ -131,6 +131,10 @@ assert "SetRendererPreferencesObserver" in p20, "R2 #3: renderer prefs observer 
 assert "int origin_x," in p20 and "int origin_y," in p20 and "static_cast<int64_t>(x) + origin_x" in p20, "R9 #1: WebGL noise must anchor to framebuffer (origin_x, origin_y) in 0020"
 assert "ApplyCanvasRgbaF16Noise" in p20 and "ApplyCanvasRgbaF32Noise" in p20, "R10 #1: floating-point canvas noise helpers missing in 0020"
 assert "kGlFloat" in p20 and "kGlHalfFloat" in p20 and "kGlHalfFloatOes" in p20, "R11 #2: WebGL float/half-float readPixels support missing in 0020"
+webgl_fn = p20[p20.index("void ApplyWebGLReadPixelsNoise("):p20.index("void ApplyAudioChannelNoise(")]
+assert "data[off + 3u] == 0u" not in webgl_fn and "off + 6u" not in webgl_fn and "off + 12u" not in webgl_fn, "R15 #1: WebGL noise must not skip alpha==0 pixels in 0020"
+canvas_fn = p20[p20.index("void ApplyCanvasRgbaNoise("):p20.index("void ApplyWebGLReadPixelsNoise(")]
+assert "if (alpha == 0)" in canvas_fn, "R15 #1: premultiplied Canvas 2D alpha==0 exemption must remain intact in 0020"
 
 p21 = (repo / "patches/0021-Wire-per-profile-fingerprint-registry-UA-CH-and-pref.patch").read_text()
 assert "ClearPref(language::prefs::kAcceptLanguages)" not in p21, "R1 #2 regression"
@@ -169,6 +173,7 @@ cat > "$TMP_CPP/webgl_pack_test.cc" <<'CPP'
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -226,7 +231,6 @@ void ApplyWebGLReadPixelsNoiseRef(uint8_t* data,
     const uint64_t cy = static_cast<uint64_t>(static_cast<int64_t>(y) + origin_y);
     for (int x = 0; x < width; ++x) {
       const size_t off = row_base + static_cast<size_t>(x) * bpp;
-      if (bpp == 4u && data[off + 3] == 0) continue;
       const uint64_t cx = static_cast<uint64_t>(static_cast<int64_t>(x) + origin_x);
       const uint64_t h = MixCoord(base_seed, cx, cy);
       if ((h & 7ULL) != 0ULL) continue;
@@ -273,10 +277,28 @@ int main() {
   ApplyWebGLReadPixelsNoiseRef(buf2.data(), buf2.size(), 1, 2, 0, 0, 3, 4, 0, 0, 0, 0xCAFEBABE11223344ULL);
   assert(buf2[3] == 0xAA && buf2[7] == 0xBB);
 
-  // Case 3: RGBA8 with alpha == 0 skipped
-  std::vector<uint8_t> buf3 = {100, 100, 100, 0, 100, 100, 100, 255};
-  ApplyWebGLReadPixelsNoiseRef(buf3.data(), buf3.size(), 2, 1, 0, 0, 4, 4, 0, 0, 0, 0xDEADBEEF00112233ULL);
-  assert(buf3[0] == 100 && buf3[1] == 100 && buf3[2] == 100 && buf3[3] == 0);
+  // Case 3 (Codex R15 #1): 64x64 RGBA8/HALF_FLOAT with nonzero RGB + alpha==0 perturbed per seed.
+  std::vector<uint8_t> a0_base(64 * 64 * 4);
+  for (size_t i = 0; i < 64 * 64; ++i) { a0_base[i*4]=100; a0_base[i*4+1]=150; a0_base[i*4+2]=200; a0_base[i*4+3]=0; }
+  std::vector<uint8_t> a0_s1 = a0_base, a0_s2 = a0_base;
+  ApplyWebGLReadPixelsNoiseRef(a0_s1.data(), a0_s1.size(), 64, 64, 0, 0, 4, 4, 0, 0, 0, 0xDEADBEEF00112233ULL);
+  ApplyWebGLReadPixelsNoiseRef(a0_s2.data(), a0_s2.size(), 64, 64, 0, 0, 4, 4, 0, 0, 0, 0x1122334455667788ULL);
+  assert(a0_s1 != a0_base && a0_s2 != a0_base && a0_s1 != a0_s2);
+  for (size_t i = 0; i < 64 * 64; ++i) assert(a0_s1[i*4+3] == 0 && a0_s2[i*4+3] == 0);
+  std::vector<uint16_t> h0_s1(64 * 64 * 4, 0), h0_s2(64 * 64 * 4, 0);
+  for (size_t i = 0; i < 64 * 64; ++i) { h0_s1[i*4]=h0_s2[i*4]=0x3800u; h0_s1[i*4+1]=h0_s2[i*4+1]=0x3400u; h0_s1[i*4+2]=h0_s2[i*4+2]=0x3a00u; }
+  h0_s1[0]=h0_s2[0]=0x7e00u; h0_s1[1]=h0_s2[1]=0x7c00u; h0_s1[2]=h0_s2[2]=0xfc00u;
+  auto apply_h16 = [&](std::vector<uint16_t>& v, uint64_t sd) {
+    for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) {
+      uint64_t h = MixCoord(sd, uint64_t(x), uint64_t(y));
+      if ((h & 7ULL) != 0ULL) continue;
+      size_t o = size_t((y * 64 + x) * 4) + size_t((h >> 3) % 3ULL);
+      if ((v[o] & 0x7c00u) != 0x7c00u) v[o] = static_cast<uint16_t>(v[o] ^ 1u);
+    }
+  };
+  apply_h16(h0_s1, 0xDEADBEEF00112233ULL); apply_h16(h0_s2, 0x1122334455667788ULL);
+  assert(h0_s1 != h0_s2 && h0_s1[0] == 0x7e00u && h0_s1[1] == 0x7c00u && h0_s1[2] == 0xfc00u);
+  for (size_t i = 0; i < 64 * 64; ++i) assert(h0_s1[i*4+3] == 0 && h0_s2[i*4+3] == 0);
 
   // Case 4 (Codex R7 #2): PBO offset=16 + PACK_ROW_LENGTH=6, PACK_ALIGNMENT=4,
   // PACK_SKIP_PIXELS=1, PACK_SKIP_ROWS=1 at origin (2, 3) -> in-place sub-span perturbation
@@ -432,8 +454,6 @@ int main() {
         uint64_t cx = uint64_t(int64_t(x) + ox);
         uint64_t hv = MixCoord(seed, cx, cy);
         if ((hv & 7ULL) != 0ULL) continue;
-        float alpha = 0.0f; std::memcpy(&alpha, data + off + 12, 4);
-        if (!(alpha == alpha) || alpha == 0.0f || alpha > 1e38f || alpha < -1e38f) continue;
         size_t ch = size_t((hv >> 3) % 3ULL);
         int delta = ((hv >> 5) & 1ULL) ? 1 : -1;
         float v = 0.0f; std::memcpy(&v, data + off + ch * 4, 4);
@@ -449,12 +469,19 @@ int main() {
   for (int i = 0; i < kW * kH; ++i) {
     fsrc[i * 4 + 0] = 0.25f; fsrc[i * 4 + 1] = 0.50f; fsrc[i * 4 + 2] = 0.75f; fsrc[i * 4 + 3] = 1.0f;
   }
-  fsrc[0] = 0.0f / 0.0f;  // NaN in pixel 0
-  fsrc[4 * 4 + 3] = 0.0f; // alpha==0 pixel
+  fsrc[0] = std::numeric_limits<float>::quiet_NaN();
+  fsrc[1] = std::numeric_limits<float>::infinity();
+  fsrc[2] = -std::numeric_limits<float>::infinity();
+  for (int i = 0; i < kW * kH; ++i) if (i % 2 == 1) fsrc[i * 4 + 3] = 0.0f;
   std::vector<float> ffull = fsrc;
   apply_webgl_f32(reinterpret_cast<uint8_t*>(ffull.data()), ffull.size() * 4, kW, kH, 0, 0, 4, 0, 0, 0);
-  assert(ffull[0] != ffull[0] && "NaN preserved in WebGL FLOAT readback");
-  assert(ffull[4 * 4 + 0] == 0.25f && ffull[4 * 4 + 3] == 0.0f && "alpha==0 skipped in WebGL FLOAT");
+  assert(ffull[0] != ffull[0] && ffull[1] > 1e38f && ffull[2] < -1e38f);
+  int f32_alpha0_perturbed = 0;
+  for (int i = 0; i < kW * kH; ++i) if (i % 2 == 1) {
+    assert(ffull[i * 4 + 3] == 0.0f);
+    if (std::memcmp(&ffull[i * 4], &fsrc[i * 4], 12) != 0) f32_alpha0_perturbed++;
+  }
+  assert(f32_alpha0_perturbed > 0);
   int f32_tiles_perturbed = 0;
   for (int y = 0; y < kH; ++y) {
     for (int x = 0; x < kW; ++x) {

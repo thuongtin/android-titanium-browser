@@ -1,19 +1,19 @@
-From 298df5e6611abeac8fc6f930510fbcaa778e7122 Mon Sep 17 00:00:00 2001
+From 951afa7c88c620d7b3bdcd618ea8bec260d3b71b Mon Sep 17 00:00:00 2001
 From: Titanium Builder <builder@titanium.local>
 Date: Sun, 20 Dec 2026 21:45:00 +0700
-Subject: [PATCH 20/24] Add per-profile fingerprint config state and deterministic
+Subject: [PATCH] Add per-profile fingerprint config state and deterministic
  noise helpers
 
 ---
  third_party/blink/common/BUILD.gn             |   1 +
- .../profile_fingerprint_state.cc              | 474 ++++++++++++++++++
+ .../profile_fingerprint_state.cc              | 463 ++++++++++++++++++
  .../renderer_preferences_mojom_traits.cc      |  21 +
  third_party/blink/public/common/BUILD.gn      |   1 +
  .../profile_fingerprint_state.h               | 120 +++++
  .../renderer_preferences.h                    |  12 +
  .../renderer_preferences_mojom_traits.h       |  45 ++
  .../public/mojom/renderer_preferences.mojom   |  12 +
- 8 files changed, 686 insertions(+)
+ 8 files changed, 675 insertions(+)
  create mode 100644 third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
  create mode 100644 third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
 
@@ -31,10 +31,10 @@ index 1ee8ee081a..cf7739def1 100644
      "scheduler/web_scheduler_tracked_feature.cc",
 diff --git a/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
 new file mode 100644
-index 0000000000..3600b573f9
+index 0000000000..dc2d55233d
 --- /dev/null
 +++ b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,463 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -456,24 +456,13 @@ index 0000000000..3600b573f9
 +      const size_t ch = static_cast<size_t>((h >> 3) % 3ULL);
 +      const int delta = ((h >> 5) & 1ULL) ? 1 : -1;
 +      if (elem_size == 1u) {
-+        if (channels == 4u && data[off + 3u] == 0u) continue;
 +        data[off + ch] = PerturbChannel(data[off + ch], delta, 255);
 +      } else if (elem_size == 2u) {
-+        if (channels == 4u) {
-+          uint16_t a = 0;
-+          std::memcpy(&a, data.subspan(off + 6u, 2u).data(), 2u);
-+          if ((a & 0x7fffu) == 0u || (a & 0x7c00u) == 0x7c00u) continue;
-+        }
 +        uint16_t v = 0;
 +        std::memcpy(&v, data.subspan(off + ch * 2u, 2u).data(), 2u);
 +        v = PerturbHalfChannel(v, delta);
 +        std::memcpy(data.subspan(off + ch * 2u, 2u).data(), &v, 2u);
 +      } else {
-+        if (channels == 4u) {
-+          float a = 0.0f;
-+          std::memcpy(&a, data.subspan(off + 12u, 4u).data(), 4u);
-+          if (!std::isfinite(a) || a == 0.0f) continue;
-+        }
 +        float v = 0.0f;
 +        std::memcpy(&v, data.subspan(off + ch * 4u, 4u).data(), 4u);
 +        v = PerturbFloatChannel(v, delta);
