@@ -114,6 +114,7 @@ assert "&auth_required_callback" in p13 and "std::move(auth_required_callback)" 
 assert "ClearPref(prefs::kWebRTCIPHandlingPolicy)" not in p13, "R2 #4: Direct must not clear user WebRTC pref"
 assert "IsProxyEnabled(" in p13 and "SetProxyPreloadingOverride(" in p13 and "kTitaniumProxyForceDisablePreloading" in p13, "R12 #1: non-destructive persistent proxy preloading override missing in 0013"
 assert "ClearPref(prefs::kNetworkPredictionOptions)" not in p13 and "saved_preloading_prefs_" not in p13, "R12 #1: must not overwrite/clear user kNetworkPredictionOptions or use volatile in-memory backup"
+assert "GetAllOffTheRecordProfiles()" in p13 and "refresh_watcher(otr_profile)" in p13, "R17 #1: proxy changes must refresh active OTR/Incognito PrefWatchers in 0013"
 
 p17 = (repo / "patches/0017-Add-sing-box-URI-JSON-parser-and-per-profile-multi-i.patch").read_text()
 assert '"obfs-local"' in p17 and '"v2ray-plugin"' in p17 and 'plugin_opts' in p17, "R13 #1: Shadowsocks SIP002 plugin mapping missing in 0017"
@@ -522,19 +523,22 @@ int main() {
   DiskPrefs disk_b{true, false, 3}; disk_b.ApplyProxy(true); assert(disk_b.GetPreloadPagesState() == 2);
   DiskPrefs after_b = disk_b; after_b.ApplyProxy(false); assert(after_b.GetPreloadPagesState() == 3);
 
-  // Case 9 (Codex R16 #1): Fingerprint update fans out to regular + all active OTR profiles.
-  struct MockProfile { int net_updates = 0, watcher_updates = 0; std::vector<MockProfile*> otrs; };
+  // Case 9 (Codex R16 #1 & R17 #1): Fingerprint & proxy updates fan out to regular + active OTR profiles.
+  struct MockProfile { int net_updates = 0, watcher_updates = 0; bool webrtc_udp_blocked = false; std::vector<MockProfile*> otrs; };
   MockProfile regular, otr1, otr2;
-  auto notify_all = [](MockProfile* prof) {
-    auto notify = [](MockProfile* t) { if (!t) return; t->net_updates++; t->watcher_updates++; };
+  auto notify_all = [](MockProfile* prof, bool with_net, bool proxy_on) {
+    auto notify = [&](MockProfile* t) { if (!t) return; if (with_net) t->net_updates++; t->watcher_updates++; t->webrtc_udp_blocked = proxy_on; };
     notify(prof); for (MockProfile* o : prof->otrs) notify(o);
   };
-  notify_all(&regular);  // No OTR open -> only regular notified
+  notify_all(&regular, true, false);  // No OTR open -> only regular notified
   assert(regular.net_updates == 1 && regular.watcher_updates == 1 && otr1.net_updates == 0);
   regular.otrs = {&otr1, &otr2};
-  notify_all(&regular);  // OTRs open -> regular + all OTRs get both net & watcher refresh
-  assert(regular.net_updates == 2 && otr1.net_updates == 1 && otr1.watcher_updates == 1 &&
-         otr2.net_updates == 1 && otr2.watcher_updates == 1);
+  notify_all(&regular, true, false);  // Fingerprint update -> regular + all OTRs get net & watcher refresh
+  assert(regular.net_updates == 2 && otr1.net_updates == 1 && otr1.watcher_updates == 1 && otr2.net_updates == 1);
+  notify_all(&regular, false, true);  // Direct->Proxy with OTR open -> WebRTC UDP blocked on regular & all OTRs
+  assert(regular.webrtc_udp_blocked && otr1.webrtc_udp_blocked && otr2.webrtc_udp_blocked && otr1.watcher_updates == 2);
+  notify_all(&regular, false, false); // Proxy->Direct -> WebRTC policy restored on regular & all OTRs
+  assert(!regular.webrtc_udp_blocked && !otr1.webrtc_udp_blocked && !otr2.webrtc_udp_blocked && otr2.watcher_updates == 3);
 
   std::cout << "PASS: WebGL2 PACK_*, PBO offset, FLOAT/F16 tiled, Canvas F16/F32 & preloading override unit test (u8_tiles="
             << tiles_perturbed << "/256, f32_tiles=" << f32_tiles_perturbed << "/256)" << std::endl;

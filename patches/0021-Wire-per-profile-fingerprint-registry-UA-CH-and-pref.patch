@@ -1,4 +1,4 @@
-From f4211fea43aa4e8e44d29eee24ccfffcb400fe33 Mon Sep 17 00:00:00 2001
+From fc8e717b3de02d3f3a5ca08d272152b7f0978adc Mon Sep 17 00:00:00 2001
 From: Titanium Builder <builder@titanium.local>
 Date: Sun, 20 Dec 2026 21:45:00 +0700
 Subject: [PATCH] Wire per-profile fingerprint registry, UA/Client Hints,
@@ -339,7 +339,7 @@ index 0000000000..4c1c2f5ea4
 +
 +#endif  // CHROME_BROWSER_PROFILES_PROFILE_FINGERPRINT_REGISTRY_H_
 diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
-index fe82209f5c..bc9074833d 100644
+index beccfec151..094dfa08be 100644
 --- a/chrome/browser/profiles/profile_manager_android.cc
 +++ b/chrome/browser/profiles/profile_manager_android.cc
 @@ -25,6 +25,9 @@
@@ -361,7 +361,7 @@ index fe82209f5c..bc9074833d 100644
    }
  }
  
-@@ -374,6 +379,85 @@ static void JNI_ProfileManager_ApplyBrowserProfileProxy(
+@@ -386,6 +391,85 @@ static void JNI_ProfileManager_ApplyBrowserProfileProxy(
    }
  }
  
@@ -447,7 +447,7 @@ index fe82209f5c..bc9074833d 100644
  // static
  static jboolean JNI_ProfileManager_DeleteBrowserProfile(
      JNIEnv* env,
-@@ -413,6 +497,7 @@ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
+@@ -425,6 +509,7 @@ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
    storage.RemoveProfile(target_path);
    titanium::ProfileProxyAuthRegistry::GetInstance().Clear(dir_name);
    titanium::ProfileProxyAuthRegistry::GetInstance().SetProxyEnabled(dir_name, false);
