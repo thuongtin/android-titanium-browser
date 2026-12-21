@@ -1,49 +1,25 @@
-From c018ce6fca4a9e936c78762c5f8e528c290c85e4 Mon Sep 17 00:00:00 2001
+From 55cd97bb5dbd9d7dab63df585af8d2055c91a00c Mon Sep 17 00:00:00 2001
 From: Titanium <titanium@local>
 Date: Sun, 20 Dec 2026 15:13:47 -0800
-Subject: [PATCH 22/24] Apply Blink page/worker timezone, locale, hardware, screen,
+Subject: [PATCH] Apply Blink page/worker timezone, locale, hardware, screen,
  canvas, OffscreenCanvas, WebGL2/PBO, and audio hooks
 
 ---
- .../core/execution_context/navigator_base.cc  |   5 +
  .../renderer/core/exported/web_view_impl.cc   |   3 +
- .../core/frame/navigator_device_memory.cc     |   5 +
- .../blink/renderer/core/frame/screen.cc       |   8 ++
  .../core/html/canvas/html_canvas_element.cc   |  53 +++++++-
  .../core/offscreencanvas/offscreen_canvas.cc  |  37 +++++-
  .../core/timezone/timezone_controller.cc      | 125 +++++++++++++++++-
  .../core/timezone/timezone_controller.h       |   3 +
+ .../core/workers/worker_global_scope.cc       |  22 ++-
+ .../core/workers/worker_global_scope.h        |   3 +-
  .../canvas2d/base_rendering_context_2d.cc     |  27 ++++
  .../web_service_worker_fetch_context_impl.cc  |   7 +-
  .../modules/webaudio/offline_audio_context.cc |  20 +++
  .../webgl/webgl2_rendering_context_base.cc    |  72 ++++++++++
  .../webgl/webgl_rendering_context_base.cc     |  24 ++++
  ...shared_worker_global_scope_context_impl.cc |   7 +-
- 14 files changed, 385 insertions(+), 11 deletions(-)
+ 13 files changed, 390 insertions(+), 13 deletions(-)
 
-diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc b/third_party/blink/renderer/core/execution_context/navigator_base.cc
-index 83f427c5ec..8bdcc44b8c 100644
---- a/third_party/blink/renderer/core/execution_context/navigator_base.cc
-+++ b/third_party/blink/renderer/core/execution_context/navigator_base.cc
-@@ -7,6 +7,7 @@
- #include "base/feature_list.h"
- #include "build/build_config.h"
- #include "third_party/blink/public/common/features.h"
-+#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
- #include "third_party/blink/renderer/core/execution_context/execution_context.h"
- #include "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.h"
- #include "third_party/blink/renderer/core/probe/core_probes.h"
-@@ -87,6 +88,10 @@ void NavigatorBase::Trace(Visitor* visitor) const {
- unsigned int NavigatorBase::hardwareConcurrency() const {
-   unsigned int hardware_concurrency =
-       NavigatorConcurrentHardware::hardwareConcurrency();
-+  if (auto fp = ProfileFingerprintState::Get().Snapshot();
-+      fp.enabled && fp.hardware_concurrency > 0) {
-+    hardware_concurrency = fp.hardware_concurrency;
-+  }
- 
-   probe::ApplyHardwareConcurrencyOverride(
-       probe::ToCoreProbeSink(GetExecutionContext()), hardware_concurrency);
 diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
 index 8f1bbc293b..7210d40cc5 100644
 --- a/third_party/blink/renderer/core/exported/web_view_impl.cc
@@ -65,62 +41,6 @@ index 8f1bbc293b..7210d40cc5 100644
    if (GetPage()) {
      GetPage()->SetRendererPreferences(preferences);
    }
-diff --git a/third_party/blink/renderer/core/frame/navigator_device_memory.cc b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
-index 05fa33e456..d5f304f3be 100644
---- a/third_party/blink/renderer/core/frame/navigator_device_memory.cc
-+++ b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
-@@ -5,6 +5,7 @@
- #include "third_party/blink/renderer/core/frame/navigator_device_memory.h"
- 
- #include "third_party/blink/public/common/device_memory/approximated_device_memory.h"
-+#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
- #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-shared.h"
- #include "third_party/blink/renderer/core/dom/document.h"
- #include "third_party/blink/renderer/core/frame/local_dom_window.h"
-@@ -12,6 +13,10 @@
- namespace blink {
- 
- float NavigatorDeviceMemory::deviceMemory() const {
-+  if (auto fp = ProfileFingerprintState::Get().Snapshot();
-+      fp.enabled && fp.device_memory > 0.0f) {
-+    return fp.device_memory;
-+  }
-   return ApproximatedDeviceMemory::GetApproximatedDeviceMemory();
- }
- 
-diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink/renderer/core/frame/screen.cc
-index ed5028943e..59afadbace 100644
---- a/third_party/blink/renderer/core/frame/screen.cc
-+++ b/third_party/blink/renderer/core/frame/screen.cc
-@@ -27,6 +27,7 @@
-  */
- 
- #include "third_party/blink/renderer/core/frame/screen.h"
-+#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
- 
- #include "base/numerics/safe_conversions.h"
- #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-blink.h"
-@@ -109,6 +110,9 @@ unsigned Screen::colorDepth() const {
-   if (!DomWindow()) {
-     return unknown_color_depth;
-   }
-+  if (ProfileFingerprintState::Get().Snapshot().enabled) {
-+    return 24u;
-+  }
-   return GetScreenInfo().depth == 0
-              ? unknown_color_depth
-              : base::saturated_cast<unsigned>(GetScreenInfo().depth);
-@@ -172,6 +176,10 @@ bool Screen::isExtended() const {
- gfx::Rect Screen::GetRect(bool available) const {
-   if (!DomWindow())
-     return gfx::Rect();
-+  if (auto fp = ProfileFingerprintState::Get().Snapshot();
-+      fp.enabled && fp.screen_width > 0 && fp.screen_height > 0) {
-+    return gfx::Rect(0, 0, fp.screen_width, fp.screen_height);
-+  }
-   LocalFrame* frame = DomWindow()->GetFrame();
-   const display::ScreenInfo& screen_info = GetScreenInfo();
-   gfx::Rect rect = available ? screen_info.available_rect : screen_info.rect;
 diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 index 31dc363472..7a8d41d638 100644
 --- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
@@ -461,6 +381,79 @@ index 3a64ead085..4e86c16ac3 100644
  };
  
  }  // namespace blink
+diff --git a/third_party/blink/renderer/core/workers/worker_global_scope.cc b/third_party/blink/renderer/core/workers/worker_global_scope.cc
+index 604734634f..30a0d5a9c6 100644
+--- a/third_party/blink/renderer/core/workers/worker_global_scope.cc
++++ b/third_party/blink/renderer/core/workers/worker_global_scope.cc
+@@ -40,6 +40,7 @@
+ #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-blink.h"
+ #include "third_party/blink/public/mojom/fetch/fetch_api_request.mojom-blink.h"
+ #include "third_party/blink/public/mojom/loader/code_cache.mojom-blink.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/public/platform/web_url_request.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_union_trustedscripturl_usvstring.h"
+@@ -206,12 +207,29 @@ const KURL& WorkerGlobalScope::BaseURL() const {
+   return Url();
+ }
+ 
++String WorkerGlobalScope::UserAgent() const {
++  if (auto fp = ProfileFingerprintState::Get().Snapshot(); fp.enabled) {
++    if (!fp.ua_override.ua_string_override.empty())
++      return String::FromUtf8(fp.ua_override.ua_string_override);
++  } else if (created_with_fp_ua_override_) {
++    return Platform::Current()->UserAgent();
++  }
++  return user_agent_;
++}
++
+ UserAgentMetadata WorkerGlobalScope::GetUserAgentMetadata() const {
+   std::optional<UserAgentMetadata> optional_metadata;
+   if (CoreProbeSink* sink = probe::ToCoreProbeSink(GetExecutionContext())) {
+     probe::ApplyUserAgentMetadataOverride(sink, &optional_metadata);
+   }
+-  return optional_metadata.value_or(ua_metadata_);
++  if (optional_metadata.has_value()) return *optional_metadata;
++  if (auto fp = ProfileFingerprintState::Get().Snapshot(); fp.enabled) {
++    if (fp.ua_override.ua_metadata_override.has_value())
++      return *fp.ua_override.ua_metadata_override;
++  } else if (created_with_fp_ua_override_) {
++    return Platform::Current()->UserAgentMetadata();
++  }
++  return ua_metadata_;
+ }
+ 
+ scheduler::WorkerScheduler* WorkerGlobalScope::GetScheduler() {
+@@ -925,6 +943,8 @@ WorkerGlobalScope::WorkerGlobalScope(
+       script_type_(creation_params->script_type),
+       user_agent_(creation_params->user_agent),
+       ua_metadata_(creation_params->ua_metadata),
++      created_with_fp_ua_override_(
++          ProfileFingerprintState::Get().Snapshot().enabled),
+       thread_(thread),
+       agent_group_scheduler_compositor_task_runner_(std::move(
+           creation_params->agent_group_scheduler_compositor_task_runner)),
+diff --git a/third_party/blink/renderer/core/workers/worker_global_scope.h b/third_party/blink/renderer/core/workers/worker_global_scope.h
+index 7744b27562..4e147fc276 100644
+--- a/third_party/blink/renderer/core/workers/worker_global_scope.h
++++ b/third_party/blink/renderer/core/workers/worker_global_scope.h
+@@ -144,7 +144,7 @@ class CORE_EXPORT WorkerGlobalScope
+   bool IsWorkerGlobalScope() const final { return true; }
+   bool IsContextThread() const final;
+   const KURL& BaseURL() const final;
+-  String UserAgent() const final { return user_agent_; }
++  String UserAgent() const final;
+   UserAgentMetadata GetUserAgentMetadata() const override;
+   HttpsState GetHttpsState() const override { return https_state_; }
+   scheduler::WorkerScheduler* GetScheduler() final;
+@@ -377,6 +377,7 @@ class CORE_EXPORT WorkerGlobalScope
+   const mojom::blink::ScriptType script_type_;
+   const String user_agent_;
+   const UserAgentMetadata ua_metadata_;
++  const bool created_with_fp_ua_override_;
+   std::unique_ptr<WorkerSettings> worker_settings_;
+ 
+   mutable Member<WorkerLocation> location_;
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 index aa563c4ad3..5be10ede40 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc

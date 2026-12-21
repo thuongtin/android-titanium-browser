@@ -1,20 +1,20 @@
-From d35e4485975a0ea399d2c102fdac8754163773c6 Mon Sep 17 00:00:00 2001
+From 454ee3d5f763088e1e0882b3f94c12e02a8e4717 Mon Sep 17 00:00:00 2001
 From: Titanium <titanium@local>
-Date: Sun, 20 Dec 2026 17:34:00 -0800
+Date: Sun, 20 Dec 2026 18:50:30 -0800
 Subject: [PATCH] Add sing-box URI/JSON parser and per-profile multi-inbound
  config builder
 
 ---
- .../profiles/SingBoxConfigBuilder.java        | 767 ++++++++++++++++++
- 1 file changed, 767 insertions(+)
+ .../profiles/SingBoxConfigBuilder.java        | 770 ++++++++++++++++++
+ 1 file changed, 770 insertions(+)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 new file mode 100644
-index 0000000000..70f27c43a1
+index 0000000000..0d871799fd
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
-@@ -0,0 +1,767 @@
+@@ -0,0 +1,770 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -495,6 +495,9 @@ index 0000000000..70f27c43a1
 +        if (port <= 0) port = 443;
 +        if (password.isEmpty() || !validHostPort(host, port)) return null;
 +        Map<String, String> q = parseQuery(uri.getRawQuery());
++        for (String k : q.keySet()) {
++            if ("pinsha256".equalsIgnoreCase(k) || "pin-sha256".equalsIgnoreCase(k)) return null;
++        }
 +
 +        StringBuilder sb = new StringBuilder();
 +        sb.append("{\"type\":\"hysteria2\",\"tag\":\"").append(esc(tag))

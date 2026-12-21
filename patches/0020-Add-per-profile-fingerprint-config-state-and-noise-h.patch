@@ -1,4 +1,4 @@
-From 951afa7c88c620d7b3bdcd618ea8bec260d3b71b Mon Sep 17 00:00:00 2001
+From 76ff41150a9a1e7b1cceb22cd0920c77856dff5f Mon Sep 17 00:00:00 2001
 From: Titanium Builder <builder@titanium.local>
 Date: Sun, 20 Dec 2026 21:45:00 +0700
 Subject: [PATCH] Add per-profile fingerprint config state and deterministic
@@ -6,14 +6,14 @@ Subject: [PATCH] Add per-profile fingerprint config state and deterministic
 
 ---
  third_party/blink/common/BUILD.gn             |   1 +
- .../profile_fingerprint_state.cc              | 463 ++++++++++++++++++
+ .../profile_fingerprint_state.cc              | 464 ++++++++++++++++++
  .../renderer_preferences_mojom_traits.cc      |  21 +
  third_party/blink/public/common/BUILD.gn      |   1 +
- .../profile_fingerprint_state.h               | 120 +++++
+ .../profile_fingerprint_state.h               | 122 +++++
  .../renderer_preferences.h                    |  12 +
  .../renderer_preferences_mojom_traits.h       |  45 ++
  .../public/mojom/renderer_preferences.mojom   |  12 +
- 8 files changed, 675 insertions(+)
+ 8 files changed, 678 insertions(+)
  create mode 100644 third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
  create mode 100644 third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
 
@@ -31,10 +31,10 @@ index 1ee8ee081a..cf7739def1 100644
      "scheduler/web_scheduler_tracked_feature.cc",
 diff --git a/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
 new file mode 100644
-index 0000000000..dc2d55233d
+index 0000000000..39081faf8e
 --- /dev/null
 +++ b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
-@@ -0,0 +1,463 @@
+@@ -0,0 +1,464 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -240,6 +240,7 @@ index 0000000000..dc2d55233d
 +    state_.screen_height = prefs.fp_screen_height;
 +    state_.webgl_vendor = prefs.fp_webgl_vendor;
 +    state_.webgl_renderer = prefs.fp_webgl_renderer;
++    state_.ua_override = prefs.fp_ua_override;
 +    obs = observer_;
 +  }
 +  if (obs) {
@@ -544,10 +545,10 @@ index f83654282e..e546d5bb11 100644
      "scheduler/task_attribution_id.h",
 diff --git a/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h b/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
 new file mode 100644
-index 0000000000..f640a1f1b8
+index 0000000000..2775374c81
 --- /dev/null
 +++ b/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,122 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -564,6 +565,7 @@ index 0000000000..f640a1f1b8
 +#include "base/no_destructor.h"
 +#include "base/synchronization/lock.h"
 +#include "third_party/blink/public/common/common_export.h"
++#include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 +
 +namespace blink {
 +
@@ -578,6 +580,7 @@ index 0000000000..f640a1f1b8
 +  int32_t screen_height = 0;
 +  std::string webgl_vendor;
 +  std::string webgl_renderer;
++  UserAgentOverride ua_override;
 +
 +  ProfileFingerprintSnapshot();
 +  ProfileFingerprintSnapshot(const ProfileFingerprintSnapshot&);

@@ -1,13 +1,26 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From d9eae57e60ae829b2784f1e71a72ab8ce91efeaa Mon Sep 17 00:00:00 2001
 From: Titanium Builder <builder@titanium.local>
 Date: Sun, 20 Dec 2026 14:15:00 +0700
-Subject: [PATCH] Add per-profile fingerprint Java config, presets, store, and ProfileManager JNI
+Subject: [PATCH] Add per-profile fingerprint Java config, presets, store, and
+ ProfileManager JNI
 
 ---
+ chrome/browser/profiles/android/BUILD.gn      |   2 +
+ .../BrowserProfileFingerprintConfig.java      | 387 ++++++++++++++++++
+ .../BrowserProfileFingerprintStore.java       |  59 +++
+ .../browser/profiles/ProfileManager.java      |  64 +++
+ .../core/execution_context/navigator_base.cc  |   5 +
+ .../core/frame/navigator_device_memory.cc     |   5 +
+ .../blink/renderer/core/frame/screen.cc       |   8 +
+ 7 files changed, 530 insertions(+)
+ create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java
+ create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
+
 diff --git a/chrome/browser/profiles/android/BUILD.gn b/chrome/browser/profiles/android/BUILD.gn
+index f1359329de..708c4fde77 100644
 --- a/chrome/browser/profiles/android/BUILD.gn
 +++ b/chrome/browser/profiles/android/BUILD.gn
-@@ -25,6 +25,8 @@
+@@ -25,6 +25,8 @@ android_library("java") {
      "java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java",
      "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java",
      "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java",
@@ -18,6 +31,7 @@ diff --git a/chrome/browser/profiles/android/BUILD.gn b/chrome/browser/profiles/
      "java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java",
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java
 new file mode 100644
+index 0000000000..5b28d25880
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java
 @@ -0,0 +1,387 @@
@@ -410,6 +424,7 @@ new file mode 100644
 +}
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
 new file mode 100644
+index 0000000000..3bc7d6b95e
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
 @@ -0,0 +1,59 @@
@@ -473,9 +488,10 @@ new file mode 100644
 +    }
 +}
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+index ef21aa10c1..3746fb454d 100644
 --- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
-@@ -297,6 +297,53 @@
+@@ -310,6 +310,53 @@ public class ProfileManager {
      }
  
      /** Called by native ProfileManagerAndroid::OnProfileAdded to sync persisted proxy rules. */
@@ -529,7 +545,7 @@ diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browse
      @CalledByNative
      public static void syncProfileProxyForDirectory(@JniType("std::string") String dirName) {
          if (TextUtils.isEmpty(dirName)) return;
-@@ -371,6 +418,7 @@
+@@ -383,6 +430,7 @@ public class ProfileManager {
              clearPersistedProfileColorIndex(dirName);
              LocalSocks5AuthBridge.stop(dirName);
              BrowserProfileProxyStore.remove(dirName);
@@ -537,7 +553,7 @@ diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browse
              SingBoxCoreManager.releasePortForProfile(dirName);
              SingBoxCoreManager.syncFromStore();
          }
-@@ -446,5 +494,21 @@
+@@ -458,5 +506,21 @@ public class ProfileManager {
                  int authPort,
                  @JniType("std::string") String username,
                  @JniType("std::string") String password);
@@ -559,3 +575,85 @@ diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browse
 +                @JniType("std::string") String webglRenderer);
      }
  }
+diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc b/third_party/blink/renderer/core/execution_context/navigator_base.cc
+index 83f427c5ec..8bdcc44b8c 100644
+--- a/third_party/blink/renderer/core/execution_context/navigator_base.cc
++++ b/third_party/blink/renderer/core/execution_context/navigator_base.cc
+@@ -7,6 +7,7 @@
+ #include "base/feature_list.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/public/common/features.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+ #include "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.h"
+ #include "third_party/blink/renderer/core/probe/core_probes.h"
+@@ -87,6 +88,10 @@ void NavigatorBase::Trace(Visitor* visitor) const {
+ unsigned int NavigatorBase::hardwareConcurrency() const {
+   unsigned int hardware_concurrency =
+       NavigatorConcurrentHardware::hardwareConcurrency();
++  if (auto fp = ProfileFingerprintState::Get().Snapshot();
++      fp.enabled && fp.hardware_concurrency > 0) {
++    hardware_concurrency = fp.hardware_concurrency;
++  }
+ 
+   probe::ApplyHardwareConcurrencyOverride(
+       probe::ToCoreProbeSink(GetExecutionContext()), hardware_concurrency);
+diff --git a/third_party/blink/renderer/core/frame/navigator_device_memory.cc b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
+index 05fa33e456..d5f304f3be 100644
+--- a/third_party/blink/renderer/core/frame/navigator_device_memory.cc
++++ b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
+@@ -5,6 +5,7 @@
+ #include "third_party/blink/renderer/core/frame/navigator_device_memory.h"
+ 
+ #include "third_party/blink/public/common/device_memory/approximated_device_memory.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-shared.h"
+ #include "third_party/blink/renderer/core/dom/document.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+@@ -12,6 +13,10 @@
+ namespace blink {
+ 
+ float NavigatorDeviceMemory::deviceMemory() const {
++  if (auto fp = ProfileFingerprintState::Get().Snapshot();
++      fp.enabled && fp.device_memory > 0.0f) {
++    return fp.device_memory;
++  }
+   return ApproximatedDeviceMemory::GetApproximatedDeviceMemory();
+ }
+ 
+diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink/renderer/core/frame/screen.cc
+index ed5028943e..59afadbace 100644
+--- a/third_party/blink/renderer/core/frame/screen.cc
++++ b/third_party/blink/renderer/core/frame/screen.cc
+@@ -27,6 +27,7 @@
+  */
+ 
+ #include "third_party/blink/renderer/core/frame/screen.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ 
+ #include "base/numerics/safe_conversions.h"
+ #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-blink.h"
+@@ -109,6 +110,9 @@ unsigned Screen::colorDepth() const {
+   if (!DomWindow()) {
+     return unknown_color_depth;
+   }
++  if (ProfileFingerprintState::Get().Snapshot().enabled) {
++    return 24u;
++  }
+   return GetScreenInfo().depth == 0
+              ? unknown_color_depth
+              : base::saturated_cast<unsigned>(GetScreenInfo().depth);
+@@ -172,6 +176,10 @@ bool Screen::isExtended() const {
+ gfx::Rect Screen::GetRect(bool available) const {
+   if (!DomWindow())
+     return gfx::Rect();
++  if (auto fp = ProfileFingerprintState::Get().Snapshot();
++      fp.enabled && fp.screen_width > 0 && fp.screen_height > 0) {
++    return gfx::Rect(0, 0, fp.screen_width, fp.screen_height);
++  }
+   LocalFrame* frame = DomWindow()->GetFrame();
+   const display::ScreenInfo& screen_info = GetScreenInfo();
+   gfx::Rect rect = available ? screen_info.available_rect : screen_info.rect;
+-- 
+2.53.0
+

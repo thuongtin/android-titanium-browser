@@ -303,6 +303,32 @@ public final class SingBoxConfigBuilderTest {
                 pHy2Explicit443.outboundJson,
                 pHy2DefaultPort.outboundJson,
                 "hy2 omitted port matches explicit :443");
+
+        // 5b. Hysteria2 pinSHA256 must be rejected (sing-box v1.12.22 has no cert pin field, Codex R18 P1)
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "hy2://hyPass99@hy.example.com:443?insecure=1&pinSHA256=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+                                "o2-pin-b64")
+                        == null,
+                "hy2 with base64 pinSHA256 + insecure=1 rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "hysteria2://hyPass99@hy.example.com:443?pinSHA256=AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
+                                "o2-pin-hex")
+                        == null,
+                "hy2 with hex pinSHA256 rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "hy2://hyPass99@hy.example.com:443?pinsha256=invalid",
+                                "o2-pin-bad")
+                        == null,
+                "hy2 with lowercase/malformed pinsha256 rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "hy2://hyPass99@hy.example.com:443?pinSHA256=",
+                                "o2-pin-empty")
+                        == null,
+                "hy2 with empty pinSHA256 rejected");
         SingBoxConfigBuilder.ParsedOutbound pHy2CustomPort =
                 SingBoxConfigBuilder.parseOutbound("hysteria2://hyPass99@hy.example.com:8443/", "o2c");
         check(pHy2CustomPort != null && pHy2CustomPort.serverPort == 8443, "hy2 custom port kept");

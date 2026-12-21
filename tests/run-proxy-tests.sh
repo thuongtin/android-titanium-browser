@@ -119,6 +119,7 @@ assert "GetAllOffTheRecordProfiles()" in p13 and "refresh_watcher(otr_profile)" 
 p17 = (repo / "patches/0017-Add-sing-box-URI-JSON-parser-and-per-profile-multi-i.patch").read_text()
 assert '"obfs-local"' in p17 and '"v2ray-plugin"' in p17 and 'plugin_opts' in p17, "R13 #1: Shadowsocks SIP002 plugin mapping missing in 0017"
 assert 'boolean appendTransportIfNeeded' in p17 and '"http".equals(t)' in p17 and 'return false;' in p17, "R14 #1: V2Ray http transport / strict unsupported transport rejection missing in 0017"
+assert '"pinsha256".equalsIgnoreCase(k)' in p17, "R18 P1: Hysteria2 pinSHA256 rejection missing in 0017"
 
 p18 = (repo / "patches/0018-Add-single-core-SingBoxCoreManager-and-per-profile-l.patch").read_text()
 assert "isCoreAvailable()" in p18 and "CORE_UNAVAILABLE_ERROR" in p18, "R10 #2: libbox ABI availability check missing in 0018"
@@ -136,6 +137,7 @@ webgl_fn = p20[p20.index("void ApplyWebGLReadPixelsNoise("):p20.index("void Appl
 assert "data[off + 3u] == 0u" not in webgl_fn and "off + 6u" not in webgl_fn and "off + 12u" not in webgl_fn, "R15 #1: WebGL noise must not skip alpha==0 pixels in 0020"
 canvas_fn = p20[p20.index("void ApplyCanvasRgbaNoise("):p20.index("void ApplyWebGLReadPixelsNoise(")]
 assert "if (alpha == 0)" in canvas_fn, "R15 #1: premultiplied Canvas 2D alpha==0 exemption must remain intact in 0020"
+assert "UserAgentOverride ua_override;" in p20 and "state_.ua_override = prefs.fp_ua_override;" in p20, "R18 P2: ProfileFingerprintSnapshot ua_override missing in 0020"
 
 p21 = (repo / "patches/0021-Wire-per-profile-fingerprint-registry-UA-CH-and-pref.patch").read_text()
 assert "ClearPref(language::prefs::kAcceptLanguages)" not in p21, "R1 #2 regression"
@@ -154,6 +156,7 @@ assert "LocaleConfigurationChangeNotification()" in p22 and "NotifyLocaleChangeO
 assert "offscreen_canvas.cc" in p22 and "ApplyCanvasRgbaNoise" in p22, "R6 #4: OffscreenCanvas::convertToBlob noise missing in 0022"
 assert "kRGBA_F16_SkColorType" in p22 and "kRGBA_F32_SkColorType" in p22, "R10 #1: floating-point ImageData hooks missing in 0022"
 assert "fp_elem_size" in p22 and "GL_FLOAT" in p22 and "GL_HALF_FLOAT" in p22, "R11 #2: WebGL2 PBO float/half-float support missing in 0022"
+assert "String WorkerGlobalScope::UserAgent() const" in p22 and "fp.ua_override.ua_metadata_override" in p22, "R18 P2: live worker UA/CH override missing in 0022"
 
 ext01 = (repo / "extensions/patches/0001-Prevent-download-loss-when-external-manager-is-uncon.patch").read_text()
 assert "retireFallbackToken(token);" in ext01 and "enqueueFallbackToken(url)" in ext01, "R11 #3: idempotent fallback token retirement missing in extensions/patches/0001"
@@ -540,6 +543,20 @@ int main() {
   notify_all(&regular, false, false); // Proxy->Direct -> WebRTC policy restored on regular & all OTRs
   assert(!regular.webrtc_udp_blocked && !otr1.webrtc_udp_blocked && !otr2.webrtc_udp_blocked && otr2.watcher_updates == 3);
 
+  // Case 10 (Codex R18 P2): Running worker UA/CH tracks live FP state (OFF->A->B->OFF).
+  struct FpState { bool enabled = false; std::string ua; std::string model; } fp_state;
+  auto worker_ua = [&](const std::string& init_ua, bool init_fp) {
+    if (fp_state.enabled && !fp_state.ua.empty()) return fp_state.ua;
+    return init_fp ? std::string("HostUA") : init_ua;
+  };
+  assert(worker_ua("HostUA", false) == "HostUA");
+  fp_state = {true, "PresetA_UA", "Pixel 9"};
+  assert(worker_ua("HostUA", false) == "PresetA_UA");
+  fp_state = {true, "PresetB_UA", "SM-S928B"};
+  assert(worker_ua("HostUA", false) == "PresetB_UA" && worker_ua("PresetA_UA", true) == "PresetB_UA");
+  fp_state = {false, "", ""};
+  assert(worker_ua("HostUA", false) == "HostUA" && worker_ua("PresetA_UA", true) == "HostUA");
+
   std::cout << "PASS: WebGL2 PACK_*, PBO offset, FLOAT/F16 tiled, Canvas F16/F32 & preloading override unit test (u8_tiles="
             << tiles_perturbed << "/256, f32_tiles=" << f32_tiles_perturbed << "/256)" << std::endl;
   return 0;
@@ -558,32 +575,25 @@ assert(patchText.includes("retireFallbackToken(token);"));
 
 // Mirror exact patched src/background.js fallback state machine & race order tests
 function createHarness() {
-  const handledIds = new Set();
-  const fallbackTokens = new Map();
+  const handledIds = new Set(), fallbackTokens = new Map();
   function enqueueFallbackToken(url) {
     const token = { url, consumed: false };
-    let queue = fallbackTokens.get(url);
-    if (!queue) { queue = []; fallbackTokens.set(url, queue); }
-    queue.push(token);
-    return token;
+    let q = fallbackTokens.get(url); if (!q) { q = []; fallbackTokens.set(url, q); }
+    q.push(token); return token;
   }
   function retireFallbackToken(token) {
     if (!token || token.consumed) return false;
     token.consumed = true;
-    const queue = fallbackTokens.get(token.url);
-    if (!queue) return true;
-    const idx = queue.indexOf(token);
-    if (idx >= 0) queue.splice(idx, 1);
-    if (queue.length === 0) fallbackTokens.delete(token.url);
+    const q = fallbackTokens.get(token.url); if (!q) return true;
+    const idx = q.indexOf(token); if (idx >= 0) q.splice(idx, 1);
+    if (q.length === 0) fallbackTokens.delete(token.url);
     return true;
   }
   function consumeFallbackUrl(...urls) {
     for (const url of urls) {
       if (!url) continue;
-      const queue = fallbackTokens.get(url);
-      if (!queue || queue.length === 0) continue;
-      const token = queue.shift();
-      if (queue.length === 0) fallbackTokens.delete(url);
+      const q = fallbackTokens.get(url); if (!q || q.length === 0) continue;
+      const token = q.shift(); if (q.length === 0) fallbackTokens.delete(url);
       if (token && !token.consumed) { token.consumed = true; return true; }
     }
     return false;
@@ -592,11 +602,7 @@ function createHarness() {
     if (!settings.enabled) return "disabled in settings";
     if (!settings.packageName || !settings.packageName.trim()) return "no download manager package configured";
     if (handledIds.has(item.id)) return "already handled";
-    const url = item.finalUrl || item.url;
-    if (consumeFallbackUrl(url, item.url)) {
-      handledIds.add(item.id);
-      return "browser fallback download";
-    }
+    if (consumeFallbackUrl(item.finalUrl || item.url, item.url)) { handledIds.add(item.id); return "browser fallback download"; }
     return null;
   }
   return { handledIds, fallbackTokens, enqueueFallbackToken, retireFallbackToken, shouldRedirect };
@@ -605,41 +611,26 @@ function createHarness() {
 const settings = { enabled: true, packageName: "com.dv.adm" };
 const sameUrl = "https://example.com/archive.zip";
 
-// Scenario 1 (Order B: chrome.downloads.download resolves BEFORE onCreated finishes getSettings):
-// Repeat x2 on the same URL — each independent subsequent download MUST still redirect (return null)!
+// Scenario 1 (Order B: download() resolves BEFORE onCreated) x2 + Scenario 2 (Order A)
 {
   const h = createHarness();
   for (let round = 1; round <= 2; round++) {
-    const token = h.enqueueFallbackToken(sameUrl);
-    const fbId = 100 + round;
-    // download() resolves first:
-    h.handledIds.add(fbId);
-    h.retireFallbackToken(token);
-    // onCreated resumes afterwards:
+    const token = h.enqueueFallbackToken(sameUrl), fbId = 100 + round;
+    h.handledIds.add(fbId); h.retireFallbackToken(token);
     assert.strictEqual(h.shouldRedirect({ id: fbId, url: sameUrl }, settings), "already handled");
-    assert.strictEqual(h.fallbackTokens.size, 0, `round ${round}: stale token leaked!`);
-    // Subsequent independent download of the SAME URL MUST redirect (null = redirect to ADM):
+    assert.strictEqual(h.fallbackTokens.size, 0);
     assert.strictEqual(h.shouldRedirect({ id: 200 + round, url: sameUrl }, settings), null);
   }
 }
-
-// Scenario 2 (Order A: onCreated consumes token BEFORE chrome.downloads.download resolves):
 {
   const h = createHarness();
-  const t1 = h.enqueueFallbackToken(sameUrl);
-  const t2 = h.enqueueFallbackToken(sameUrl);
-  // onCreated for #1 runs first:
+  const t1 = h.enqueueFallbackToken(sameUrl), t2 = h.enqueueFallbackToken(sameUrl);
   assert.strictEqual(h.shouldRedirect({ id: 301, url: sameUrl }, settings), "browser fallback download");
-  // download #1 resolves afterwards -> must NOT consume t2!
-  h.handledIds.add(301);
-  h.retireFallbackToken(t1);
-  assert.strictEqual(h.fallbackTokens.get(sameUrl).length, 1, "t2 must remain intact");
-  // download #2 resolves before onCreated -> retires t2 cleanly:
-  h.handledIds.add(302);
-  h.retireFallbackToken(t2);
+  h.handledIds.add(301); h.retireFallbackToken(t1);
+  assert.strictEqual(h.fallbackTokens.get(sameUrl).length, 1);
+  h.handledIds.add(302); h.retireFallbackToken(t2);
   assert.strictEqual(h.shouldRedirect({ id: 302, url: sameUrl }, settings), "already handled");
   assert.strictEqual(h.fallbackTokens.size, 0);
-  // Independent download #3 of SAME URL redirects!
   assert.strictEqual(h.shouldRedirect({ id: 303, url: sameUrl }, settings), null);
 }
 
