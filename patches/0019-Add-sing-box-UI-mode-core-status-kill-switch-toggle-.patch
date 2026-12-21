@@ -1,19 +1,19 @@
-From aaa68b485629c4997e6e876748635c2fb1443b83 Mon Sep 17 00:00:00 2001
+From cdaa5003a986ac51a3e18da747050ad5c359bf71 Mon Sep 17 00:00:00 2001
 From: Titanium Dev <dev@titanium.local>
 Date: Sun, 20 Dec 2026 20:30:25 +0700
-Subject: [PATCH 19/19] Add sing-box UI mode, core status kill-switch toggle,
- and EN/VI strings
+Subject: [PATCH 19/19] Add sing-box UI mode, core status kill-switch toggle, and
+ EN/VI strings
 
 ---
- .../layout/browser_profile_proxy_dialog.xml   |  92 ++++++++++++-
- .../profiles/BrowserProfileManagerSheet.java  |   5 +-
- .../profiles/BrowserProfileProxyDialog.java   | 129 ++++++++++++++++--
- .../strings/android_chrome_strings.grd        |  24 ++++
- .../android_chrome_strings_vi.xtb             |   8 ++
- 5 files changed, 238 insertions(+), 20 deletions(-)
+ .../layout/browser_profile_proxy_dialog.xml   |  92 +++++++++-
+ .../profiles/BrowserProfileManagerSheet.java  |  23 ++-
+ .../profiles/BrowserProfileProxyDialog.java   | 166 ++++++++++++++++--
+ .../strings/android_chrome_strings.grd        |  24 +++
+ .../android_chrome_strings_vi.xtb             |   8 +
+ 5 files changed, 289 insertions(+), 24 deletions(-)
 
 diff --git a/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml b/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
-index b35f857..000478e 100644
+index b35f857e13..000478e0d0 100644
 --- a/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
 +++ b/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
 @@ -13,7 +13,7 @@ found in the LICENSE file.
@@ -146,7 +146,7 @@ index b35f857..000478e 100644
                  android:orientation="horizontal">
  
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
-index 014cf55..e19f0fd 100644
+index 014cf557ba..f44aaf6fd4 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
 @@ -173,7 +173,10 @@ public class BrowserProfileManagerSheet {
@@ -161,8 +161,35 @@ index 014cf55..e19f0fd 100644
              proxyBadge.setBackground(badgeBg);
          } else {
              proxyBadge.setVisibility(View.GONE);
+@@ -216,10 +219,24 @@ public class BrowserProfileManagerSheet {
+                                 mContext,
+                                 info,
+                                 savedConfig -> {
+-                                    ProfileManager.setBrowserProfileProxy(
+-                                            info.dirName, savedConfig);
++                                    boolean applied =
++                                            ProfileManager.setBrowserProfileProxy(
++                                                    info.dirName, savedConfig);
+                                     renderProfiles();
+                                     mDelegate.onProfilesChanged();
++                                    if (!applied) {
++                                        String err = SingBoxCoreManager.getLastError();
++                                        Toast.makeText(
++                                                        mContext,
++                                                        err != null && !err.isEmpty()
++                                                                ? err
++                                                                : mContext.getString(
++                                                                        R.string
++                                                                                .browser_profile_proxy_singbox_error),
++                                                        Toast.LENGTH_LONG)
++                                                .show();
++                                        return;
++                                    }
+                                     Toast.makeText(
+                                                     mContext,
+                                                     savedConfig.isEnabled()
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
-index 7cda460..ec8df62 100644
+index 7cda460b0e..558db2df7a 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
 @@ -23,7 +23,7 @@ import com.google.android.material.textfield.TextInputLayout;
@@ -174,9 +201,12 @@ index 7cda460..ec8df62 100644
  @NullMarked
  public final class BrowserProfileProxyDialog {
      private static final int TEST_TIMEOUT_MS = 5_000;
-@@ -44,12 +44,20 @@ public final class BrowserProfileProxyDialog {
+@@ -43,13 +43,23 @@ public final class BrowserProfileProxyDialog {
+                         .inflate(R.layout.browser_profile_proxy_dialog, null, false);
          TextView subtitleView = content.findViewById(R.id.profile_proxy_subtitle);
          RadioGroup modeGroup = content.findViewById(R.id.profile_proxy_mode_group);
++        View singBoxRadio = content.findViewById(R.id.profile_proxy_mode_singbox);
++        final boolean singBoxAvailable = SingBoxCoreManager.isCoreAvailable();
          View fieldsContainer = content.findViewById(R.id.profile_proxy_fields_container);
 +        View singBoxContainer = content.findViewById(R.id.profile_proxy_singbox_container);
 +        View actionsContainer = content.findViewById(R.id.profile_proxy_actions_container);
@@ -195,7 +225,7 @@ index 7cda460..ec8df62 100644
          MaterialButton testButton = content.findViewById(R.id.profile_proxy_test_button);
          TextView testStatus = content.findViewById(R.id.profile_proxy_test_status);
  
-@@ -60,17 +68,43 @@ public final class BrowserProfileProxyDialog {
+@@ -60,17 +70,55 @@ public final class BrowserProfileProxyDialog {
              modeGroup.check(R.id.profile_proxy_mode_socks5);
          } else if (current.type == BrowserProfileProxyConfig.TYPE_HTTP) {
              modeGroup.check(R.id.profile_proxy_mode_http);
@@ -204,6 +234,10 @@ index 7cda460..ec8df62 100644
          } else {
              modeGroup.check(R.id.profile_proxy_mode_direct);
          }
++        if (!singBoxAvailable && !current.isSingBox()) {
++            singBoxRadio.setVisibility(View.GONE);
++            singBoxRadio.setEnabled(false);
++        }
  
 -        if (current.isEnabled()) {
 +        if (current.isSingBox()) {
@@ -217,6 +251,14 @@ index 7cda460..ec8df62 100644
  
 +        Runnable refreshCoreStatus =
 +                () -> {
++                    if (!singBoxAvailable) {
++                        coreStatusView.setTextColor(Color.parseColor("#E11D48"));
++                        coreStatusView.setText(SingBoxCoreManager.CORE_UNAVAILABLE_ERROR);
++                        toggleCoreButton.setEnabled(false);
++                        toggleCoreButton.setText(R.string.browser_profile_proxy_singbox_start_core);
++                        return;
++                    }
++                    toggleCoreButton.setEnabled(true);
 +                    boolean running = SingBoxCoreManager.isCoreRunning();
 +                    String ver = SingBoxCoreManager.getCoreVersion();
 +                    if (running) {
@@ -240,7 +282,7 @@ index 7cda460..ec8df62 100644
          AlertDialog dialog =
                  new AlertDialog.Builder(context)
                          .setTitle(R.string.browser_profile_proxy_dialog_title)
-@@ -86,17 +120,48 @@ public final class BrowserProfileProxyDialog {
+@@ -86,17 +134,56 @@ public final class BrowserProfileProxyDialog {
                      Runnable validate =
                              () -> {
                                  int mode = getSelectedType(modeGroup);
@@ -267,6 +309,14 @@ index 7cda460..ec8df62 100644
  
 +                                if (isSingBox) {
 +                                    refreshCoreStatus.run();
++                                    if (!singBoxAvailable) {
++                                        singBoxLayout.setError(
++                                                SingBoxCoreManager.CORE_UNAVAILABLE_ERROR);
++                                        singBoxParsed.setText("");
++                                        saveButton.setEnabled(false);
++                                        testButton.setEnabled(false);
++                                        return;
++                                    }
 +                                    String raw = readText(singBoxInput).trim();
 +                                    SingBoxConfigBuilder.ParsedOutbound parsed =
 +                                            SingBoxConfigBuilder.parseOutbound(raw, "preview");
@@ -292,7 +342,7 @@ index 7cda460..ec8df62 100644
                                  String host = readText(hostInput);
                                  String portRaw = readText(portInput);
                                  boolean hostOk = BrowserProfileProxyConfig.isValidHost(host);
-@@ -140,17 +205,33 @@ public final class BrowserProfileProxyDialog {
+@@ -140,17 +227,33 @@ public final class BrowserProfileProxyDialog {
                      portInput.addTextChangedListener(watcher);
                      userInput.addTextChangedListener(watcher);
                      passInput.addTextChangedListener(watcher);
@@ -327,7 +377,7 @@ index 7cda460..ec8df62 100644
                                  if (!candidate.isEnabled()) {
                                      validate.run();
                                      return;
-@@ -162,25 +243,37 @@ public final class BrowserProfileProxyDialog {
+@@ -162,25 +265,37 @@ public final class BrowserProfileProxyDialog {
                                          new Thread(
                                                  () -> {
                                                      LocalSocks5AuthBridge.TestResult res =
@@ -373,7 +423,7 @@ index 7cda460..ec8df62 100644
                                                                                      res.errorDetail));
                                                                  }
                                                              });
-@@ -194,11 +287,25 @@ public final class BrowserProfileProxyDialog {
+@@ -194,11 +309,25 @@ public final class BrowserProfileProxyDialog {
                              v -> {
                                  BrowserProfileProxyConfig candidate =
                                          buildCandidate(
@@ -400,7 +450,7 @@ index 7cda460..ec8df62 100644
                                  dialog.dismiss();
                                  listener.onSaved(candidate);
                              });
-@@ -213,6 +320,7 @@ public final class BrowserProfileProxyDialog {
+@@ -213,6 +342,7 @@ public final class BrowserProfileProxyDialog {
          int id = modeGroup.getCheckedRadioButtonId();
          if (id == R.id.profile_proxy_mode_socks5) return BrowserProfileProxyConfig.TYPE_SOCKS5;
          if (id == R.id.profile_proxy_mode_http) return BrowserProfileProxyConfig.TYPE_HTTP;
@@ -408,7 +458,7 @@ index 7cda460..ec8df62 100644
          return BrowserProfileProxyConfig.TYPE_DIRECT;
      }
  
-@@ -226,11 +334,15 @@ public final class BrowserProfileProxyDialog {
+@@ -226,11 +356,15 @@ public final class BrowserProfileProxyDialog {
              TextInputEditText hostInput,
              TextInputEditText portInput,
              TextInputEditText userInput,
@@ -426,7 +476,7 @@ index 7cda460..ec8df62 100644
          return new BrowserProfileProxyConfig(
                  mode, readText(hostInput), port, readText(userInput), readText(passInput));
 diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
-index bc16f7e..6437f6b 100644
+index bc16f7eba5..6437f6bec5 100644
 --- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
 +++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
 @@ -8486,6 +8486,30 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
@@ -461,7 +511,7 @@ index bc16f7e..6437f6b 100644
        <!-- Loading modal dialog strings -->
        <message name="IDS_LOADING_MODAL_DIALOG_CONTENT_DESCRIPTION" desc="Accessibility content description for the fullscreen loading modal dialog.">
 diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
-index 1be1670..5239701 100644
+index 1be16703b6..5239701a19 100644
 --- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
 +++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
 @@ -2220,4 +2220,12 @@ Ví dụ: một số trang web có thể phản hồi yêu cầu này bằng cá
@@ -478,3 +528,6 @@ index 1be1670..5239701 100644
 +<translation id="6055345999319464949">Bật lõi</translation>
  </translationbundle>
 \ No newline at end of file
+-- 
+2.53.0
+

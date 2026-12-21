@@ -1,21 +1,22 @@
-From 9541b863cee5f50bf548435b88100fb145224abc Mon Sep 17 00:00:00 2001
+From d3f52a0caea18154b8d9a558a5c106c000033779 Mon Sep 17 00:00:00 2001
 From: Titanium Dev <dev@titanium.local>
 Date: Sun, 20 Dec 2026 14:47:30 +0700
-Subject: [PATCH 04/10] Add Android browser profile list, create, switch,
- update, and delete JNI
+Subject: [PATCH 04/10] Add Android browser profile list, create, switch, update, and
+ delete JNI
 
 ---
  chrome/browser/chrome_browser_main.cc         |  21 ++
+ chrome/browser/profiles/BUILD.gn              |   1 +
  chrome/browser/profiles/android/BUILD.gn      |   2 +
  .../browser/profiles/BrowserProfileInfo.java  |  91 ++++++
- .../browser/profiles/ProfileManager.java      | 196 +++++++++++++
+ .../browser/profiles/ProfileManager.java      | 196 ++++++++++++
  chrome/browser/profiles/profile_manager.cc    |   2 -
- .../profiles/profile_manager_android.cc       | 272 ++++++++++++++++++
- 6 files changed, 582 insertions(+), 2 deletions(-)
+ .../profiles/profile_manager_android.cc       | 290 ++++++++++++++++++
+ 7 files changed, 601 insertions(+), 2 deletions(-)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java
 
 diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
-index 41b2874..591114e 100644
+index 41b28743df..591114ed2c 100644
 --- a/chrome/browser/chrome_browser_main.cc
 +++ b/chrome/browser/chrome_browser_main.cc
 @@ -64,6 +64,8 @@
@@ -53,8 +54,20 @@ index 41b2874..591114e 100644
  #endif
  
  #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+diff --git a/chrome/browser/profiles/BUILD.gn b/chrome/browser/profiles/BUILD.gn
+index b4ba2767a9..3446247eed 100644
+--- a/chrome/browser/profiles/BUILD.gn
++++ b/chrome/browser/profiles/BUILD.gn
+@@ -174,6 +174,7 @@ source_set("misc") {
+       "//chrome/browser/android:profile_token",
+       "//chrome/browser/flags:flags_android",
+       "//chrome/browser/profiles/android:jni_headers",
++      "//chrome/browser/thumbnail/cc",
+       "//chrome/common:constants",
+       "//content/public/browser",
+     ]
 diff --git a/chrome/browser/profiles/android/BUILD.gn b/chrome/browser/profiles/android/BUILD.gn
-index 4436b86..7155b7d 100644
+index 4436b867da..7155b7d344 100644
 --- a/chrome/browser/profiles/android/BUILD.gn
 +++ b/chrome/browser/profiles/android/BUILD.gn
 @@ -21,6 +21,7 @@ android_library("java") {
@@ -75,7 +88,7 @@ index 4436b86..7155b7d 100644
      "java/src/org/chromium/chrome/browser/profiles/ProfileKey.java",
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java
 new file mode 100644
-index 0000000..16ea588
+index 0000000000..16ea588e2b
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java
 @@ -0,0 +1,91 @@
@@ -171,7 +184,7 @@ index 0000000..16ea588
 +    }
 +}
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
-index f9fc8cc..35396cd 100644
+index f9fc8cc7b3..35396cdb5d 100644
 --- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
 @@ -4,23 +4,36 @@
@@ -408,7 +421,7 @@ index f9fc8cc..35396cd 100644
      }
  }
 diff --git a/chrome/browser/profiles/profile_manager.cc b/chrome/browser/profiles/profile_manager.cc
-index a6213b7..c1d52aa 100644
+index a6213b7120..c1d52aabd3 100644
 --- a/chrome/browser/profiles/profile_manager.cc
 +++ b/chrome/browser/profiles/profile_manager.cc
 @@ -2208,13 +2208,11 @@ void ProfileManager::OnProfileDestructionComplete(
@@ -426,12 +439,14 @@ index a6213b7..c1d52aa 100644
    // If there is a primary account, mark it as used "just now".
    signin::IdentityManager* identity_manager =
 diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
-index cafc632..e78b99d 100644
+index cafc632feb..6dc42746d7 100644
 --- a/chrome/browser/profiles/profile_manager_android.cc
 +++ b/chrome/browser/profiles/profile_manager_android.cc
-@@ -4,15 +4,103 @@
+@@ -3,16 +3,105 @@
+ // found in the LICENSE file.
  
  #include "chrome/browser/profiles/profile_manager_android.h"
++#include "chrome/browser/thumbnail/cc/thumbnail_cache.h"
  
 +#include <algorithm>
 +#include <string>
@@ -533,7 +548,7 @@ index cafc632..e78b99d 100644
  ProfileManagerAndroid::ProfileManagerAndroid(ProfileManager* manager) {
    profile_manager_observation_.Observe(manager);
  }
-@@ -63,4 +151,204 @@ static void JNI_ProfileManager_DestroyWhenAppropriate(JNIEnv* env,
+@@ -63,4 +152,205 @@ static void JNI_ProfileManager_DestroyWhenAppropriate(JNIEnv* env,
    ProfileDestroyer::DestroyOTRProfileWhenAppropriate(profile);
  }
  
@@ -731,6 +746,7 @@ index cafc632..e78b99d 100644
 +  // open SQLite/LevelDB/PrefService handles. Defer disk cleanup to shutdown
 +  // (NukeDeletedProfilesFromDisk) or next startup (prefs::kProfilesDeleted in
 +  // chrome_browser_main.cc), matching desktop DeleteProfileHelper.
++  thumbnail::ThumbnailCache::DeleteProfileCacheDirectory(dir_name);
 +  if (!is_loaded) {
 +    NukeProfileFromDisk(target_path, base::OnceClosure());
 +  }
@@ -738,3 +754,6 @@ index cafc632..e78b99d 100644
 +}
 +
  DEFINE_JNI(ProfileManager)
+-- 
+2.53.0
+

@@ -1,4 +1,4 @@
-From cc4a42196a419930fb4c5a67f88af17ef61404d7 Mon Sep 17 00:00:00 2001
+From 56acefdca12ee16a03c7e554255e7bdd9eb5b73b Mon Sep 17 00:00:00 2001
 From: Titanium <titanium@local>
 Date: Sun, 20 Dec 2026 15:13:47 -0800
 Subject: [PATCH 22/24] Apply Blink page/worker timezone, locale, hardware, screen,
@@ -13,13 +13,13 @@ Subject: [PATCH 22/24] Apply Blink page/worker timezone, locale, hardware, scree
  .../core/offscreencanvas/offscreen_canvas.cc  |  37 +++++-
  .../core/timezone/timezone_controller.cc      | 125 +++++++++++++++++-
  .../core/timezone/timezone_controller.h       |   3 +
- .../canvas2d/base_rendering_context_2d.cc     |  18 +++
+ .../canvas2d/base_rendering_context_2d.cc     |  27 ++++
  .../web_service_worker_fetch_context_impl.cc  |   7 +-
  .../modules/webaudio/offline_audio_context.cc |  20 +++
  .../webgl/webgl2_rendering_context_base.cc    |  66 +++++++++
  .../webgl/webgl_rendering_context_base.cc     |  24 ++++
  ...shared_worker_global_scope_context_impl.cc |   7 +-
- 14 files changed, 370 insertions(+), 11 deletions(-)
+ 14 files changed, 379 insertions(+), 11 deletions(-)
 
 diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc b/third_party/blink/renderer/core/execution_context/navigator_base.cc
 index 83f427c5ec..8bdcc44b8c 100644
@@ -462,7 +462,7 @@ index 3a64ead085..4e86c16ac3 100644
  
  }  // namespace blink
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-index aa563c4ad3..fea2b1625d 100644
+index aa563c4ad3..5be10ede40 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 @@ -3,6 +3,8 @@
@@ -474,26 +474,35 @@ index aa563c4ad3..fea2b1625d 100644
  
  #include <inttypes.h>
  
-@@ -1516,6 +1518,22 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
+@@ -1516,6 +1518,31 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
        SkIRect bounds =
            snapshot->PaintImageForCurrentFrame().GetSkImageInfo().bounds();
        DCHECK(!bounds.intersect(SkIRect::MakeXYWH(sx, sy, sw, sh)));
 +    } else if (auto fp = ProfileFingerprintState::Get().Snapshot();
 +               fp.enabled && !fp.seed.empty() &&
-+               image_data_pixmap.colorType() == kRGBA_8888_SkColorType &&
 +               image_data_pixmap.writable_addr()) {
 +      std::string origin;
 +      if (auto* ctx = GetTopExecutionContext();
 +          ctx && ctx->GetSecurityOrigin()) {
 +        origin = ctx->GetSecurityOrigin()->ToString().Utf8();
 +      }
-+      blink::fingerprint::ApplyCanvasRgbaNoise(
-+          UNSAFE_TODO(base::span<uint8_t>(
-+              static_cast<uint8_t*>(image_data_pixmap.writable_addr()),
-+              image_data_pixmap.computeByteSize())),
-+          image_data_pixmap.width(), image_data_pixmap.height(),
-+          image_data_pixmap.rowBytes(), sx, sy, /*premultiplied=*/false,
-+          fp.seed, origin);
++      auto bytes = UNSAFE_TODO(base::span<uint8_t>(
++          static_cast<uint8_t*>(image_data_pixmap.writable_addr()),
++          image_data_pixmap.computeByteSize()));
++      if (image_data_pixmap.colorType() == kRGBA_8888_SkColorType) {
++        blink::fingerprint::ApplyCanvasRgbaNoise(
++            bytes, image_data_pixmap.width(), image_data_pixmap.height(),
++            image_data_pixmap.rowBytes(), sx, sy, /*premultiplied=*/false,
++            fp.seed, origin);
++      } else if (image_data_pixmap.colorType() == kRGBA_F16_SkColorType) {
++        blink::fingerprint::ApplyCanvasRgbaF16Noise(
++            bytes, image_data_pixmap.width(), image_data_pixmap.height(),
++            image_data_pixmap.rowBytes(), sx, sy, fp.seed, origin);
++      } else if (image_data_pixmap.colorType() == kRGBA_F32_SkColorType) {
++        blink::fingerprint::ApplyCanvasRgbaF32Noise(
++            bytes, image_data_pixmap.width(), image_data_pixmap.height(),
++            image_data_pixmap.rowBytes(), sx, sy, fp.seed, origin);
++      }
      }
    }
  

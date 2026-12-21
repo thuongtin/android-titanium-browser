@@ -84,6 +84,7 @@ Kiểm chứng trực tiếp trên cây Chromium 159 tại WSL2 xác nhận **pr
   - `libbox_classes.jar`: 9.8 KB (SHA-256 `f2adb951e69b950a13909ad733b04d15ff1b102d786622b600fe3ebae77b3257`)
   - `jni/arm64-v8a/libgojni.so`: **19.0 MB** (SHA-256 `54cf74dd85284953780aa0e220cda640ab9f456936724c8e4f2bd12335dce232`)
 - **Tích hợp APK (`patches/0016..0019`):** `third_party/singbox/BUILD.gn` (`android_java_prebuilt("libbox_java")` + `copy("libgojni")`), `chrome_public_apk_tmpl.gni` (`loadable_modules += ["$root_out_dir/libgojni.so"]`), `proguard/main.flags` (`-keep class go.**` & `libbox.**`). Dung lượng APK tăng **+20 MB** (324 MB → 344 MB, nằm gọn trong mục tiêu 15–25 MB).
+- **Hỗ trợ ABI & cơ chế fail-closed khi thiếu `libgojni.so`:** `libgojni.so` hiện chỉ được đóng gói cho `arm64-v8a` (`current_cpu == "arm64"`). Trên các ABI không có thư viện native (ví dụ `armeabi-v7a`, `x86_64`), `SingBoxCoreManager.isCoreAvailable()` kiểm tra tải `Libbox` an toàn và trả `false`, `validateSingleConfig`/`testConfig`/`syncAllProfiles` trả lỗi `CORE_UNAVAILABLE_ERROR` (không bao giờ coi `UnsatisfiedLinkError` là hợp lệ), hộp thoại UI ẩn/vô hiệu chế độ `sing-box` cùng nút bật lõi, và `ProfileManager` từ chối lưu/không bao giờ trỏ Chromium vào cổng loopback chết.
 - **Lệnh build lại `libbox` trên WSL2:**
   ```bash
   LIBBOX_OUT_DIR="$PWD/chromium/src/third_party/singbox" ./scripts/build-libbox.sh

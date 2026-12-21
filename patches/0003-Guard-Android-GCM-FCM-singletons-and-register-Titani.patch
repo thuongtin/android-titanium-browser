@@ -1,20 +1,23 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 9caddadd06ac14c7f8d7ff1f5abae75e1562b150 Mon Sep 17 00:00:00 2001
 From: Titanium Dev <dev@titanium.local>
 Date: Sun, 20 Dec 2026 14:47:30 +0700
-Subject: [PATCH 03/10] Guard Android GCM/FCM singletons and register Titanium
- shared prefs
+Subject: [PATCH 03/10] Guard Android GCM/FCM singletons and register Titanium shared
+ prefs
 
 ---
- .../StrictPreferenceKeyChecker.java           |  4 --
- chrome/browser/fcm/fcm_service_factory.cc     |  8 +++-
- .../AllPreferenceKeyRegistries.java           |  4 +-
- components/gcm_driver/gcm_driver_android.cc   | 44 +++++++++++++++++--
- components/gcm_driver/gcm_driver_android.h    |  3 ++
- .../shared_preferences/SharedPrefsUtils.java  | 23 +++++++---
- 6 files changed, 69 insertions(+), 17 deletions(-)
+ .../StrictPreferenceKeyChecker.java           |   4 -
+ chrome/browser/fcm/fcm_service_factory.cc     |   8 +-
+ .../AllPreferenceKeyRegistries.java           |   4 +-
+ .../tabpersistence/TabStateDirectory.java     |  14 ++-
+ .../browser/thumbnail/cc/thumbnail_cache.cc   | 110 ++++++++++++++++--
+ chrome/browser/thumbnail/cc/thumbnail_cache.h |   2 +
+ components/gcm_driver/gcm_driver_android.cc   |  44 ++++++-
+ components/gcm_driver/gcm_driver_android.h    |   3 +
+ .../shared_preferences/SharedPrefsUtils.java  |  23 ++--
+ 9 files changed, 184 insertions(+), 28 deletions(-)
 
 diff --git a/base/android/java/src/org/chromium/base/shared_preferences/StrictPreferenceKeyChecker.java b/base/android/java/src/org/chromium/base/shared_preferences/StrictPreferenceKeyChecker.java
-index a5a93c3..4485af1 100644
+index a5a93c31bf..4485af157d 100644
 --- a/base/android/java/src/org/chromium/base/shared_preferences/StrictPreferenceKeyChecker.java
 +++ b/base/android/java/src/org/chromium/base/shared_preferences/StrictPreferenceKeyChecker.java
 @@ -63,10 +63,6 @@ class StrictPreferenceKeyChecker implements PreferenceKeyChecker {
@@ -29,7 +32,7 @@ index a5a93c3..4485af1 100644
          if (mRegistry.mLegacyFormatKeys.contains(key)) {
              return true;
 diff --git a/chrome/browser/fcm/fcm_service_factory.cc b/chrome/browser/fcm/fcm_service_factory.cc
-index 5df69d8..885983c 100644
+index 5df69d88e9..885983cf73 100644
 --- a/chrome/browser/fcm/fcm_service_factory.cc
 +++ b/chrome/browser/fcm/fcm_service_factory.cc
 @@ -45,7 +45,13 @@ FcmServiceFactory::BuildServiceInstanceForBrowserContext(
@@ -48,7 +51,7 @@ index 5df69d8..885983c 100644
    return std::make_unique<fcm::FcmService>(std::move(driver));
  #else
 diff --git a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/AllPreferenceKeyRegistries.java b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/AllPreferenceKeyRegistries.java
-index 6e88313..5c1909f 100644
+index 6e88313027..5c1909f1b2 100644
 --- a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/AllPreferenceKeyRegistries.java
 +++ b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/AllPreferenceKeyRegistries.java
 @@ -10,6 +10,7 @@ import androidx.annotation.VisibleForTesting;
@@ -69,8 +72,205 @@ index 6e88313..5c1909f 100644
                      : null;
  
      public static void initializeKnownRegistries() {
+diff --git a/chrome/browser/tabpersistence/android/java/src/org/chromium/chrome/browser/tabpersistence/TabStateDirectory.java b/chrome/browser/tabpersistence/android/java/src/org/chromium/chrome/browser/tabpersistence/TabStateDirectory.java
+index a0c7ca07a6..ba5b82ee6b 100644
+--- a/chrome/browser/tabpersistence/android/java/src/org/chromium/chrome/browser/tabpersistence/TabStateDirectory.java
++++ b/chrome/browser/tabpersistence/android/java/src/org/chromium/chrome/browser/tabpersistence/TabStateDirectory.java
+@@ -12,6 +12,7 @@ import androidx.annotation.VisibleForTesting;
+ 
+ import org.chromium.base.ContextUtils;
+ import org.chromium.base.Log;
++import org.chromium.base.PathUtils;
+ import org.chromium.base.ResettersForTesting;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+@@ -113,13 +114,24 @@ public class TabStateDirectory {
+         return TextUtils.isEmpty(subdir) ? tag : subdir + "__" + tag;
+     }
+ 
+-    /** Deletes isolated tabbed state files for a non-default profile directory. */
++    /** Deletes isolated tabbed state and thumbnail cache files for a non-default profile. */
+     public static void deleteProfileTabStateDirectory(@Nullable String dirName) {
+         String subdir = sanitizeProfileDirSegment(dirName);
+         if (TextUtils.isEmpty(subdir)) return;
+         File profileDir =
+                 new File(new File(getOrCreateBaseStateDirectory(), PROFILES_SUBDIRECTORY), subdir);
+         deleteRecursively(profileDir);
++        deleteProfileThumbnailDirectory(dirName);
++    }
++
++    /** Deletes isolated thumbnail cache directory for a non-default profile. */
++    public static void deleteProfileThumbnailDirectory(@Nullable String dirName) {
++        String subdir = sanitizeProfileDirSegment(dirName);
++        if (TextUtils.isEmpty(subdir)) return;
++        String thumbRoot = PathUtils.getThumbnailCacheDirectory();
++        if (TextUtils.isEmpty(thumbRoot)) return;
++        File thumbDir = new File(new File(thumbRoot, PROFILES_SUBDIRECTORY), subdir);
++        deleteRecursively(thumbDir);
+     }
+ 
+     private static void deleteRecursively(File file) {
+diff --git a/chrome/browser/thumbnail/cc/thumbnail_cache.cc b/chrome/browser/thumbnail/cc/thumbnail_cache.cc
+index b9ea38c8fc..b24e60e370 100644
+--- a/chrome/browser/thumbnail/cc/thumbnail_cache.cc
++++ b/chrome/browser/thumbnail/cc/thumbnail_cache.cc
+@@ -19,6 +19,8 @@
+ #include "base/files/file.h"
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
++#include "base/no_destructor.h"
++#include "base/synchronization/lock.h"
+ #include "base/functional/bind.h"
+ #include "base/metrics/field_trial_params.h"
+ #include "base/metrics/histogram_functions.h"
+@@ -70,16 +72,53 @@ base::TimeDelta ComputeDelay(base::TimeDelta mean_time) {
+ 
+ }  // anonymous namespace
+ 
++namespace {
++
++struct ProfileThumbnailRunners {
++  scoped_refptr<base::SequencedTaskRunner> etc1;
++  scoped_refptr<base::SequencedTaskRunner> jpeg;
++};
++
++struct ProfileRunnerRegistry {
++  base::Lock lock;
++  std::map<std::string, ProfileThumbnailRunners> by_subdir;
++};
++
++ProfileRunnerRegistry& GetProfileRunnerRegistry() {
++  static base::NoDestructor<ProfileRunnerRegistry> registry;
++  return *registry;
++}
++
++ProfileThumbnailRunners GetOrCreateProfileRunners(const std::string& subdir) {
++  auto& reg = GetProfileRunnerRegistry();
++  base::AutoLock lock(reg.lock);
++  auto it = reg.by_subdir.find(subdir);
++  if (it != reg.by_subdir.end()) {
++    return it->second;
++  }
++  ProfileThumbnailRunners created{
++      base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock()}),
++      base::ThreadPool::CreateSequencedTaskRunner(
++          {base::MayBlock(), base::TaskPriority::USER_VISIBLE})};
++  if (!subdir.empty()) {
++    reg.by_subdir.emplace(subdir, created);
++  }
++  return created;
++}
++
++}  // namespace
++
+ ThumbnailCache::ThumbnailCache(size_t default_cache_size,
+                                size_t compression_queue_max_size,
+                                size_t write_queue_max_size,
+                                bool save_jpeg_thumbnails,
+                                const std::string& profile_subdir)
+     : etc1_file_sequenced_task_runner_(
+-          base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock()})),
++          GetOrCreateProfileRunners(SanitizeProfileSubdir(profile_subdir))
++              .etc1),
+       jpeg_file_sequenced_task_runner_(
+-          base::ThreadPool::CreateSequencedTaskRunner(
+-              {base::MayBlock(), base::TaskPriority::USER_VISIBLE})),
++          GetOrCreateProfileRunners(SanitizeProfileSubdir(profile_subdir))
++              .jpeg),
+       etc1_helper_(GetCacheDirectoryForProfile(profile_subdir),
+                    etc1_file_sequenced_task_runner_),
+       jpeg_helper_(GetCacheDirectoryForProfile(profile_subdir),
+@@ -219,17 +258,68 @@ base::FilePath ThumbnailCache::GetCacheDirectory() {
+   return *cache_dir;
+ }
+ 
++std::string ThumbnailCache::SanitizeProfileSubdir(const std::string& dir_name) {
++  if (dir_name.empty() || dir_name == "Default") {
++    return std::string();
++  }
++  std::string out;
++  out.reserve(dir_name.size());
++  for (char c : dir_name) {
++    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++                    (c >= '0' && c <= '9') || c == '_' || c == '-';
++    out.push_back(ok ? c : '_');
++  }
++  return out;
++}
++
+ base::FilePath ThumbnailCache::GetCacheDirectoryForProfile(
+     const std::string& profile_subdir) {
+-  if (profile_subdir.empty() || profile_subdir == "Default" ||
+-      profile_subdir.find('/') != std::string::npos ||
+-      profile_subdir.find('\\') != std::string::npos ||
+-      profile_subdir.find("..") != std::string::npos) {
++  std::string clean = SanitizeProfileSubdir(profile_subdir);
++  if (clean.empty()) {
+     return GetCacheDirectory();
+   }
+-  return GetCacheDirectory()
+-      .AppendASCII("profiles")
+-      .AppendASCII(profile_subdir);
++  return GetCacheDirectory().AppendASCII("profiles").AppendASCII(clean);
++}
++
++void ThumbnailCache::DeleteProfileCacheDirectory(
++    const std::string& profile_dir_name) {
++  std::string clean = SanitizeProfileSubdir(profile_dir_name);
++  if (clean.empty()) {
++    return;
++  }
++  base::FilePath target_dir = GetCacheDirectoryForProfile(clean);
++  if (target_dir == GetCacheDirectory()) {
++    return;
++  }
++  ProfileThumbnailRunners runners;
++  {
++    auto& reg = GetProfileRunnerRegistry();
++    base::AutoLock lock(reg.lock);
++    auto it = reg.by_subdir.find(clean);
++    if (it != reg.by_subdir.end()) {
++      runners = std::move(it->second);
++      reg.by_subdir.erase(it);
++    }
++  }
++  auto delete_cb = base::BindOnce(
++      [](const base::FilePath& dir) { base::DeletePathRecursively(dir); },
++      target_dir);
++  if (runners.etc1 && runners.jpeg) {
++    // Barrier across BOTH sequenced runners so deletion strictly follows every
++    // already-queued ETC1 and JPEG write for this profile.
++    runners.etc1->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](scoped_refptr<base::SequencedTaskRunner> jpeg_runner,
++               base::OnceClosure del) {
++              jpeg_runner->PostTask(FROM_HERE, std::move(del));
++            },
++            std::move(runners.jpeg), std::move(delete_cb)));
++  } else {
++    base::ThreadPool::PostTask(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++        std::move(delete_cb));
++  }
+ }
+ 
+ bool ThumbnailCache::CheckAndUpdateThumbnailMetaData(TabId tab_id,
+diff --git a/chrome/browser/thumbnail/cc/thumbnail_cache.h b/chrome/browser/thumbnail/cc/thumbnail_cache.h
+index 4e83832251..c5006f188b 100644
+--- a/chrome/browser/thumbnail/cc/thumbnail_cache.h
++++ b/chrome/browser/thumbnail/cc/thumbnail_cache.h
+@@ -99,6 +99,8 @@ class ThumbnailCache : ThumbnailDelegate {
+   static base::FilePath GetCacheDirectory();
+   static base::FilePath GetCacheDirectoryForProfile(
+       const std::string& profile_subdir);
++  static std::string SanitizeProfileSubdir(const std::string& dir_name);
++  static void DeleteProfileCacheDirectory(const std::string& profile_dir_name);
+ 
+  private:
+   friend class ThumbnailCacheTest;
 diff --git a/components/gcm_driver/gcm_driver_android.cc b/components/gcm_driver/gcm_driver_android.cc
-index 1553514..f292962 100644
+index 1553514f99..f292962db6 100644
 --- a/components/gcm_driver/gcm_driver_android.cc
 +++ b/components/gcm_driver/gcm_driver_android.cc
 @@ -25,17 +25,34 @@ using base::android::JavaRef;
@@ -153,7 +353,7 @@ index 1553514..f292962 100644
  
    recorder_.RecordUnregistrationSent(app_id);
 diff --git a/components/gcm_driver/gcm_driver_android.h b/components/gcm_driver/gcm_driver_android.h
-index abd4ae4..69facf7 100644
+index abd4ae47d2..69facf7aa4 100644
 --- a/components/gcm_driver/gcm_driver_android.h
 +++ b/components/gcm_driver/gcm_driver_android.h
 @@ -12,6 +12,7 @@
@@ -180,7 +380,7 @@ index abd4ae4..69facf7 100644
  
  }  // namespace gcm
 diff --git a/titanium/chromium_src/base/android/java/src/org/chromium/base/shared_preferences/SharedPrefsUtils.java b/titanium/chromium_src/base/android/java/src/org/chromium/base/shared_preferences/SharedPrefsUtils.java
-index e9f9abe..1069c2a 100644
+index e9f9abe731..1069c2a367 100644
 --- a/titanium/chromium_src/base/android/java/src/org/chromium/base/shared_preferences/SharedPrefsUtils.java
 +++ b/titanium/chromium_src/base/android/java/src/org/chromium/base/shared_preferences/SharedPrefsUtils.java
 @@ -1,8 +1,11 @@
@@ -226,3 +426,6 @@ index e9f9abe..1069c2a 100644
 +        return REGISTRY != null && REGISTRY.mLegacyFormatKeys.contains(key);
      }
  }
+-- 
+2.53.0
+

@@ -531,10 +531,44 @@ public final class SingBoxConfigBuilderTest {
         checkEq(sbCfg, restored, "TYPE_SINGBOX JSON round-trip");
     }
 
+    private static void testUnsupportedAbiFailsClosed() {
+        libbox.Libbox.resetForTest();
+        libbox.Libbox.sSimulateUnavailable = true;
+        try {
+            check(!SingBoxCoreManager.isCoreAvailable(), "isCoreAvailable false when libgojni missing");
+            check(!SingBoxCoreManager.isCoreRunning(), "isCoreRunning false when libgojni missing");
+            checkEq("unavailable", SingBoxCoreManager.getCoreVersion(), "version unavailable");
+
+            String valErr =
+                    SingBoxCoreManager.validateSingleConfig(
+                            "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls#n");
+            check(valErr != null && valErr.contains("unavailable"),
+                    "validateSingleConfig must reject (not pass) when native libbox missing");
+
+            BrowserProfileProxyConfig sbCfg =
+                    BrowserProfileProxyConfig.singBox("hy2://pw@127.0.0.1/");
+            LocalSocks5AuthBridge.TestResult res = SingBoxCoreManager.testConfig(sbCfg, 500);
+            check(!res.ok && res.errorDetail.contains("unavailable"),
+                    "testConfig must fail when native libbox missing");
+
+            Map<String, BrowserProfileProxyConfig> map = new LinkedHashMap<>();
+            map.put("Profile 1", sbCfg);
+            check(!SingBoxCoreManager.syncAllProfiles(map),
+                    "syncAllProfiles must return false when native libbox missing");
+            check(SingBoxCoreManager.getLastError() != null
+                            && SingBoxCoreManager.getLastError().contains("unavailable"),
+                    "lastError reports unavailable ABI");
+        } finally {
+            libbox.Libbox.resetForTest();
+        }
+        check(SingBoxCoreManager.isCoreAvailable(), "isCoreAvailable restored after mock reset");
+    }
+
     public static void main(String[] args) {
         testUriSchemesAndJson();
         testPortAllocationAndMultiProfileCoreConfig();
         testCoreManagerFaultIsolation();
+        testUnsupportedAbiFailsClosed();
         System.out.println("ALL_SINGBOX_JVM_TESTS_PASSED (" + sPassed + " assertions)");
     }
 }

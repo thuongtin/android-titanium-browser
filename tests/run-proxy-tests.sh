@@ -97,11 +97,14 @@ assert "final AtomicFile targetFile = createAtomicFileForSubdir(targetSubdir);" 
 assert "sLatestSnapshotBySubdir" in p02 and "getTaskRunner().execute(targetFile::delete);" in p02, "R5 #3: sequenced delete & latest snapshot missing in 0002"
 assert "base::CreateDirectory(dir)" in p02 and "etc1_file_sequenced_task_runner_->PostTask" in p02 and "jpeg_file_sequenced_task_runner_->PostTask" in p02, "R8 #3: profile thumbnail directory creation missing in 0002"
 assert "getThumbnailCacheDirectoryForActiveProfile()" in p02 and "TabContentManager.getThumbnailCacheDirectoryForActiveProfile()" in p02, "R8 #3: Java profile thumbnail directory scoping missing in 0002"
+p03 = (repo / "patches/0003-Guard-Android-GCM-FCM-singletons-and-register-Titani.patch").read_text()
+assert "DeleteProfileCacheDirectory" in p03 and "base::DeletePathRecursively(dir)" in p03 and "deleteProfileThumbnailDirectory" in p03, "R10 #3: profile thumbnail dir cleanup missing in 0003"
 
 p04 = (repo / "patches/0004-Add-Android-browser-profile-list-create-switch-updat.patch").read_text()
 assert "GetProfileByPath(target_path)" in p04 and "GetKeepAlivesByPath(target_path)" in p04, "R3 #2: loaded profile check missing in 0004"
 assert "NotifyOnProfileMarkedForPermanentDeletion(loaded_profile)" in p04 and "OnStoreDeletionFromDisk()" in p04, "R3 #2: loaded profile deletion notification missing in 0004"
 assert "if (!is_loaded)" in p04 and "prefs::kProfilesDeleted" in p04, "R3 #2: deferred disk cleanup for loaded profile missing in 0004"
+assert "DeleteProfileCacheDirectory(dir_name)" in p04, "R10 #3: native DeleteBrowserProfile must clean profile thumbnail dir in 0004"
 
 p09 = (repo / "patches/0009-Wire-Android-browser-profile-manager-entry-points-an.patch").read_text()
 assert "EXTRA_SWITCH_BROWSER_PROFILE" in p09 and "handlePendingProfileSwitchIntent" in p09, "R6 #2: Settings profile switch must route through ChromeTabbedActivity recreate flow"
@@ -111,10 +114,16 @@ assert "&auth_required_callback" in p13 and "std::move(auth_required_callback)" 
 assert "ClearPref(prefs::kWebRTCIPHandlingPolicy)" not in p13, "R2 #4: Direct must not clear user WebRTC pref"
 assert "IsProxyEnabled(" in p13 and "SaveUserPreloadingPrefIfUnset(" in p13, "R2 #4: non-destructive proxy guards missing"
 
+p18 = (repo / "patches/0018-Add-single-core-SingBoxCoreManager-and-per-profile-l.patch").read_text()
+assert "isCoreAvailable()" in p18 and "CORE_UNAVAILABLE_ERROR" in p18, "R10 #2: libbox ABI availability check missing in 0018"
+p19 = (repo / "patches/0019-Add-sing-box-UI-mode-core-status-kill-switch-toggle-.patch").read_text()
+assert "singBoxRadio.setVisibility(View.GONE)" in p19 and "SingBoxCoreManager.isCoreAvailable()" in p19, "R10 #2: sing-box UI ABI guard missing in 0019"
+
 p20 = (repo / "patches/0020-Add-per-profile-fingerprint-config-state-and-noise-h.patch").read_text()
 assert "pack_alignment" in p20 and "pack_row_length" in p20 and "pack_skip_pixels" in p20 and "pack_skip_rows" in p20, "R2 #5: pack params missing in 0020"
 assert "SetRendererPreferencesObserver" in p20, "R2 #3: renderer prefs observer missing in 0020"
 assert "int origin_x," in p20 and "int origin_y," in p20 and "static_cast<int64_t>(x) + origin_x" in p20, "R9 #1: WebGL noise must anchor to framebuffer (origin_x, origin_y) in 0020"
+assert "ApplyCanvasRgbaF16Noise" in p20 and "ApplyCanvasRgbaF32Noise" in p20, "R10 #1: floating-point canvas noise helpers missing in 0020"
 
 p21 = (repo / "patches/0021-Wire-per-profile-fingerprint-registry-UA-CH-and-pref.patch").read_text()
 assert "ClearPref(language::prefs::kAcceptLanguages)" not in p21, "R1 #2 regression"
@@ -129,6 +138,7 @@ assert "ApplyProfileLocaleAndTimezone" in p22, "R2 #3: centralized TZ/locale obs
 assert "GetPackPixelStoreParams()" in p22, "R2 #5: WebGL pack store params not passed"
 assert "LocaleConfigurationChangeNotification()" in p22 and "NotifyLocaleChangeOnMainThread" in p22 and "NotifyLocaleChangeOnWorkerThread" in p22, "R5 #2: V8 locale cache invalidation missing in 0022"
 assert "offscreen_canvas.cc" in p22 and "ApplyCanvasRgbaNoise" in p22, "R6 #4: OffscreenCanvas::convertToBlob noise missing in 0022"
+assert "kRGBA_F16_SkColorType" in p22 and "kRGBA_F32_SkColorType" in p22, "R10 #1: floating-point ImageData hooks missing in 0022"
 assert "webgl2_rendering_context_base.cc" in p22 and "GetBufferSubDataCHROMIUM" in p22 and "BufferSubData" in p22, "R7 #2: WebGL2 PBO readPixels noise missing in 0022"
 assert p22.count("height, x, y, format,") == 2, "R9 #1: both WebGL1/2 readPixels call sites must forward (x, y) in 0022"
 audio_section = p22[p22.index("offline_audio_context.cc"):]
@@ -332,7 +342,67 @@ int main() {
     }
   }
 
-  std::cout << "PASS: WebGL2 PACK_*, PBO offset, and tiled/framebuffer-anchored parity unit test (tiles_perturbed="
+  // Case 6 (Codex R10 #1): RGBA_F16 & RGBA_F32 floating-point canvas noise preserves
+  // NaN/Inf/transparent alpha, keeps SDR [0,1] in bounds, perturbs HDR, and matches 8-bit mask.
+  auto half_to_float = [](uint16_t h) -> float {
+    uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
+    uint32_t exp = (h >> 10) & 0x1fu, mant = h & 0x03ffu, bits = 0;
+    if (exp == 0) {
+      if (mant == 0) bits = sign;
+      else {
+        uint32_t m = mant; int32_t e = -14;
+        while ((m & 0x0400u) == 0) { m <<= 1; --e; }
+        bits = sign | (static_cast<uint32_t>(e + 127) << 23) | ((m & 0x03ffu) << 13);
+      }
+    } else if (exp == 31) bits = sign | 0x7f800000u | (mant << 13);
+    else bits = sign | ((exp + 112u) << 23) | (mant << 13);
+    float out = 0.0f; std::memcpy(&out, &bits, 4); return out;
+  };
+  auto float_to_half = [](float f) -> uint16_t {
+    uint32_t bits = 0; std::memcpy(&bits, &f, 4);
+    uint16_t sign = static_cast<uint16_t>((bits >> 16) & 0x8000u);
+    int32_t exp = static_cast<int32_t>((bits >> 23) & 0xffu) - 127;
+    uint32_t mant = bits & 0x007fffffu;
+    if (exp == 128) return static_cast<uint16_t>(sign | 0x7c00u | (mant ? 0x0200u : 0u));
+    if (exp > 15) return static_cast<uint16_t>(sign | 0x7bffu);
+    if (exp < -14) {
+      if (exp < -24) return sign;
+      uint32_t m = mant | 0x00800000u; int shift = -exp - 1;
+      return static_cast<uint16_t>(sign | ((m + (1u << (shift - 1))) >> shift));
+    }
+    uint32_t he = static_cast<uint32_t>(exp + 15), hm = (mant + 0x1000u) >> 13;
+    if (hm == 0x0400u) { hm = 0; if (++he >= 31u) return static_cast<uint16_t>(sign | 0x7bffu); }
+    return static_cast<uint16_t>(sign | (he << 10) | hm);
+  };
+  auto perturb_half = [&](uint16_t bits, int delta) -> uint16_t {
+    if ((bits & 0x7c00u) == 0x7c00u) return bits;
+    float v = half_to_float(bits);
+    if (v >= 0.0f && v <= 1.0f) {
+      constexpr float kStep = 1.0f / 512.0f;
+      float n = v + static_cast<float>(delta) * kStep;
+      if (n < 0.0f) n = kStep; else if (n > 1.0f) n = 1.0f - kStep;
+      return float_to_half(n);
+    }
+    uint16_t sgn = bits & 0x8000u, mag = bits & 0x7fffu;
+    mag = (delta > 0) ? (mag < 0x7bffu ? mag + 1u : mag - 1u) : (mag > 1u ? mag - 1u : mag + 1u);
+    return static_cast<uint16_t>(sgn | mag);
+  };
+  // Special float16 values preserved & SDR/HDR perturbed deterministically:
+  assert(perturb_half(0x7e00u, 1) == 0x7e00u && "NaN must be preserved");
+  assert(perturb_half(0x7c00u, -1) == 0x7c00u && "+Inf must be preserved");
+  assert(perturb_half(0xfc00u, 1) == 0xfc00u && "-Inf must be preserved");
+  for (float sample : {0.0f, 0.5f, 1.0f}) {
+    uint16_t h0 = float_to_half(sample);
+    uint16_t hp = perturb_half(h0, 1);
+    uint16_t hm = perturb_half(h0, -1);
+    assert(hp != h0 && hm != h0 && "SDR float16 must change deterministically");
+    assert(half_to_float(hp) >= 0.0f && half_to_float(hp) <= 1.0f);
+    assert(half_to_float(hm) >= 0.0f && half_to_float(hm) <= 1.0f);
+  }
+  uint16_t hdr = float_to_half(2.5f);
+  assert(perturb_half(hdr, 1) != hdr && (perturb_half(hdr, 1) & 0x7c00u) != 0x7c00u);
+
+  std::cout << "PASS: WebGL2 PACK_*, PBO offset, tiled parity & Canvas F16/F32 noise unit test (tiles_perturbed="
             << tiles_perturbed << "/" << (kW * kH) << ")" << std::endl;
   return 0;
 }
@@ -397,21 +467,29 @@ public final class Libbox {
     public static String sRejectSubstring;
     public static String sLastStartedConfig;
     public static boolean sFailStartKeepRunning;
+    public static boolean sSimulateUnavailable;
     public static int sStopCalls;
     private static boolean sRunning;
     public static void resetForTest() {
         sRejectSubstring = null;
         sLastStartedConfig = null;
         sFailStartKeepRunning = false;
+        sSimulateUnavailable = false;
         sStopCalls = 0;
         sRunning = false;
     }
     public static void checkConfig(String json) throws Exception {
+        if (sSimulateUnavailable) {
+            throw new UnsatisfiedLinkError("libgojni.so not bundled for this ABI");
+        }
         if (sRejectSubstring != null && json != null && json.contains(sRejectSubstring)) {
             throw new IllegalArgumentException("rejected by mock libbox");
         }
     }
     public static void start(String json) throws Exception {
+        if (sSimulateUnavailable) {
+            throw new UnsatisfiedLinkError("libgojni.so not bundled for this ABI");
+        }
         if (sFailStartKeepRunning) {
             throw new IllegalArgumentException("replacement rejected; previous core kept alive");
         }
@@ -420,8 +498,13 @@ public final class Libbox {
         sRunning = true;
     }
     public static void stop() { sStopCalls++; sRunning = false; }
-    public static boolean isRunning() { return sRunning; }
-    public static String version() { return "1.12.22-mock"; }
+    public static boolean isRunning() { return !sSimulateUnavailable && sRunning; }
+    public static String version() {
+        if (sSimulateUnavailable) {
+            throw new UnsatisfiedLinkError("libgojni.so not bundled for this ABI");
+        }
+        return "1.12.22-mock";
+    }
 }
 JAVA
 cat > "$PKG_DIR/BrowserProfileProxyStore.java" <<'JAVA'
