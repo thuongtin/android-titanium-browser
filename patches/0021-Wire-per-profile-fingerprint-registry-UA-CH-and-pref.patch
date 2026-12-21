@@ -1,7 +1,7 @@
-From a5a652ee854c0a677eb6bd3cf7ef79f98d564d86 Mon Sep 17 00:00:00 2001
+From f4211fea43aa4e8e44d29eee24ccfffcb400fe33 Mon Sep 17 00:00:00 2001
 From: Titanium Builder <builder@titanium.local>
 Date: Sun, 20 Dec 2026 21:45:00 +0700
-Subject: [PATCH 21/24] Wire per-profile fingerprint registry, UA/Client Hints,
+Subject: [PATCH] Wire per-profile fingerprint registry, UA/Client Hints,
  Accept-Language, and PrefWatcher
 
 ---
@@ -12,7 +12,7 @@ Subject: [PATCH 21/24] Wire per-profile fingerprint registry, UA/Client Hints,
  chrome/browser/profiles/BUILD.gn              |   2 +
  .../profiles/profile_fingerprint_registry.cc  | 103 ++++++++++++++++++
  .../profiles/profile_fingerprint_registry.h   |  69 ++++++++++++
- .../profiles/profile_manager_android.cc       |  74 +++++++++++++
+ .../profiles/profile_manager_android.cc       |  85 +++++++++++++++
  chrome/browser/renderer_preferences_util.cc   |  34 ++++++
  content/browser/client_hints/client_hints.cc  |  29 ++++-
  .../renderer_host/navigation_request.cc       |  13 ++-
@@ -21,7 +21,7 @@ Subject: [PATCH 21/24] Wire per-profile fingerprint registry, UA/Client Hints,
  .../public/browser/content_browser_client.cc  |  11 ++
  .../public/browser/content_browser_client.h   |   6 +
  content/renderer/render_frame_impl.cc         |  16 ++-
- 16 files changed, 403 insertions(+), 22 deletions(-)
+ 16 files changed, 414 insertions(+), 22 deletions(-)
  create mode 100644 chrome/browser/profiles/profile_fingerprint_registry.cc
  create mode 100644 chrome/browser/profiles/profile_fingerprint_registry.h
 
@@ -339,7 +339,7 @@ index 0000000000..4c1c2f5ea4
 +
 +#endif  // CHROME_BROWSER_PROFILES_PROFILE_FINGERPRINT_REGISTRY_H_
 diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
-index 2d20561d85..b1dc9e5569 100644
+index fe82209f5c..bc9074833d 100644
 --- a/chrome/browser/profiles/profile_manager_android.cc
 +++ b/chrome/browser/profiles/profile_manager_android.cc
 @@ -25,6 +25,9 @@
@@ -361,7 +361,7 @@ index 2d20561d85..b1dc9e5569 100644
    }
  }
  
-@@ -394,6 +399,74 @@ static void JNI_ProfileManager_ApplyBrowserProfileProxy(
+@@ -374,6 +379,85 @@ static void JNI_ProfileManager_ApplyBrowserProfileProxy(
    }
  }
  
@@ -424,19 +424,30 @@ index 2d20561d85..b1dc9e5569 100644
 +  // Keep user's intl.accept_languages pref untouched; ProfileNetworkContextService
 +  // and renderer_preferences_util apply the fingerprint override directly from
 +  // ProfileFingerprintRegistry when enabled and fall back to user prefs when off.
-+  if (ProfileNetworkContextService* net_service =
-+          ProfileNetworkContextServiceFactory::GetForContext(profile)) {
-+    net_service->UpdateAcceptLanguage();
-+  }
-+  if (PrefWatcher* watcher = PrefWatcher::Get(profile)) {
-+    watcher->UpdateRendererPreferences();
++  // Propagate updates to both the regular profile and any active off-the-record
++  // (Incognito) profiles, which own separate PrefWatcher and network services.
++  auto notify_profile = [](Profile* target) {
++    if (!target) {
++      return;
++    }
++    if (ProfileNetworkContextService* net_service =
++            ProfileNetworkContextServiceFactory::GetForContext(target)) {
++      net_service->UpdateAcceptLanguage();
++    }
++    if (PrefWatcher* watcher = PrefWatcher::Get(target)) {
++      watcher->UpdateRendererPreferences();
++    }
++  };
++  notify_profile(profile);
++  for (Profile* otr_profile : profile->GetAllOffTheRecordProfiles()) {
++    notify_profile(otr_profile);
 +  }
 +}
 +
  // static
  static jboolean JNI_ProfileManager_DeleteBrowserProfile(
      JNIEnv* env,
-@@ -433,6 +506,7 @@ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
+@@ -413,6 +497,7 @@ static jboolean JNI_ProfileManager_DeleteBrowserProfile(
    storage.RemoveProfile(target_path);
    titanium::ProfileProxyAuthRegistry::GetInstance().Clear(dir_name);
    titanium::ProfileProxyAuthRegistry::GetInstance().SetProxyEnabled(dir_name, false);

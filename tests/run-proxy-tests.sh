@@ -141,6 +141,7 @@ assert "ClearPref(language::prefs::kAcceptLanguages)" not in p21, "R1 #2 regress
 assert "std::move(auth_required_callback)" not in p21, "R2 #1: stale auth_required_callback hunk in 0021"
 assert "render_process_host_impl.cc" not in p21, "R7 #1: must not bake preset UA/metadata into renderer process default"
 assert "BrowserContext* browser_context = nullptr" in p21 and "data, frame_tree_node, context);" in p21 and "ftn_for_devtools_override, context);" in p21, "R11 #4: prefetch Client Hints BrowserContext forwarding missing in 0021"
+assert "GetAllOffTheRecordProfiles()" in p21 and "notify_profile(otr_profile)" in p21, "R16 #1: fingerprint changes must notify active OTR/Incognito profiles in 0021"
 
 p22 = (repo / "patches/0022-Apply-Blink-timezone-hardware-screen-canvas-webgl-an.patch").read_text()
 assert "host_locale" in p22 and "icu::Locale::setDefault(*locale_state->host_locale" in p22, "R1 #3 regression"
@@ -508,35 +509,32 @@ int main() {
   }
   for (size_t i = 0; i < fpbo_off; ++i) assert(fpbo[i] == 0xCC);
 
-  // Case 8 (Codex R12 #1): Non-destructive proxy preloading override survives browser restart
-  // without mutating or clearing user kNetworkPredictionOptions.
+  // Case 8 (Codex R12 #1): Non-destructive proxy preloading override survives restart.
   struct DiskPrefs {
-    bool has_user_preload = false;
-    int user_preload = 0;  // 0=Standard, 2=Disabled, 3=Extended
-    bool force_disable_preloading = false;
-    int GetPreloadPagesState() const {
-      if (force_disable_preloading) return 2;
-      return has_user_preload ? user_preload : 0;
-    }
+    bool has_user_preload = false, force_disable_preloading = false;
+    int user_preload = 0;
+    int GetPreloadPagesState() const { return force_disable_preloading ? 2 : (has_user_preload ? user_preload : 0); }
     void ApplyProxy(bool proxy_active) { force_disable_preloading = proxy_active; }
   };
-  // 8a. User disables preloading -> enables proxy -> restarts -> Direct -> stays Disabled!
-  DiskPrefs disk_a;
-  disk_a.has_user_preload = true; disk_a.user_preload = 2;
-  disk_a.ApplyProxy(true);
-  DiskPrefs after_restart_a = disk_a;  // Simulated restart: only disk prefs survive.
-  assert(after_restart_a.GetPreloadPagesState() == 2);
-  after_restart_a.ApplyProxy(false);
-  assert(after_restart_a.has_user_preload && after_restart_a.user_preload == 2 &&
-         after_restart_a.GetPreloadPagesState() == 2 && "User disabled preloading must survive restart + Direct!");
-  // 8b. User sets Extended -> enables proxy -> restarts -> Direct -> restored to Extended!
-  DiskPrefs disk_b;
-  disk_b.has_user_preload = true; disk_b.user_preload = 3;
-  disk_b.ApplyProxy(true);
-  assert(disk_b.GetPreloadPagesState() == 2);
-  DiskPrefs after_restart_b = disk_b;
-  after_restart_b.ApplyProxy(false);
-  assert(after_restart_b.GetPreloadPagesState() == 3 && "User Extended preloading must survive restart + Direct!");
+  DiskPrefs disk_a{true, false, 2}; disk_a.ApplyProxy(true);
+  DiskPrefs after_a = disk_a; assert(after_a.GetPreloadPagesState() == 2);
+  after_a.ApplyProxy(false); assert(after_a.has_user_preload && after_a.GetPreloadPagesState() == 2);
+  DiskPrefs disk_b{true, false, 3}; disk_b.ApplyProxy(true); assert(disk_b.GetPreloadPagesState() == 2);
+  DiskPrefs after_b = disk_b; after_b.ApplyProxy(false); assert(after_b.GetPreloadPagesState() == 3);
+
+  // Case 9 (Codex R16 #1): Fingerprint update fans out to regular + all active OTR profiles.
+  struct MockProfile { int net_updates = 0, watcher_updates = 0; std::vector<MockProfile*> otrs; };
+  MockProfile regular, otr1, otr2;
+  auto notify_all = [](MockProfile* prof) {
+    auto notify = [](MockProfile* t) { if (!t) return; t->net_updates++; t->watcher_updates++; };
+    notify(prof); for (MockProfile* o : prof->otrs) notify(o);
+  };
+  notify_all(&regular);  // No OTR open -> only regular notified
+  assert(regular.net_updates == 1 && regular.watcher_updates == 1 && otr1.net_updates == 0);
+  regular.otrs = {&otr1, &otr2};
+  notify_all(&regular);  // OTRs open -> regular + all OTRs get both net & watcher refresh
+  assert(regular.net_updates == 2 && otr1.net_updates == 1 && otr1.watcher_updates == 1 &&
+         otr2.net_updates == 1 && otr2.watcher_updates == 1);
 
   std::cout << "PASS: WebGL2 PACK_*, PBO offset, FLOAT/F16 tiled, Canvas F16/F32 & preloading override unit test (u8_tiles="
             << tiles_perturbed << "/256, f32_tiles=" << f32_tiles_perturbed << "/256)" << std::endl;
