@@ -1,20 +1,20 @@
-From 4b2c29332b10bae31c1c6b3b279ba8211e55a8ed Mon Sep 17 00:00:00 2001
+From d35e4485975a0ea399d2c102fdac8754163773c6 Mon Sep 17 00:00:00 2001
 From: Titanium <titanium@local>
-Date: Sun, 20 Dec 2026 17:18:24 -0800
+Date: Sun, 20 Dec 2026 17:34:00 -0800
 Subject: [PATCH] Add sing-box URI/JSON parser and per-profile multi-inbound
  config builder
 
 ---
- .../profiles/SingBoxConfigBuilder.java        | 779 ++++++++++++++++++
- 1 file changed, 779 insertions(+)
+ .../profiles/SingBoxConfigBuilder.java        | 767 ++++++++++++++++++
+ 1 file changed, 767 insertions(+)
  create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
 new file mode 100644
-index 0000000000..740677bd1c
+index 0000000000..70f27c43a1
 --- /dev/null
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java
-@@ -0,0 +1,779 @@
+@@ -0,0 +1,767 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -364,16 +364,14 @@ index 0000000000..740677bd1c
 +        Map<String, String> q = parseQuery(uri.getRawQuery());
 +
 +        StringBuilder sb = new StringBuilder();
-+        sb.append("{\"type\":\"vless\",\"tag\":\"").append(esc(tag)).append('"');
-+        sb.append(",\"server\":\"").append(esc(host)).append('"');
-+        sb.append(",\"server_port\":").append(port);
-+        sb.append(",\"uuid\":\"").append(esc(uuid)).append('"');
++        sb.append("{\"type\":\"vless\",\"tag\":\"").append(esc(tag))
++                .append("\",\"server\":\"").append(esc(host)).append("\",\"server_port\":")
++                .append(port).append(",\"uuid\":\"").append(esc(uuid)).append('"');
 +        String flow = q.getOrDefault("flow", "");
 +        if (!flow.isEmpty()) sb.append(",\"flow\":\"").append(esc(flow)).append('"');
 +        appendTlsIfNeeded(sb, host, q, false);
-+        appendTransportIfNeeded(sb, q);
-+        sb.append('}');
-+        return new ParsedOutbound("vless", host, port, sb.toString(), true);
++        if (!appendTransportIfNeeded(sb, q)) return null;
++        return new ParsedOutbound("vless", host, port, sb.append('}').toString(), true);
 +    }
 +
 +    private static @Nullable ParsedOutbound parseVmess(String uriStr, String tag) {
@@ -399,16 +397,14 @@ index 0000000000..740677bd1c
 +        String wsHost = extractMemberString(vm, "host"); if (!wsHost.isEmpty()) q.put("host", wsHost);
 +
 +        StringBuilder sb = new StringBuilder();
-+        sb.append("{\"type\":\"vmess\",\"tag\":\"").append(esc(tag)).append('"');
-+        sb.append(",\"server\":\"").append(esc(host)).append('"');
-+        sb.append(",\"server_port\":").append(port);
-+        sb.append(",\"uuid\":\"").append(esc(uuid)).append('"');
-+        sb.append(",\"alter_id\":").append(aid);
-+        sb.append(",\"security\":\"").append(esc(security)).append('"');
++        sb.append("{\"type\":\"vmess\",\"tag\":\"").append(esc(tag))
++                .append("\",\"server\":\"").append(esc(host)).append("\",\"server_port\":")
++                .append(port).append(",\"uuid\":\"").append(esc(uuid))
++                .append("\",\"alter_id\":").append(aid).append(",\"security\":\"")
++                .append(esc(security)).append('"');
 +        appendTlsIfNeeded(sb, host, q, false);
-+        appendTransportIfNeeded(sb, q);
-+        sb.append('}');
-+        return new ParsedOutbound("vmess", host, port, sb.toString(), true);
++        if (!appendTransportIfNeeded(sb, q)) return null;
++        return new ParsedOutbound("vmess", host, port, sb.append('}').toString(), true);
 +    }
 +
 +    private static @Nullable ParsedOutbound parseTrojan(String uriStr, String tag) {
@@ -421,14 +417,12 @@ index 0000000000..740677bd1c
 +        Map<String, String> q = parseQuery(uri.getRawQuery());
 +
 +        StringBuilder sb = new StringBuilder();
-+        sb.append("{\"type\":\"trojan\",\"tag\":\"").append(esc(tag)).append('"');
-+        sb.append(",\"server\":\"").append(esc(host)).append('"');
-+        sb.append(",\"server_port\":").append(port);
-+        sb.append(",\"password\":\"").append(esc(password)).append('"');
++        sb.append("{\"type\":\"trojan\",\"tag\":\"").append(esc(tag))
++                .append("\",\"server\":\"").append(esc(host)).append("\",\"server_port\":")
++                .append(port).append(",\"password\":\"").append(esc(password)).append('"');
 +        appendTlsIfNeeded(sb, host, q, true);
-+        appendTransportIfNeeded(sb, q);
-+        sb.append('}');
-+        return new ParsedOutbound("trojan", host, port, sb.toString(), true);
++        if (!appendTransportIfNeeded(sb, q)) return null;
++        return new ParsedOutbound("trojan", host, port, sb.append('}').toString(), true);
 +    }
 +
 +    private static @Nullable ParsedOutbound parseShadowsocks(String uriStr, String tag) {
@@ -503,22 +497,16 @@ index 0000000000..740677bd1c
 +        Map<String, String> q = parseQuery(uri.getRawQuery());
 +
 +        StringBuilder sb = new StringBuilder();
-+        sb.append("{\"type\":\"hysteria2\",\"tag\":\"").append(esc(tag)).append('"');
-+        sb.append(",\"server\":\"").append(esc(host)).append('"');
-+        sb.append(",\"server_port\":").append(port);
-+        sb.append(",\"password\":\"").append(esc(password)).append('"');
++        sb.append("{\"type\":\"hysteria2\",\"tag\":\"").append(esc(tag))
++                .append("\",\"server\":\"").append(esc(host)).append("\",\"server_port\":")
++                .append(port).append(",\"password\":\"").append(esc(password)).append('"');
 +        String obfs = q.getOrDefault("obfs", "");
-+        String obfsPass = q.getOrDefault("obfs-password", "");
 +        if (!obfs.isEmpty()) {
-+            sb.append(",\"obfs\":{\"type\":\"")
-+                    .append(esc(obfs))
-+                    .append("\",\"password\":\"")
-+                    .append(esc(obfsPass))
-+                    .append("\"}");
++            sb.append(",\"obfs\":{\"type\":\"").append(esc(obfs))
++                    .append("\",\"password\":\"").append(esc(q.getOrDefault("obfs-password", ""))).append("\"}");
 +        }
 +        appendTlsIfNeeded(sb, host, q, true);
-+        sb.append('}');
-+        return new ParsedOutbound("hysteria2", host, port, sb.toString(), true);
++        return new ParsedOutbound("hysteria2", host, port, sb.append('}').toString(), true);
 +    }
 +
 +    private static @Nullable ParsedOutbound parseTuic(String uriStr, String tag) {
@@ -535,20 +523,15 @@ index 0000000000..740677bd1c
 +        Map<String, String> q = parseQuery(uri.getRawQuery());
 +
 +        StringBuilder sb = new StringBuilder();
-+        sb.append("{\"type\":\"tuic\",\"tag\":\"").append(esc(tag)).append('"');
-+        sb.append(",\"server\":\"").append(esc(host)).append('"');
-+        sb.append(",\"server_port\":").append(port);
-+        sb.append(",\"uuid\":\"").append(esc(uuid)).append('"');
-+        sb.append(",\"password\":\"").append(esc(password)).append('"');
-+        String cc = q.getOrDefault("congestion_control", "bbr");
-+        sb.append(",\"congestion_control\":\"").append(esc(cc)).append('"');
++        sb.append("{\"type\":\"tuic\",\"tag\":\"").append(esc(tag))
++                .append("\",\"server\":\"").append(esc(host)).append("\",\"server_port\":")
++                .append(port).append(",\"uuid\":\"").append(esc(uuid))
++                .append("\",\"password\":\"").append(esc(password))
++                .append("\",\"congestion_control\":\"").append(esc(q.getOrDefault("congestion_control", "bbr"))).append('"');
 +        String udpMode = q.getOrDefault("udp_relay_mode", "");
-+        if (!udpMode.isEmpty()) {
-+            sb.append(",\"udp_relay_mode\":\"").append(esc(udpMode)).append('"');
-+        }
++        if (!udpMode.isEmpty()) sb.append(",\"udp_relay_mode\":\"").append(esc(udpMode)).append('"');
 +        appendTlsIfNeeded(sb, host, q, true);
-+        sb.append('}');
-+        return new ParsedOutbound("tuic", host, port, sb.toString(), true);
++        return new ParsedOutbound("tuic", host, port, sb.append('}').toString(), true);
 +    }
 +
 +    private static @Nullable ParsedOutbound parseSocks(String uriStr, String tag) {
@@ -560,16 +543,11 @@ index 0000000000..740677bd1c
 +        String[] creds = parseUserPass(uri.getRawUserInfo(), true);
 +
 +        StringBuilder sb = new StringBuilder();
-+        sb.append("{\"type\":\"socks\",\"tag\":\"").append(esc(tag)).append('"');
-+        sb.append(",\"server\":\"").append(esc(host)).append('"');
-+        sb.append(",\"server_port\":").append(port);
-+        sb.append(",\"version\":\"5\"");
-+        if (!creds[0].isEmpty()) {
-+            sb.append(",\"username\":\"").append(esc(creds[0])).append('"');
-+            sb.append(",\"password\":\"").append(esc(creds[1])).append('"');
-+        }
-+        sb.append('}');
-+        return new ParsedOutbound("socks", host, port, sb.toString(), true);
++        sb.append("{\"type\":\"socks\",\"tag\":\"").append(esc(tag))
++                .append("\",\"server\":\"").append(esc(host)).append("\",\"server_port\":")
++                .append(port).append(",\"version\":\"5\"");
++        if (!creds[0].isEmpty()) sb.append(",\"username\":\"").append(esc(creds[0])).append("\",\"password\":\"").append(esc(creds[1])).append('"');
++        return new ParsedOutbound("socks", host, port, sb.append('}').toString(), true);
 +    }
 +
 +    private static @Nullable ParsedOutbound parseHttp(String uriStr, String tag) {
@@ -584,16 +562,11 @@ index 0000000000..740677bd1c
 +        Map<String, String> q = parseQuery(uri.getRawQuery());
 +
 +        StringBuilder sb = new StringBuilder();
-+        sb.append("{\"type\":\"http\",\"tag\":\"").append(esc(tag)).append('"');
-+        sb.append(",\"server\":\"").append(esc(host)).append('"');
-+        sb.append(",\"server_port\":").append(port);
-+        if (!creds[0].isEmpty()) {
-+            sb.append(",\"username\":\"").append(esc(creds[0])).append('"');
-+            sb.append(",\"password\":\"").append(esc(creds[1])).append('"');
-+        }
++        sb.append("{\"type\":\"http\",\"tag\":\"").append(esc(tag))
++                .append("\",\"server\":\"").append(esc(host)).append("\",\"server_port\":").append(port);
++        if (!creds[0].isEmpty()) sb.append(",\"username\":\"").append(esc(creds[0])).append("\",\"password\":\"").append(esc(creds[1])).append('"');
 +        if (isHttps) appendTlsIfNeeded(sb, host, q, true);
-+        sb.append('}');
-+        return new ParsedOutbound(isHttps ? "https" : "http", host, port, sb.toString(), true);
++        return new ParsedOutbound(isHttps ? "https" : "http", host, port, sb.append('}').toString(), true);
 +    }
 +
 +    private static void appendTlsIfNeeded(
@@ -625,33 +598,48 @@ index 0000000000..740677bd1c
 +            sb.append(",\"utls\":{\"enabled\":true,\"fingerprint\":\"").append(esc(fp)).append("\"}");
 +        }
 +        if (isReality) {
-+            sb.append(",\"reality\":{\"enabled\":true,\"public_key\":\"")
-+                    .append(esc(q.getOrDefault("pbk", "")))
-+                    .append("\",\"short_id\":\"")
-+                    .append(esc(q.getOrDefault("sid", "")))
-+                    .append("\"}");
++            sb.append(",\"reality\":{\"enabled\":true,\"public_key\":\"").append(esc(q.getOrDefault("pbk", "")))
++                    .append("\",\"short_id\":\"").append(esc(q.getOrDefault("sid", ""))).append("\"}");
 +        }
 +        sb.append('}');
 +    }
 +
-+    private static void appendTransportIfNeeded(StringBuilder sb, Map<String, String> q) {
-+        String t = q.getOrDefault("type", "").toLowerCase(Locale.US);
++    private static boolean appendTransportIfNeeded(StringBuilder sb, Map<String, String> q) {
++        String t = q.getOrDefault("type", "").trim().toLowerCase(Locale.US);
++        if (t.isEmpty() || "tcp".equals(t) || "none".equals(t)) return true;
 +        if ("ws".equals(t) || "httpupgrade".equals(t)) {
-+            sb.append(",\"transport\":{\"type\":\"").append(esc(t)).append('"');
-+            String path = q.getOrDefault("path", "/");
-+            sb.append(",\"path\":\"").append(esc(path)).append('"');
++            sb.append(",\"transport\":{\"type\":\"").append(esc(t))
++                    .append("\",\"path\":\"").append(esc(q.getOrDefault("path", "/"))).append('"');
 +            String host = q.getOrDefault("host", "");
 +            if (!host.isEmpty()) {
 +                if ("httpupgrade".equals(t)) sb.append(",\"host\":\"").append(esc(host)).append('"');
 +                else sb.append(",\"headers\":{\"Host\":\"").append(esc(host)).append("\"}");
 +            }
 +            sb.append('}');
-+        } else if ("grpc".equals(t)) {
-+            String svc = q.getOrDefault("serviceName", q.getOrDefault("path", ""));
-+            sb.append(",\"transport\":{\"type\":\"grpc\",\"service_name\":\"")
-+                    .append(esc(svc))
-+                    .append("\"}");
++            return true;
 +        }
++        if ("http".equals(t)) {
++            sb.append(",\"transport\":{\"type\":\"http\"");
++            String path = q.getOrDefault("path", "");
++            if (!path.isEmpty()) sb.append(",\"path\":\"").append(esc(path)).append('"');
++            StringBuilder hosts = new StringBuilder();
++            for (String h : q.getOrDefault("host", "").split(",")) {
++                String tr = h.trim();
++                if (!tr.isEmpty()) {
++                    if (hosts.length() > 0) hosts.append(',');
++                    hosts.append('"').append(esc(tr)).append('"');
++                }
++            }
++            if (hosts.length() > 0) sb.append(",\"host\":[").append(hosts).append(']');
++            sb.append('}');
++            return true;
++        }
++        if ("grpc".equals(t)) {
++            String svc = q.getOrDefault("serviceName", q.getOrDefault("path", ""));
++            sb.append(",\"transport\":{\"type\":\"grpc\",\"service_name\":\"").append(esc(svc)).append("\"}");
++            return true;
++        }
++        return false;
 +    }
 +
 +    private static @Nullable URI parseUri(String raw) {

@@ -139,6 +139,70 @@ public final class SingBoxConfigBuilderTest {
                         "\"transport\":{\"type\":\"httpupgrade\",\"path\":\"/thu\",\"host\":\"vh.example\"}"),
                 "trojan httpupgrade emits transport.host");
 
+        // 3b. V2Ray HTTP transport & strict rejection of unsupported transport types (Codex R14)
+        String vlessHttp =
+                "vless://11111111-2222-3333-4444-555555555555@edge.example.com:443"
+                        + "?security=tls&type=http&path=%2Ftunnel&host=virtual.example";
+        SingBoxConfigBuilder.ParsedOutbound pVlessHttp =
+                SingBoxConfigBuilder.parseOutbound(vlessHttp, "out-Http1");
+        check(pVlessHttp != null, "vless http transport parsed");
+        check(
+                pVlessHttp.outboundJson.contains(
+                        "\"transport\":{\"type\":\"http\",\"path\":\"/tunnel\",\"host\":[\"virtual.example\"]}"),
+                "vless http emits transport.type=http with path and host array");
+
+        String trojanHttpMulti =
+                "trojan://topsecretpass@tr.example.com:443?type=http&path=%2Fh2&host=a.example,b.example";
+        SingBoxConfigBuilder.ParsedOutbound pTrojanHttp =
+                SingBoxConfigBuilder.parseOutbound(trojanHttpMulti, "out-Http2");
+        check(pTrojanHttp != null, "trojan http multi-host parsed");
+        check(
+                pTrojanHttp.outboundJson.contains(
+                        "\"transport\":{\"type\":\"http\",\"path\":\"/h2\",\"host\":[\"a.example\",\"b.example\"]}"),
+                "trojan http splits comma-separated hosts into array");
+
+        SingBoxConfigBuilder.ParsedOutbound pVlessTcp =
+                SingBoxConfigBuilder.parseOutbound(
+                        "vless://11111111-2222-3333-4444-555555555555@edge.example.com:443?type=tcp",
+                        "out-Tcp");
+        check(pVlessTcp != null && !pVlessTcp.outboundJson.contains("\"transport\""), "vless type=tcp omits transport");
+
+        SingBoxConfigBuilder.ParsedOutbound pTrojanNone =
+                SingBoxConfigBuilder.parseOutbound(
+                        "trojan://topsecretpass@tr.example.com:443?type=none", "out-None");
+        check(pTrojanNone != null && !pTrojanNone.outboundJson.contains("\"transport\""), "trojan type=none omits transport");
+
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "vless://11111111-2222-3333-4444-555555555555@edge.example.com:443?type=kcp",
+                                "out-Bad1")
+                        == null,
+                "vless unsupported type=kcp rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "vless://11111111-2222-3333-4444-555555555555@edge.example.com:443?type=quic",
+                                "out-Bad2")
+                        == null,
+                "vless unsupported type=quic rejected");
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "trojan://topsecretpass@tr.example.com:443?type=xhttp&path=%2Fx",
+                                "out-Bad3")
+                        == null,
+                "trojan unsupported type=xhttp rejected");
+        String vmessBadNet =
+                "{\"v\":\"2\",\"add\":\"vm.example.com\",\"port\":443,"
+                        + "\"id\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"net\":\"kcp\"}";
+        check(
+                SingBoxConfigBuilder.parseOutbound(
+                                "vmess://"
+                                        + Base64.getEncoder()
+                                                .encodeToString(
+                                                        vmessBadNet.getBytes(StandardCharsets.UTF_8)),
+                                "out-Bad4")
+                        == null,
+                "vmess unsupported net=kcp rejected");
+
         // 4. Shadowsocks (SIP002 base64 userinfo + SIP002 plugin support, Codex R13)
         String ssUser =
                 Base64.getEncoder()

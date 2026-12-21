@@ -117,6 +117,7 @@ assert "ClearPref(prefs::kNetworkPredictionOptions)" not in p13 and "saved_prelo
 
 p17 = (repo / "patches/0017-Add-sing-box-URI-JSON-parser-and-per-profile-multi-i.patch").read_text()
 assert '"obfs-local"' in p17 and '"v2ray-plugin"' in p17 and 'plugin_opts' in p17, "R13 #1: Shadowsocks SIP002 plugin mapping missing in 0017"
+assert 'boolean appendTransportIfNeeded' in p17 and '"http".equals(t)' in p17 and 'return false;' in p17, "R14 #1: V2Ray http transport / strict unsupported transport rejection missing in 0017"
 
 p18 = (repo / "patches/0018-Add-single-core-SingBoxCoreManager-and-per-profile-l.patch").read_text()
 assert "isCoreAvailable()" in p18 and "CORE_UNAVAILABLE_ERROR" in p18, "R10 #2: libbox ABI availability check missing in 0018"
