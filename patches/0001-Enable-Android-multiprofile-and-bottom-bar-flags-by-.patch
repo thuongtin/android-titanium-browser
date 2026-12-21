@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 14:47:29 +0700
+Subject: [PATCH 01/10] Enable Android multiprofile and bottom bar flags by
+ default
+
+---
+ chrome/browser/flags/android/chrome_feature_list.cc        | 4 ++--
+ .../chromium/chrome/browser/flags/ChromeFeatureList.java   | 4 ++--
+ chrome/browser/ui/android/bottombar/BUILD.gn               | 1 +
+ .../chrome/browser/ui/bottombar/BottomBarConfigUtils.java  | 7 ++++++-
+ chrome/common/chrome_features.cc                           | 2 +-
+ 5 files changed, 12 insertions(+), 6 deletions(-)
+
+diff --git a/chrome/browser/flags/android/chrome_feature_list.cc b/chrome/browser/flags/android/chrome_feature_list.cc
+index edd40fc..28b5e47 100644
+--- a/chrome/browser/flags/android/chrome_feature_list.cc
++++ b/chrome/browser/flags/android/chrome_feature_list.cc
+@@ -724,7 +724,7 @@ BASE_FEATURE(kAndroidAutofillPrefObserver, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidBeforeUnloadSupport, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidBookmarkBarDragDrop, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidBookmarkBarUiController, base::FEATURE_DISABLED_BY_DEFAULT);
+-BASE_FEATURE(kAndroidBottomBar, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE(kAndroidBottomBar, base::FEATURE_ENABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidBricksNativePage, base::FEATURE_DISABLED_BY_DEFAULT);
+ // When enabled, the "Close all tabs" action in the tab switcher (GTS/Hub) leaves
+ // pinned tabs open, and the confirmation dialog offers an opt-in checkbox to close
+@@ -745,7 +745,7 @@ BASE_FEATURE(kAndroidFreLayoutUpdate, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidHistoryClustering, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidKeyboardShortcutHints, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidKeyboardShortcutOpenFile, base::FEATURE_ENABLED_BY_DEFAULT);
+-BASE_FEATURE(kAndroidMultiprofile, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE(kAndroidMultiprofile, base::FEATURE_ENABLED_BY_DEFAULT);
+ // When enabled, the existing enterprise management notice shown during the
+ // sign-in flow on Android is replaced with the new management notice.
+ BASE_FEATURE(kAndroidNewManagementNotice, base::FEATURE_DISABLED_BY_DEFAULT);
+diff --git a/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java b/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
+index 7be82cd..a01acee 100644
+--- a/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
++++ b/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
+@@ -1031,7 +1031,7 @@ public abstract class ChromeFeatureList {
+     public static final CachedFlag sAndroidAutoProjected =
+             newCachedFlag(ANDROID_AUTO_PROJECTED, false);
+     public static final CachedFlag sAndroidBottomBar =
+-            newCachedFlag(ANDROID_BOTTOM_BAR, false, /* defaultValueInTests= */ true);
++            newCachedFlag(ANDROID_BOTTOM_BAR, true, /* defaultValueInTests= */ true);
+     public static final CachedFlag sAndroidDesktopWebUiHistory =
+             newCachedFlag(
+                     ANDROID_DESKTOP_WEB_UI_HISTORY,
+@@ -1042,7 +1042,7 @@ public abstract class ChromeFeatureList {
+     public static final CachedFlag sAndroidKeyboardShortcutOpenFile =
+             newCachedFlag(ANDROID_KEYBOARD_SHORTCUT_OPEN_FILE, true);
+     public static final CachedFlag sAndroidMultiprofile =
+-            newCachedFlag(ANDROID_MULTIPROFILE, false, /* defaultValueInTests= */ false);
++            newCachedFlag(ANDROID_MULTIPROFILE, true, /* defaultValueInTests= */ false);
+     public static final CachedFlag sAndroidOpenIncognitoAsWindow =
+             newCachedFlag(ANDROID_OPEN_INCOGNITO_AS_WINDOW, true);
+     public static final CachedFlag sAndroidOpenIncognitoAsWindowRestrictions =
+diff --git a/chrome/browser/ui/android/bottombar/BUILD.gn b/chrome/browser/ui/android/bottombar/BUILD.gn
+index 8ffda32..f3d134d 100644
+--- a/chrome/browser/ui/android/bottombar/BUILD.gn
++++ b/chrome/browser/ui/android/bottombar/BUILD.gn
+@@ -36,6 +36,7 @@ android_resources("java_resources") {
+ android_library("config_java") {
+   sources = [ "java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java" ]
+   deps = [
++    "//base:base_java",
+     "//base:build_info_java",
+     "//base:metrics_java",
+     "//base:resetters_java",
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
+index 790a575..582916d 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
+@@ -9,6 +9,7 @@ import android.content.Context;
+ import androidx.annotation.IntDef;
+ 
+ import org.chromium.base.DeviceInfo;
++import org.chromium.base.FeatureList;
+ import org.chromium.base.ResettersForTesting;
+ import org.chromium.base.TriState;
+ import org.chromium.base.TriStateUtils;
+@@ -129,9 +130,13 @@ public class BottomBarConfigUtils {
+      * and the form factor supports it. This does not take the user's Settings choice into account.
+      */
+     public static boolean isBottomBarEligible(Context context) {
++        boolean featureEnabled =
++                FeatureList.isNativeInitialized()
++                        ? ChromeFeatureList.isEnabled(ChromeFeatureList.ANDROID_BOTTOM_BAR)
++                        : ChromeFeatureList.sAndroidBottomBar.isEnabled();
+         return !DeviceFormFactor.isNonMultiDisplayContextOnTablet(context)
+                 && !DeviceInfo.isAutomotive()
+-                && ChromeFeatureList.sAndroidBottomBar.isEnabled();
++                && featureEnabled;
+     }
+ 
+     /**
+diff --git a/chrome/common/chrome_features.cc b/chrome/common/chrome_features.cc
+index d29932f..d144881 100644
+--- a/chrome/common/chrome_features.cc
++++ b/chrome/common/chrome_features.cc
+@@ -91,7 +91,7 @@ BASE_FEATURE(kAndroidKeepProfilePartitionDirsInCacheDir,
+ // the profile that StartupData was built for takes over its pre-created
+ // objects, and other profiles load their own prefs.
+ BASE_FEATURE(kAndroidMultiprofileStartupData,
+-             base::FEATURE_DISABLED_BY_DEFAULT);
++             base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ // Blocks navigations to content:// URIs served by Chrome's own
+ // android:exported="false" content providers. Kill switch for

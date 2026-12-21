@@ -33,12 +33,24 @@ fetch_chromium() {
     replace "$SCRIPT_DIR/vanadium/patches" "VANADIUM" "TITANIUM"
     replace "$SCRIPT_DIR/vanadium/patches" "Vanadium" "Titanium"
     replace "$SCRIPT_DIR/vanadium/patches" "vanadium" "titanium"
-    git am --whitespace=nowarn --keep-non-patch $SCRIPT_DIR/vanadium/patches/*.patch
+    git am --whitespace=nowarn --keep-non-patch $SCRIPT_DIR/vanadium/patches/*.patch || return
+    if compgen -G "$SCRIPT_DIR/patches/*.patch" > /dev/null; then
+        git am --whitespace=nowarn --keep-non-patch "$SCRIPT_DIR"/patches/*.patch || return
+    fi
 }
 
 sync_chromium() {
     gclient sync -D --no-history --nohooks
     gclient runhooks
+}
+
+ensure_singbox_libbox() {
+    local out_dir="${1:-$PWD/third_party/singbox}"
+    if [ -f "$out_dir/libbox_classes.jar" ] && [ -f "$out_dir/jni/arm64-v8a/libgojni.so" ]; then
+        return 0
+    fi
+    echo "Building embedded arm64 sing-box libbox into $out_dir..."
+    LIBBOX_OUT_DIR="$out_dir" "$SCRIPT_DIR/scripts/build-libbox.sh"
 }
 
 set_keys() {

@@ -1,0 +1,636 @@
+From 8c7d8df248e188d83ae7448f2cc9be59b6634d14 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sun, 20 Dec 2026 21:45:00 +0700
+Subject: [PATCH 18/19] Add single-core SingBoxCoreManager and per-profile loopback
+ wiring
+
+---
+ chrome/browser/profiles/android/BUILD.gn      |   3 +
+ .../profiles/BrowserProfileProxyConfig.java   |  62 +++-
+ .../profiles/BrowserProfileProxyStore.java    |  21 ++
+ .../browser/profiles/ProfileManager.java      |  35 ++
+ .../browser/profiles/SingBoxCoreManager.java  | 316 ++++++++++++++++++
+ 5 files changed, 430 insertions(+), 7 deletions(-)
+ create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java
+
+diff --git a/chrome/browser/profiles/android/BUILD.gn b/chrome/browser/profiles/android/BUILD.gn
+index 9e535e44e3..f1359329de 100644
+--- a/chrome/browser/profiles/android/BUILD.gn
++++ b/chrome/browser/profiles/android/BUILD.gn
+@@ -17,6 +17,7 @@ android_library("java") {
+     "//content/public/android:content_java",
+     "//third_party/androidx:androidx_annotation_annotation_java",
+     "//third_party/jni_zero:jni_zero_java",
++    "//third_party/singbox:libbox_java",
+   ]
+ 
+   srcjar_deps = [ ":jni_headers" ]
+@@ -26,6 +27,8 @@ android_library("java") {
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java",
+     "java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java",
+     "java/src/org/chromium/chrome/browser/profiles/OtrProfileId.java",
++    "java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java",
++    "java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java",
+     "java/src/org/chromium/chrome/browser/profiles/Profile.java",
+     "java/src/org/chromium/chrome/browser/profiles/ProfileIntentUtils.java",
+     "java/src/org/chromium/chrome/browser/profiles/ProfileKey.java",
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java
+index 8d346fb390..ee99fc9d11 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java
+@@ -18,23 +18,26 @@ public final class BrowserProfileProxyConfig {
+     public static final int TYPE_DIRECT = 0;
+     public static final int TYPE_SOCKS5 = 1;
+     public static final int TYPE_HTTP = 2;
++    public static final int TYPE_SINGBOX = 3;
+ 
+     public static final int VALID = 0;
+     public static final int ERROR_INVALID_HOST = 1;
+     public static final int ERROR_INVALID_PORT = 2;
++    public static final int ERROR_INVALID_SINGBOX = 3;
+ 
+     public static final int MIN_PORT = 1;
+     public static final int MAX_PORT = 65535;
+     private static final int MAX_CREDENTIAL_BYTES = 255;
+ 
+     private static final BrowserProfileProxyConfig DIRECT_INSTANCE =
+-            new BrowserProfileProxyConfig(TYPE_DIRECT, "", 0, "", "");
++            new BrowserProfileProxyConfig(TYPE_DIRECT, "", 0, "", "", "");
+ 
+     public final int type;
+     public final String host;
+     public final int port;
+     public final String username;
+     public final String password;
++    public final String singBoxConfig;
+ 
+     public BrowserProfileProxyConfig(
+             int type,
+@@ -42,26 +45,48 @@ public final class BrowserProfileProxyConfig {
+             int port,
+             @Nullable String username,
+             @Nullable String password) {
++        this(type, host, port, username, password, "");
++    }
++
++    public BrowserProfileProxyConfig(
++            int type,
++            @Nullable String host,
++            int port,
++            @Nullable String username,
++            @Nullable String password,
++            @Nullable String singBoxConfig) {
+         this.type = normalizeType(type);
+         if (this.type == TYPE_DIRECT) {
+             this.host = "";
+             this.port = 0;
+             this.username = "";
+             this.password = "";
++            this.singBoxConfig = "";
++        } else if (this.type == TYPE_SINGBOX) {
++            this.host = "";
++            this.port = 0;
++            this.username = "";
++            this.password = "";
++            this.singBoxConfig = singBoxConfig == null ? "" : singBoxConfig.trim();
+         } else {
+             this.host = normalizeHost(host);
+             this.port = port;
+             this.username = username == null ? "" : username.trim();
+             this.password = password == null ? "" : password;
++            this.singBoxConfig = "";
+         }
+     }
+ 
++    public static BrowserProfileProxyConfig singBox(@Nullable String rawSpec) {
++        return new BrowserProfileProxyConfig(TYPE_SINGBOX, "", 0, "", "", rawSpec);
++    }
++
+     public static BrowserProfileProxyConfig direct() {
+         return DIRECT_INSTANCE;
+     }
+ 
+     public static int normalizeType(int rawType) {
+-        if (rawType == TYPE_SOCKS5 || rawType == TYPE_HTTP) {
++        if (rawType == TYPE_SOCKS5 || rawType == TYPE_HTTP || rawType == TYPE_SINGBOX) {
+             return rawType;
+         }
+         return TYPE_DIRECT;
+@@ -76,9 +101,14 @@ public final class BrowserProfileProxyConfig {
+         return trimmed;
+     }
+ 
+-    /** Validates host and port when proxy mode is enabled. */
++    /** Validates host and port (or sing-box URI/JSON) when proxy mode is enabled. */
+     public int validate() {
+         if (type == TYPE_DIRECT) return VALID;
++        if (type == TYPE_SINGBOX) {
++            return SingBoxConfigBuilder.parseOutbound(singBoxConfig, "check") != null
++                    ? VALID
++                    : ERROR_INVALID_SINGBOX;
++        }
+         if (!isValidHost(host)) return ERROR_INVALID_HOST;
+         if (port < MIN_PORT || port > MAX_PORT) return ERROR_INVALID_PORT;
+         return VALID;
+@@ -129,15 +159,24 @@ public final class BrowserProfileProxyConfig {
+         return "socks5://127.0.0.1:" + localPort;
+     }
+ 
++    public boolean isSingBox() {
++        return type == TYPE_SINGBOX && isEnabled();
++    }
++
+     public String getTypeLabel() {
+         if (type == TYPE_SOCKS5) return "SOCKS5";
+         if (type == TYPE_HTTP) return "HTTP";
++        if (type == TYPE_SINGBOX) return "sing-box";
+         return "Direct";
+     }
+ 
+-    /** Safe summary for UI badges (never exposes password). */
++    /** Safe summary for UI badges (never exposes password, UUID, or sing-box secrets). */
+     public String toBadgeLabel() {
+         if (!isEnabled()) return "";
++        if (type == TYPE_SINGBOX) {
++            String summary = SingBoxConfigBuilder.summarizeLabel(singBoxConfig);
++            return summary.isEmpty() ? "sing-box" : "sing-box · " + summary;
++        }
+         String base = getTypeLabel() + " · " + formatHostForUri() + ":" + port;
+         return hasAuth() ? base + " (auth)" : base;
+     }
+@@ -201,7 +240,8 @@ public final class BrowserProfileProxyConfig {
+         sb.append(",\"host\":\"").append(escapeJson(host)).append('"');
+         sb.append(",\"port\":").append(port);
+         sb.append(",\"username\":\"").append(escapeJson(username)).append('"');
+-        sb.append(",\"password\":\"").append(escapeJson(password)).append("\"}");
++        sb.append(",\"password\":\"").append(escapeJson(password)).append('"');
++        sb.append(",\"singbox\":\"").append(escapeJson(singBoxConfig)).append("\"}");
+         return sb.toString();
+     }
+ 
+@@ -212,8 +252,9 @@ public final class BrowserProfileProxyConfig {
+         int port = extractIntField(json, "port", 0);
+         String username = extractStringField(json, "username");
+         String password = extractStringField(json, "password");
++        String singBox = extractStringField(json, "singbox");
+         BrowserProfileProxyConfig cfg =
+-                new BrowserProfileProxyConfig(type, host, port, username, password);
++                new BrowserProfileProxyConfig(type, host, port, username, password, singBox);
+         return cfg.isEnabled() ? cfg : direct();
+     }
+ 
+@@ -326,7 +367,8 @@ public final class BrowserProfileProxyConfig {
+                 && port == that.port
+                 && host.equals(that.host)
+                 && username.equals(that.username)
+-                && password.equals(that.password);
++                && password.equals(that.password)
++                && singBoxConfig.equals(that.singBoxConfig);
+     }
+ 
+     @Override
+@@ -336,12 +378,18 @@ public final class BrowserProfileProxyConfig {
+         result = 31 * result + port;
+         result = 31 * result + username.hashCode();
+         result = 31 * result + password.hashCode();
++        result = 31 * result + singBoxConfig.hashCode();
+         return result;
+     }
+ 
+     @Override
+     public String toString() {
+         if (!isEnabled()) return "BrowserProfileProxyConfig{DIRECT}";
++        if (type == TYPE_SINGBOX) {
++            return "BrowserProfileProxyConfig{type=sing-box, summary="
++                    + SingBoxConfigBuilder.summarizeLabel(singBoxConfig)
++                    + "}";
++        }
+         return "BrowserProfileProxyConfig{type="
+                 + getTypeLabel()
+                 + ", host="
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java
+index 7ad43cc693..b7608f3729 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java
+@@ -12,6 +12,9 @@ import org.chromium.base.ContextUtils;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ 
++import java.util.LinkedHashMap;
++import java.util.Map;
++
+ /** Durable SharedPreferences store for per-profile proxy settings on Android. */
+ @NullMarked
+ public final class BrowserProfileProxyStore {
+@@ -46,4 +49,22 @@ public final class BrowserProfileProxyStore {
+         if (TextUtils.isEmpty(dirName)) return;
+         getPrefs().edit().remove(KEY_PROFILE_PROXY_PREFIX + dirName).commit();
+     }
++
++    /** Returns all enabled per-profile proxy configurations keyed by profile directory name. */
++    public static Map<String, BrowserProfileProxyConfig> getAll() {
++        Map<String, BrowserProfileProxyConfig> result = new LinkedHashMap<>();
++        Map<String, ?> all = getPrefs().getAll();
++        for (Map.Entry<String, ?> entry : all.entrySet()) {
++            String key = entry.getKey();
++            if (key == null || !key.startsWith(KEY_PROFILE_PROXY_PREFIX)) continue;
++            if (!(entry.getValue() instanceof String)) continue;
++            String dirName = key.substring(KEY_PROFILE_PROXY_PREFIX.length());
++            BrowserProfileProxyConfig cfg =
++                    BrowserProfileProxyConfig.fromJsonString((String) entry.getValue());
++            if (cfg.isEnabled()) {
++                result.put(dirName, cfg);
++            }
++        }
++        return result;
++    }
+ }
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+index d1bf004809..ef21aa10c1 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+@@ -289,6 +289,19 @@ public class ProfileManager {
+         if (TextUtils.isEmpty(dirName) || !config.isValid()) {
+             return false;
+         }
++        if (config.isSingBox()) {
++            if (!SingBoxCoreManager.isCoreAvailable()
++                    || SingBoxCoreManager.validateSingleConfig(config.singBoxConfig) != null) {
++                return false;
++            }
++            java.util.Map<String, BrowserProfileProxyConfig> candidateMap =
++                    new java.util.LinkedHashMap<>(BrowserProfileProxyStore.getAll());
++            candidateMap.put(dirName, config);
++            if (!SingBoxCoreManager.syncAllProfiles(candidateMap)) {
++                SingBoxCoreManager.syncFromStore();
++                return false;
++            }
++        }
+         BrowserProfileProxyStore.put(dirName, config);
+         if (sInitialized) {
+             applyProxyToNative(dirName, config);
+@@ -307,10 +320,30 @@ public class ProfileManager {
+     private static void applyProxyToNative(String dirName, BrowserProfileProxyConfig config) {
+         if (!config.isEnabled()) {
+             LocalSocks5AuthBridge.stop(dirName);
++            SingBoxCoreManager.releasePortForProfile(dirName);
++            SingBoxCoreManager.syncFromStore();
+             ProfileManagerJni.get()
+                     .applyBrowserProfileProxy(dirName, false, "", "", 0, "", "");
+             return;
+         }
++        if (config.isSingBox()) {
++            LocalSocks5AuthBridge.stop(dirName);
++            String proxyServer =
++                    SingBoxCoreManager.syncAndResolveProxyServerForProfile(
++                            dirName, config, BrowserProfileProxyStore.getAll());
++            if (proxyServer == null) {
++                ProfileManagerJni.get()
++                        .applyBrowserProfileProxy(dirName, false, "", "", 0, "", "");
++                return;
++            }
++            // Always point Chromium at the profile's loopback inbound with NO direct fallback
++            // so a stopped or failed sing-box core fails closed instead of leaking DIRECT.
++            ProfileManagerJni.get()
++                    .applyBrowserProfileProxy(dirName, true, proxyServer, "", 0, "", "");
++            return;
++        }
++        SingBoxCoreManager.releasePortForProfile(dirName);
++        SingBoxCoreManager.syncFromStore();
+         if (config.requiresLocalSocks5AuthBridge()) {
+             int localPort = LocalSocks5AuthBridge.startOrUpdate(dirName, config);
+             String server =
+@@ -350,6 +383,8 @@ public class ProfileManager {
+             clearPersistedProfileColorIndex(dirName);
+             LocalSocks5AuthBridge.stop(dirName);
+             BrowserProfileProxyStore.remove(dirName);
++            SingBoxCoreManager.releasePortForProfile(dirName);
++            SingBoxCoreManager.syncFromStore();
+         }
+         return deleted;
+     }
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java
+new file mode 100644
+index 0000000000..9172d3a937
+--- /dev/null
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java
+@@ -0,0 +1,316 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++
++import java.io.IOException;
++import java.net.InetSocketAddress;
++import java.net.Socket;
++import java.util.LinkedHashMap;
++import java.util.Locale;
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++
++import libbox.Libbox;
++
++/**
++ * Manages the single embedded sing-box core instance shared across all profiles configured with
++ * {@link BrowserProfileProxyConfig#TYPE_SINGBOX}. Starts lazily when at least one profile uses
++ * sing-box, stops cleanly when none do, and preserves per-profile loopback ports when stopped so
++ * Chromium fails closed (kill switch) rather than leaking direct traffic.
++ */
++@NullMarked
++public final class SingBoxCoreManager {
++    public static final String CORE_UNAVAILABLE_ERROR =
++            "Embedded sing-box core is unavailable on this device ABI";
++
++    private static final Object sLock = new Object();
++    private static final Map<String, Integer> sAllocatedPorts = new ConcurrentHashMap<>();
++
++    private static @Nullable String sActiveConfigJson;
++    private static @Nullable String sLastError;
++    private static boolean sManuallyStopped;
++
++    private SingBoxCoreManager() {}
++
++    /** Returns (or deterministically allocates) the loopback SOCKS5 port for {@code dirName}. */
++    public static int ensurePortForProfile(String dirName) {
++        synchronized (sLock) {
++            Integer existing = sAllocatedPorts.get(dirName);
++            if (existing != null && existing >= SingBoxConfigBuilder.PORT_RANGE_START) {
++                return existing;
++            }
++            int port = SingBoxConfigBuilder.allocatePort(dirName, sAllocatedPorts);
++            sAllocatedPorts.put(dirName, port);
++            return port;
++        }
++    }
++
++    /** Releases the allocated loopback port when a profile is deleted or leaves sing-box mode. */
++    public static void releasePortForProfile(@Nullable String dirName) {
++        if (dirName == null || dirName.isEmpty()) return;
++        synchronized (sLock) {
++            sAllocatedPorts.remove(dirName);
++        }
++    }
++
++    /** Reconciles the single sing-box instance against all persisted per-profile proxy configs. */
++    public static boolean syncFromStore() {
++        return syncAllProfiles(BrowserProfileProxyStore.getAll());
++    }
++
++    /**
++     * Reconciles sing-box for a saved profile and returns the loopback proxy URI Chromium must use.
++     * Returns {@code null} ONLY when the native libbox library is absent on this ABI. On supported
++     * ABIs, ALWAYS returns the profile's loopback proxy URI even if core startup fails (fail-closed
++     * kill switch — never falls back to DIRECT).
++     */
++    public static @Nullable String syncAndResolveProxyServerForProfile(
++            String dirName,
++            BrowserProfileProxyConfig config,
++            Map<String, BrowserProfileProxyConfig> allProxies) {
++        if (!config.isSingBox()) return null;
++        if (!isCoreAvailable()) {
++            releasePortForProfile(dirName);
++            return null;
++        }
++        int localPort = ensurePortForProfile(dirName);
++        syncAllProfiles(allProxies);
++        return config.toLocalBridgeProxyServer(localPort);
++    }
++
++    /** Reconciles the single sing-box instance against the provided per-profile proxy map. */
++    public static boolean syncAllProfiles(Map<String, BrowserProfileProxyConfig> allProxies) {
++        synchronized (sLock) {
++            Map<String, SingBoxConfigBuilder.ProfileSlot> slots = new LinkedHashMap<>();
++            int configuredSingBoxCount = 0;
++            String skippedError = null;
++            for (Map.Entry<String, BrowserProfileProxyConfig> entry : allProxies.entrySet()) {
++                BrowserProfileProxyConfig cfg = entry.getValue();
++                if (cfg != null && cfg.isSingBox()) {
++                    configuredSingBoxCount++;
++                    int port = ensurePortForProfile(entry.getKey());
++                    String err = validateSingleConfig(cfg.singBoxConfig);
++                    if (err != null) {
++                        // Fault-isolate broken profile: omit its inbound so it fails closed
++                        // without taking down other healthy sing-box profiles.
++                        skippedError = err;
++                        continue;
++                    }
++                    slots.put(
++                            entry.getKey(),
++                            new SingBoxConfigBuilder.ProfileSlot(
++                                    entry.getKey(), port, cfg.singBoxConfig));
++                }
++            }
++
++            // Lazy shutdown when zero profiles use sing-box.
++            if (configuredSingBoxCount == 0) {
++                sManuallyStopped = false;
++                sLastError = null;
++                stopCoreLocked();
++                return true;
++            }
++
++            if (!isCoreAvailable()) {
++                sLastError = CORE_UNAVAILABLE_ERROR;
++                stopCoreLocked();
++                return false;
++            }
++
++            if (sManuallyStopped) {
++                stopCoreLocked();
++                return true;
++            }
++
++            if (slots.isEmpty()) {
++                sLastError = skippedError != null ? skippedError : "No valid sing-box profiles";
++                stopCoreLocked();
++                return false;
++            }
++
++            String configJson = SingBoxConfigBuilder.buildCoreConfig(slots);
++            if (configJson == null) {
++                stopCoreLocked();
++                return false;
++            }
++
++            if (configJson.equals(sActiveConfigJson) && isLibboxRunningSafe()) {
++                return true;
++            }
++
++            try {
++                Libbox.start(configJson);
++                sActiveConfigJson = configJson;
++                sLastError = null;
++                return true;
++            } catch (Throwable t) {
++                sLastError = sanitizeError(t);
++                // libbox.Start validates and constructs the replacement before closing the
++                // healthy core (and rolls back on start failure). Only clear active state if
++                // the core actually stopped; never tear down a still-healthy core.
++                if (!isLibboxRunningSafe()) {
++                    sActiveConfigJson = null;
++                }
++                return false;
++            }
++        }
++    }
++
++    /** Stops the core while keeping Chromium pointed at the closed loopback port (kill switch). */
++    public static void stopForKillSwitch() {
++        synchronized (sLock) {
++            sManuallyStopped = true;
++            stopCoreLocked();
++        }
++    }
++
++    /** Clears the manual kill switch pause and restarts the core for active sing-box profiles. */
++    public static boolean startFromKillSwitch() {
++        synchronized (sLock) {
++            sManuallyStopped = false;
++        }
++        return syncFromStore();
++    }
++
++    public static boolean isManuallyStopped() {
++        synchronized (sLock) {
++            return sManuallyStopped;
++        }
++    }
++
++    /** Returns true only when the native libbox library is bundled and loadable on this ABI. */
++    public static boolean isCoreAvailable() {
++        try {
++            String v = Libbox.version();
++            return v != null && !v.isEmpty();
++        } catch (Throwable t) {
++            return false;
++        }
++    }
++
++    public static boolean isCoreRunning() {
++        return isCoreAvailable() && isLibboxRunningSafe();
++    }
++
++    public static String getCoreVersion() {
++        try {
++            String v = Libbox.version();
++            return (v != null && !v.isEmpty()) ? v : "1.12";
++        } catch (Throwable t) {
++            return "unavailable";
++        }
++    }
++
++    public static @Nullable String getLastError() {
++        synchronized (sLock) {
++            return sLastError;
++        }
++    }
++
++    /**
++     * Validates a single profile's sing-box URI/JSON using both the Java parser and native
++     * {@code Libbox.checkConfig}. Returns {@code null} when valid, or a sanitized error string.
++     */
++    public static @Nullable String validateSingleConfig(@Nullable String rawConfig) {
++        if (!isCoreAvailable()) {
++            return CORE_UNAVAILABLE_ERROR;
++        }
++        String checkJson = SingBoxConfigBuilder.buildSingleProfileCheckConfig(rawConfig);
++        if (checkJson == null) {
++            return "Unsupported sing-box URI or outbound JSON";
++        }
++        try {
++            Libbox.checkConfig(checkJson);
++            return null;
++        } catch (UnsatisfiedLinkError | NoClassDefFoundError | ExceptionInInitializerError e) {
++            return CORE_UNAVAILABLE_ERROR;
++        } catch (Throwable t) {
++            return sanitizeError(t);
++        }
++    }
++
++    /** Returns true for QUIC/UDP-only outbound protocols where a TCP connect probe is invalid. */
++    public static boolean isUdpOnlyProtocol(@Nullable String protocol) {
++        if (protocol == null) return false;
++        String p = protocol.toLowerCase(Locale.US);
++        return "hysteria2".equals(p) || "tuic".equals(p);
++    }
++
++    /** Validates a sing-box URI/JSON with libbox.checkConfig and probes TCP protocols only. */
++    public static LocalSocks5AuthBridge.TestResult testConfig(
++            BrowserProfileProxyConfig config, int timeoutMs) {
++        if (!config.isSingBox()) {
++            return new LocalSocks5AuthBridge.TestResult(false, 0L, "Invalid sing-box config");
++        }
++        if (!isCoreAvailable()) {
++            return new LocalSocks5AuthBridge.TestResult(false, 0L, CORE_UNAVAILABLE_ERROR);
++        }
++        SingBoxConfigBuilder.ParsedOutbound parsed =
++                SingBoxConfigBuilder.parseOutbound(config.singBoxConfig, "out-test");
++        if (parsed == null) {
++            return new LocalSocks5AuthBridge.TestResult(false, 0L, "Unsupported URI or JSON");
++        }
++        Map<String, SingBoxConfigBuilder.ProfileSlot> single = new LinkedHashMap<>();
++        single.put(
++                "test",
++                new SingBoxConfigBuilder.ProfileSlot(
++                        "test", SingBoxConfigBuilder.PORT_RANGE_START, config.singBoxConfig));
++        String checkJson = SingBoxConfigBuilder.buildCoreConfig(single);
++        if (checkJson == null) {
++            return new LocalSocks5AuthBridge.TestResult(false, 0L, "Failed to build sing-box JSON");
++        }
++        try {
++            Libbox.checkConfig(checkJson);
++        } catch (Throwable t) {
++            return new LocalSocks5AuthBridge.TestResult(false, 0L, sanitizeError(t));
++        }
++        if (parsed.server.isEmpty() || parsed.serverPort <= 0) {
++            return new LocalSocks5AuthBridge.TestResult(true, 0L, "Config validated");
++        }
++        if (isUdpOnlyProtocol(parsed.protocol)) {
++            return new LocalSocks5AuthBridge.TestResult(
++                    true, 0L, "Config valid (QUIC/UDP; TCP probe skipped)");
++        }
++        long startNs = System.nanoTime();
++        try (Socket sock = new Socket()) {
++            sock.connect(new InetSocketAddress(parsed.server, parsed.serverPort), timeoutMs);
++            long latencyMs = Math.max(1L, (System.nanoTime() - startNs) / 1_000_000L);
++            return new LocalSocks5AuthBridge.TestResult(true, latencyMs, "");
++        } catch (IOException e) {
++            long latencyMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
++            String msg = e.getMessage();
++            return new LocalSocks5AuthBridge.TestResult(
++                    false, latencyMs, msg != null ? msg : e.getClass().getSimpleName());
++        }
++    }
++
++    private static void stopCoreLocked() {
++        try {
++            Libbox.stop();
++        } catch (Throwable ignored) {
++            // Best-effort shutdown.
++        }
++        sActiveConfigJson = null;
++    }
++
++    private static boolean isLibboxRunningSafe() {
++        try {
++            return Libbox.isRunning();
++        } catch (Throwable t) {
++            return false;
++        }
++    }
++
++    private static String sanitizeError(Throwable t) {
++        String msg = t.getMessage();
++        if (msg == null || msg.trim().isEmpty()) {
++            return t.getClass().getSimpleName();
++        }
++        return msg.length() > 140 ? msg.substring(0, 140) : msg;
++    }
++}
+-- 
+2.53.0
+

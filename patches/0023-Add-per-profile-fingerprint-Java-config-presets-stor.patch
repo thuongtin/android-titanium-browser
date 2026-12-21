@@ -1,0 +1,659 @@
+From d9eae57e60ae829b2784f1e71a72ab8ce91efeaa Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sun, 20 Dec 2026 14:15:00 +0700
+Subject: [PATCH] Add per-profile fingerprint Java config, presets, store, and
+ ProfileManager JNI
+
+---
+ chrome/browser/profiles/android/BUILD.gn      |   2 +
+ .../BrowserProfileFingerprintConfig.java      | 387 ++++++++++++++++++
+ .../BrowserProfileFingerprintStore.java       |  59 +++
+ .../browser/profiles/ProfileManager.java      |  64 +++
+ .../core/execution_context/navigator_base.cc  |   5 +
+ .../core/frame/navigator_device_memory.cc     |   5 +
+ .../blink/renderer/core/frame/screen.cc       |   8 +
+ 7 files changed, 530 insertions(+)
+ create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java
+ create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
+
+diff --git a/chrome/browser/profiles/android/BUILD.gn b/chrome/browser/profiles/android/BUILD.gn
+index f1359329de..708c4fde77 100644
+--- a/chrome/browser/profiles/android/BUILD.gn
++++ b/chrome/browser/profiles/android/BUILD.gn
+@@ -25,6 +25,8 @@ android_library("java") {
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java",
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java",
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java",
++    "java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java",
++    "java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java",
+     "java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java",
+     "java/src/org/chromium/chrome/browser/profiles/OtrProfileId.java",
+     "java/src/org/chromium/chrome/browser/profiles/SingBoxConfigBuilder.java",
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java
+new file mode 100644
+index 0000000000..5b28d25880
+--- /dev/null
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java
+@@ -0,0 +1,387 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import java.nio.charset.StandardCharsets;
++import java.security.SecureRandom;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.List;
++import java.util.Locale;
++
++/**
++ * Pure-Java deterministic per-profile fingerprint configuration and preset catalog.
++ * Zero Android dependencies so it can be unit-tested directly on a host JVM.
++ */
++public final class BrowserProfileFingerprintConfig {
++    public static final String PRESET_US_PIXEL9 = "us_pixel9";
++    public static final String PRESET_JP_S24 = "jp_s24";
++    public static final String PRESET_UK_PIXEL8 = "uk_pixel8";
++    public static final String PRESET_VN_S23 = "vn_s23";
++    public static final String PRESET_DE_ONEPLUS12 = "de_oneplus12";
++    public static final String PRESET_SG_PIXEL7A = "sg_pixel7a";
++
++    private static final String CHROME_VERSION = "159.0.8154.112";
++    private static final char[] HEX = "0123456789abcdef".toCharArray();
++    private static final SecureRandom RNG = new SecureRandom();
++
++    /** Engine-consistent Android device/locale/timezone/GPU preset. */
++    public static final class Preset {
++        public final String id;
++        public final String label;
++        public final String shortTag;
++        public final String acceptLanguages;
++        public final String timezone;
++        public final String userAgent;
++        public final String platformVersion;
++        public final String model;
++        public final int hardwareConcurrency;
++        public final float deviceMemory;
++        public final int screenWidth;
++        public final int screenHeight;
++        public final String webglVendor;
++        public final String webglRenderer;
++
++        public Preset(
++                String id,
++                String label,
++                String shortTag,
++                String acceptLanguages,
++                String timezone,
++                String androidMajor,
++                String platformVersion,
++                String model,
++                int hardwareConcurrency,
++                float deviceMemory,
++                int screenWidth,
++                int screenHeight,
++                String webglVendor,
++                String webglRenderer) {
++            this.id = id;
++            this.label = label;
++            this.shortTag = shortTag;
++            this.acceptLanguages = acceptLanguages;
++            this.timezone = timezone;
++            this.platformVersion = platformVersion;
++            this.model = model;
++            this.userAgent =
++                    "Mozilla/5.0 (Linux; Android "
++                            + androidMajor
++                            + "; "
++                            + model
++                            + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/"
++                            + CHROME_VERSION
++                            + " Mobile Safari/537.36";
++            this.hardwareConcurrency = hardwareConcurrency;
++            this.deviceMemory = deviceMemory;
++            this.screenWidth = screenWidth;
++            this.screenHeight = screenHeight;
++            this.webglVendor = webglVendor;
++            this.webglRenderer = webglRenderer;
++        }
++
++        public String summaryText() {
++            return String.format(
++                    Locale.US,
++                    "TZ: %s | Lang: %s\nModel: %s (Android %s)\nHW: %d cores, %.0f GB, %dx%d\nGPU: %s",
++                    timezone,
++                    acceptLanguages,
++                    model,
++                    platformVersion,
++                    hardwareConcurrency,
++                    deviceMemory,
++                    screenWidth,
++                    screenHeight,
++                    webglRenderer);
++        }
++    }
++
++    private static final List<Preset> PRESETS =
++            Collections.unmodifiableList(
++                    Arrays.asList(
++                            new Preset(
++                                    PRESET_US_PIXEL9,
++                                    "en-US · America/New_York (Pixel 9 · Android 15)",
++                                    "en-US",
++                                    "en-US,en",
++                                    "America/New_York",
++                                    "15",
++                                    "15.0.0",
++                                    "Pixel 9",
++                                    8,
++                                    8.0f,
++                                    412,
++                                    915,
++                                    "ARM",
++                                    "ANGLE (ARM, Mali-G715, OpenGL ES 3.2)"),
++                            new Preset(
++                                    PRESET_JP_S24,
++                                    "ja-JP · Asia/Tokyo (Galaxy S24 · Android 14)",
++                                    "ja-JP",
++                                    "ja-JP,ja,en-US,en",
++                                    "Asia/Tokyo",
++                                    "14",
++                                    "14.0.0",
++                                    "SM-S921B",
++                                    8,
++                                    8.0f,
++                                    360,
++                                    780,
++                                    "Qualcomm",
++                                    "ANGLE (Qualcomm, Adreno (TM) 750, OpenGL ES 3.2)"),
++                            new Preset(
++                                    PRESET_UK_PIXEL8,
++                                    "en-GB · Europe/London (Pixel 8 · Android 15)",
++                                    "en-GB",
++                                    "en-GB,en-US,en",
++                                    "Europe/London",
++                                    "15",
++                                    "15.0.0",
++                                    "Pixel 8",
++                                    8,
++                                    8.0f,
++                                    412,
++                                    915,
++                                    "ARM",
++                                    "ANGLE (ARM, Mali-G715, OpenGL ES 3.2)"),
++                            new Preset(
++                                    PRESET_VN_S23,
++                                    "vi-VN · Asia/Ho_Chi_Minh (Galaxy S23 · Android 14)",
++                                    "vi-VN",
++                                    "vi-VN,vi,en-US,en",
++                                    "Asia/Ho_Chi_Minh",
++                                    "14",
++                                    "14.0.0",
++                                    "SM-S911B",
++                                    8,
++                                    8.0f,
++                                    360,
++                                    780,
++                                    "Qualcomm",
++                                    "ANGLE (Qualcomm, Adreno (TM) 740, OpenGL ES 3.2)"),
++                            new Preset(
++                                    PRESET_DE_ONEPLUS12,
++                                    "de-DE · Europe/Berlin (OnePlus 12 · Android 15)",
++                                    "de-DE",
++                                    "de-DE,de,en-US,en",
++                                    "Europe/Berlin",
++                                    "15",
++                                    "15.0.0",
++                                    "CPH2581",
++                                    8,
++                                    8.0f,
++                                    384,
++                                    854,
++                                    "Qualcomm",
++                                    "ANGLE (Qualcomm, Adreno (TM) 750, OpenGL ES 3.2)"),
++                            new Preset(
++                                    PRESET_SG_PIXEL7A,
++                                    "en-SG · Asia/Singapore (Pixel 7a · Android 14)",
++                                    "en-SG",
++                                    "en-SG,en-US,en",
++                                    "Asia/Singapore",
++                                    "14",
++                                    "14.0.0",
++                                    "Pixel 7a",
++                                    6,
++                                    4.0f,
++                                    412,
++                                    915,
++                                    "ARM",
++                                    "ANGLE (ARM, Mali-G710, OpenGL ES 3.2)")));
++
++    public final boolean enabled;
++    public final String presetId;
++    public final String seedHex;
++
++    public BrowserProfileFingerprintConfig(boolean enabled, String presetId, String seedHex) {
++        this.enabled = enabled;
++        this.presetId = findPreset(presetId).id;
++        this.seedHex = isValidSeedHex(seedHex) ? seedHex.toLowerCase(Locale.US) : "";
++    }
++
++    public static BrowserProfileFingerprintConfig disabled() {
++        return new BrowserProfileFingerprintConfig(false, PRESET_US_PIXEL9, "");
++    }
++
++    public static List<Preset> getPresets() {
++        return PRESETS;
++    }
++
++    public static Preset defaultPreset() {
++        return PRESETS.get(0);
++    }
++
++    public static Preset findPreset(String presetId) {
++        if (presetId != null) {
++            for (Preset p : PRESETS) {
++                if (p.id.equals(presetId)) {
++                    return p;
++                }
++            }
++        }
++        return defaultPreset();
++    }
++
++    public Preset getPreset() {
++        return findPreset(presetId);
++    }
++
++    /** Generates a cryptographically random 256-bit (64 lowercase hex chars) profile seed. */
++    public static String generateSeedHex() {
++        byte[] bytes = new byte[32];
++        RNG.nextBytes(bytes);
++        char[] out = new char[64];
++        for (int i = 0; i < 32; i++) {
++            int v = bytes[i] & 0xFF;
++            out[i * 2] = HEX[v >>> 4];
++            out[i * 2 + 1] = HEX[v & 0x0F];
++        }
++        return new String(out);
++    }
++
++    public static boolean isValidSeedHex(String s) {
++        if (s == null || s.length() != 64) {
++            return false;
++        }
++        for (int i = 0; i < 64; i++) {
++            char c = s.charAt(i);
++            boolean ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
++            if (!ok) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    public BrowserProfileFingerprintConfig withRegeneratedSeed() {
++        return new BrowserProfileFingerprintConfig(enabled, presetId, generateSeedHex());
++    }
++
++    public BrowserProfileFingerprintConfig ensureSeed() {
++        if (isValidSeedHex(seedHex)) {
++            return this;
++        }
++        return new BrowserProfileFingerprintConfig(enabled, presetId, generateSeedHex());
++    }
++
++    public String shortSeed() {
++        if (!isValidSeedHex(seedHex)) {
++            return "—";
++        }
++        return seedHex.substring(0, 6) + "…" + seedHex.substring(58, 64);
++    }
++
++    public String toBadgeText() {
++        if (!enabled) {
++            return "";
++        }
++        return "FP · " + getPreset().shortTag;
++    }
++
++    /**
++     * Deterministic 64-bit mixing function identical to C++ blink::fingerprint::DeriveNoiseSeed.
++     * Used by unit tests to verify seed+origin+surface determinism and separation.
++     */
++    public static long deriveNoiseSeed(String profileSeed, String origin, String surface) {
++        long h = 0xcbf29ce484222325L;
++        h = mixBytes(h, profileSeed == null ? "" : profileSeed);
++        h = mixBytes(h, origin == null ? "" : origin);
++        h = mixBytes(h, surface == null ? "" : surface);
++        return splitMix64(h);
++    }
++
++    private static long mixBytes(long h, String s) {
++        byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
++        for (byte b : bytes) {
++            h ^= (b & 0xFFL);
++            h *= 0x100000001b3L;
++        }
++        return h ^ 0xFFL;
++    }
++
++    private static long splitMix64(long x) {
++        x += 0x9e3779b97f4a7c15L;
++        x = (x ^ (x >>> 30)) * 0xbf58476d1ce4e5b9L;
++        x = (x ^ (x >>> 27)) * 0x94d049bb133111ebL;
++        return x ^ (x >>> 31);
++    }
++
++    public String toJson() {
++        return "{\"enabled\":"
++                + enabled
++                + ",\"presetId\":\""
++                + escapeJson(presetId)
++                + "\",\"seedHex\":\""
++                + escapeJson(seedHex)
++                + "\"}";
++    }
++
++    public static BrowserProfileFingerprintConfig fromJson(String raw) {
++        if (raw == null || raw.trim().isEmpty()) {
++            return disabled();
++        }
++        boolean enabled = extractJsonBool(raw, "enabled", false);
++        String presetId = extractJsonString(raw, "presetId", PRESET_US_PIXEL9);
++        String seedHex = extractJsonString(raw, "seedHex", "");
++        return new BrowserProfileFingerprintConfig(enabled, presetId, seedHex);
++    }
++
++    private static String escapeJson(String s) {
++        if (s == null) return "";
++        StringBuilder sb = new StringBuilder(s.length());
++        for (int i = 0; i < s.length(); i++) {
++            char c = s.charAt(i);
++            if (c == '\\' || c == '"') sb.append('\\');
++            sb.append(c);
++        }
++        return sb.toString();
++    }
++
++    private static boolean extractJsonBool(String json, String key, boolean fallback) {
++        String token = "\"" + key + "\":";
++        int idx = json.indexOf(token);
++        if (idx < 0) return fallback;
++        int start = idx + token.length();
++        while (start < json.length() && Character.isWhitespace(json.charAt(start))) start++;
++        if (json.startsWith("true", start)) return true;
++        if (json.startsWith("false", start)) return false;
++        return fallback;
++    }
++
++    private static String extractJsonString(String json, String key, String fallback) {
++        String token = "\"" + key + "\":\"";
++        int idx = json.indexOf(token);
++        if (idx < 0) return fallback;
++        int start = idx + token.length();
++        StringBuilder sb = new StringBuilder();
++        boolean esc = false;
++        for (int i = start; i < json.length(); i++) {
++            char c = json.charAt(i);
++            if (esc) {
++                sb.append(c);
++                esc = false;
++            } else if (c == '\\') {
++                esc = true;
++            } else if (c == '"') {
++                return sb.toString();
++            } else {
++                sb.append(c);
++            }
++        }
++        return fallback;
++    }
++
++    @Override
++    public String toString() {
++        return "BrowserProfileFingerprintConfig{enabled="
++                + enabled
++                + ", presetId="
++                + presetId
++                + ", seed="
++                + shortSeed()
++                + "}";
++    }
++}
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
+new file mode 100644
+index 0000000000..3bc7d6b95e
+--- /dev/null
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
+@@ -0,0 +1,59 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++
++import org.chromium.base.ContextUtils;
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++
++/** Persists per-profile deterministic fingerprint settings in SharedPreferences. */
++@NullMarked
++public final class BrowserProfileFingerprintStore {
++    private static final String PREFS_NAME = "titanium_browser_profiles";
++    private static final String KEY_PREFIX = "profile_fp_";
++
++    private BrowserProfileFingerprintStore() {}
++
++    private static @Nullable SharedPreferences getPrefs() {
++        Context context = ContextUtils.getApplicationContext();
++        if (context == null) {
++            return null;
++        }
++        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
++    }
++
++    public static BrowserProfileFingerprintConfig get(String dirName) {
++        if (dirName == null || dirName.isEmpty()) {
++            return BrowserProfileFingerprintConfig.disabled();
++        }
++        SharedPreferences prefs = getPrefs();
++        if (prefs == null) {
++            return BrowserProfileFingerprintConfig.disabled();
++        }
++        String raw = prefs.getString(KEY_PREFIX + dirName, null);
++        return BrowserProfileFingerprintConfig.fromJson(raw);
++    }
++
++    public static BrowserProfileFingerprintConfig set(
++            String dirName, BrowserProfileFingerprintConfig config) {
++        BrowserProfileFingerprintConfig normalized =
++                config.enabled ? config.ensureSeed() : config;
++        SharedPreferences prefs = getPrefs();
++        if (prefs != null && dirName != null && !dirName.isEmpty()) {
++            prefs.edit().putString(KEY_PREFIX + dirName, normalized.toJson()).commit();
++        }
++        return normalized;
++    }
++
++    public static void remove(String dirName) {
++        SharedPreferences prefs = getPrefs();
++        if (prefs != null && dirName != null && !dirName.isEmpty()) {
++            prefs.edit().remove(KEY_PREFIX + dirName).commit();
++        }
++    }
++}
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+index ef21aa10c1..3746fb454d 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+@@ -310,6 +310,53 @@ public class ProfileManager {
+     }
+ 
+     /** Called by native ProfileManagerAndroid::OnProfileAdded to sync persisted proxy rules. */
++    public static BrowserProfileFingerprintConfig getBrowserProfileFingerprint(String dirName) {
++        return BrowserProfileFingerprintStore.get(dirName);
++    }
++
++    public static BrowserProfileFingerprintConfig setBrowserProfileFingerprint(
++            String dirName, BrowserProfileFingerprintConfig config) {
++        BrowserProfileFingerprintConfig saved =
++                BrowserProfileFingerprintStore.set(dirName, config);
++        syncProfileFingerprintForDirectory(dirName);
++        return saved;
++    }
++
++    @CalledByNative
++    public static void syncProfileFingerprintForDirectory(
++            @JniType("std::string") String dirName) {
++        if (dirName == null || dirName.isEmpty()) {
++            return;
++        }
++        BrowserProfileFingerprintConfig cfg = BrowserProfileFingerprintStore.get(dirName);
++        if (!cfg.enabled) {
++            ProfileManagerJni.get()
++                    .applyBrowserProfileFingerprint(
++                            dirName, false, "", "", "", "", "", "", 0, 0.0f, 0, 0, "", "");
++            return;
++        }
++        if (!BrowserProfileFingerprintConfig.isValidSeedHex(cfg.seedHex)) {
++            cfg = BrowserProfileFingerprintStore.set(dirName, cfg.ensureSeed());
++        }
++        BrowserProfileFingerprintConfig.Preset preset = cfg.getPreset();
++        ProfileManagerJni.get()
++                .applyBrowserProfileFingerprint(
++                        dirName,
++                        true,
++                        cfg.seedHex,
++                        preset.timezone,
++                        preset.acceptLanguages,
++                        preset.userAgent,
++                        preset.platformVersion,
++                        preset.model,
++                        preset.hardwareConcurrency,
++                        preset.deviceMemory,
++                        preset.screenWidth,
++                        preset.screenHeight,
++                        preset.webglVendor,
++                        preset.webglRenderer);
++    }
++
+     @CalledByNative
+     public static void syncProfileProxyForDirectory(@JniType("std::string") String dirName) {
+         if (TextUtils.isEmpty(dirName)) return;
+@@ -383,6 +430,7 @@ public class ProfileManager {
+             clearPersistedProfileColorIndex(dirName);
+             LocalSocks5AuthBridge.stop(dirName);
+             BrowserProfileProxyStore.remove(dirName);
++        BrowserProfileFingerprintStore.remove(dirName);
+             SingBoxCoreManager.releasePortForProfile(dirName);
+             SingBoxCoreManager.syncFromStore();
+         }
+@@ -458,5 +506,21 @@ public class ProfileManager {
+                 int authPort,
+                 @JniType("std::string") String username,
+                 @JniType("std::string") String password);
++
++        void applyBrowserProfileFingerprint(
++                @JniType("std::string") String dirName,
++                boolean enabled,
++                @JniType("std::string") String seed,
++                @JniType("std::string") String timezone,
++                @JniType("std::string") String acceptLanguages,
++                @JniType("std::string") String userAgent,
++                @JniType("std::string") String platformVersion,
++                @JniType("std::string") String model,
++                int hardwareConcurrency,
++                float deviceMemory,
++                int screenWidth,
++                int screenHeight,
++                @JniType("std::string") String webglVendor,
++                @JniType("std::string") String webglRenderer);
+     }
+ }
+diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc b/third_party/blink/renderer/core/execution_context/navigator_base.cc
+index 83f427c5ec..8bdcc44b8c 100644
+--- a/third_party/blink/renderer/core/execution_context/navigator_base.cc
++++ b/third_party/blink/renderer/core/execution_context/navigator_base.cc
+@@ -7,6 +7,7 @@
+ #include "base/feature_list.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/public/common/features.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+ #include "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.h"
+ #include "third_party/blink/renderer/core/probe/core_probes.h"
+@@ -87,6 +88,10 @@ void NavigatorBase::Trace(Visitor* visitor) const {
+ unsigned int NavigatorBase::hardwareConcurrency() const {
+   unsigned int hardware_concurrency =
+       NavigatorConcurrentHardware::hardwareConcurrency();
++  if (auto fp = ProfileFingerprintState::Get().Snapshot();
++      fp.enabled && fp.hardware_concurrency > 0) {
++    hardware_concurrency = fp.hardware_concurrency;
++  }
+ 
+   probe::ApplyHardwareConcurrencyOverride(
+       probe::ToCoreProbeSink(GetExecutionContext()), hardware_concurrency);
+diff --git a/third_party/blink/renderer/core/frame/navigator_device_memory.cc b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
+index 05fa33e456..d5f304f3be 100644
+--- a/third_party/blink/renderer/core/frame/navigator_device_memory.cc
++++ b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
+@@ -5,6 +5,7 @@
+ #include "third_party/blink/renderer/core/frame/navigator_device_memory.h"
+ 
+ #include "third_party/blink/public/common/device_memory/approximated_device_memory.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-shared.h"
+ #include "third_party/blink/renderer/core/dom/document.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+@@ -12,6 +13,10 @@
+ namespace blink {
+ 
+ float NavigatorDeviceMemory::deviceMemory() const {
++  if (auto fp = ProfileFingerprintState::Get().Snapshot();
++      fp.enabled && fp.device_memory > 0.0f) {
++    return fp.device_memory;
++  }
+   return ApproximatedDeviceMemory::GetApproximatedDeviceMemory();
+ }
+ 
+diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink/renderer/core/frame/screen.cc
+index ed5028943e..59afadbace 100644
+--- a/third_party/blink/renderer/core/frame/screen.cc
++++ b/third_party/blink/renderer/core/frame/screen.cc
+@@ -27,6 +27,7 @@
+  */
+ 
+ #include "third_party/blink/renderer/core/frame/screen.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ 
+ #include "base/numerics/safe_conversions.h"
+ #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-blink.h"
+@@ -109,6 +110,9 @@ unsigned Screen::colorDepth() const {
+   if (!DomWindow()) {
+     return unknown_color_depth;
+   }
++  if (ProfileFingerprintState::Get().Snapshot().enabled) {
++    return 24u;
++  }
+   return GetScreenInfo().depth == 0
+              ? unknown_color_depth
+              : base::saturated_cast<unsigned>(GetScreenInfo().depth);
+@@ -172,6 +176,10 @@ bool Screen::isExtended() const {
+ gfx::Rect Screen::GetRect(bool available) const {
+   if (!DomWindow())
+     return gfx::Rect();
++  if (auto fp = ProfileFingerprintState::Get().Snapshot();
++      fp.enabled && fp.screen_width > 0 && fp.screen_height > 0) {
++    return gfx::Rect(0, 0, fp.screen_width, fp.screen_height);
++  }
+   LocalFrame* frame = DomWindow()->GetFrame();
+   const display::ScreenInfo& screen_info = GetScreenInfo();
+   gfx::Rect rect = available ? screen_info.available_rect : screen_info.rect;
+-- 
+2.53.0
+

@@ -1,0 +1,576 @@
+From 8b525e8678cf33f9371c2d9c093bc94a1f1a43b2 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 14:47:42 +0700
+Subject: [PATCH 08/10] Add Android browser profile manager sheet and editor
+ dialog
+
+---
+ chrome/android/chrome_java_sources.gni        |   2 +
+ .../profiles/BrowserProfileEditorDialog.java  | 242 ++++++++++++++
+ .../profiles/BrowserProfileManagerSheet.java  | 295 ++++++++++++++++++
+ 3 files changed, 539 insertions(+)
+ create mode 100644 chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+ create mode 100644 chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
+
+diff --git a/chrome/android/chrome_java_sources.gni b/chrome/android/chrome_java_sources.gni
+index d93b36d..a3a3e36 100644
+--- a/chrome/android/chrome_java_sources.gni
++++ b/chrome/android/chrome_java_sources.gni
+@@ -1089,6 +1089,8 @@ chrome_java_sources = [
+   "java/src/org/chromium/chrome/browser/settings/SettingsContainmentHelper.java",
+ 
+   # LINT.IfChange(MainSettingsBuildRule)
++  "java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java",
++  "java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java",
+   "java/src/org/chromium/chrome/browser/settings/MainSettings.java",
+ 
+   # LINT.ThenChange(//components/browser_ui/settings/android/java/src/org/chromium/components/browser_ui/settings/search/SettingsIndexData.java:MainSettingsClassName)
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+new file mode 100644
+index 0000000..a83e189
+--- /dev/null
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+@@ -0,0 +1,242 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import android.content.Context;
++import android.graphics.Color;
++import android.graphics.drawable.GradientDrawable;
++import android.text.Editable;
++import android.text.TextUtils;
++import android.text.TextWatcher;
++import android.view.LayoutInflater;
++import android.view.View;
++import android.widget.Button;
++import android.widget.CheckBox;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++import androidx.appcompat.app.AlertDialog;
++
++import com.google.android.material.textfield.TextInputEditText;
++import com.google.android.material.textfield.TextInputLayout;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.R;
++
++import java.util.List;
++import java.util.Locale;
++
++/** Material 3 create/edit dialog for browser profiles with live pill preview and color picker. */
++@NullMarked
++public final class BrowserProfileEditorDialog {
++    private static final int MAX_NAME_LENGTH = 40;
++
++    /** Result listener invoked when the user confirms a valid profile name and color choice. */
++    public interface Listener {
++        void onConfirmed(String displayName, int colorIndex, boolean switchImmediately);
++    }
++
++    private BrowserProfileEditorDialog() {}
++
++    public static void showCreate(
++            Context context, List<BrowserProfileInfo> existingProfiles, Listener listener) {
++        int suggestedColor = existingProfiles.size() % BrowserProfileInfo.getPaletteSize();
++        show(context, null, suggestedColor, existingProfiles, listener);
++    }
++
++    public static void showEdit(
++            Context context,
++            BrowserProfileInfo target,
++            List<BrowserProfileInfo> existingProfiles,
++            Listener listener) {
++        show(context, target, target.colorIndex, existingProfiles, listener);
++    }
++
++    private static void show(
++            Context context,
++            @Nullable BrowserProfileInfo editing,
++            int initialColorIndex,
++            List<BrowserProfileInfo> existingProfiles,
++            Listener listener) {
++        View content =
++                LayoutInflater.from(context)
++                        .inflate(R.layout.browser_profile_editor_dialog, null, false);
++        TextView previewAvatar = content.findViewById(R.id.profile_preview_avatar);
++        TextView previewName = content.findViewById(R.id.profile_preview_name);
++        TextInputLayout inputLayout = content.findViewById(R.id.profile_name_input_layout);
++        TextInputEditText nameInput = content.findViewById(R.id.profile_name_input);
++        LinearLayout swatchRow = content.findViewById(R.id.profile_color_swatch_row);
++        CheckBox switchNowCheck = content.findViewById(R.id.profile_switch_now_checkbox);
++
++        boolean isEdit = editing != null;
++        if (isEdit) {
++            nameInput.setText(editing.displayName);
++            nameInput.setSelection(editing.displayName.length());
++            switchNowCheck.setVisibility(View.GONE);
++        }
++
++        final int[] selectedColor = {BrowserProfileInfo.normalizeColorIndex(initialColorIndex)};
++        final View[] swatchViews = new View[BrowserProfileInfo.getPaletteSize()];
++        float density = context.getResources().getDisplayMetrics().density;
++        int swatchPx = Math.round(32 * density);
++        int marginPx = Math.round(4 * density);
++
++        Runnable updatePreview =
++                () -> {
++                    String raw = nameInput.getText() != null ? nameInput.getText().toString() : "";
++                    String trimmed = raw.trim();
++                    String display =
++                            trimmed.isEmpty()
++                                    ? context.getString(R.string.browser_profile_preview_placeholder)
++                                    : trimmed;
++                    previewName.setText(display);
++                    previewAvatar.setText(BrowserProfileInfo.getInitial(display));
++                    GradientDrawable circle = new GradientDrawable();
++                    circle.setShape(GradientDrawable.OVAL);
++                    circle.setColor(BrowserProfileInfo.getPaletteColor(selectedColor[0]));
++                    previewAvatar.setBackground(circle);
++                };
++
++        Runnable refreshSwatches =
++                () -> {
++                    for (int i = 0; i < swatchViews.length; i++) {
++                        View swatch = swatchViews[i];
++                        if (swatch == null) continue;
++                        boolean active = (i == selectedColor[0]);
++                        GradientDrawable d = new GradientDrawable();
++                        d.setShape(GradientDrawable.OVAL);
++                        d.setColor(BrowserProfileInfo.getPaletteColor(i));
++                        if (active) {
++                            d.setStroke(Math.round(3 * density), Color.WHITE);
++                        }
++                        swatch.setBackground(d);
++                        swatch.setScaleX(active ? 1.15f : 1.0f);
++                        swatch.setScaleY(active ? 1.15f : 1.0f);
++                        swatch.setSelected(active);
++                    }
++                    updatePreview.run();
++                };
++
++        for (int i = 0; i < swatchViews.length; i++) {
++            final int idx = i;
++            View swatch = new View(context);
++            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(swatchPx, swatchPx);
++            lp.setMargins(marginPx, marginPx, marginPx, marginPx);
++            swatch.setLayoutParams(lp);
++            swatch.setClickable(true);
++            swatch.setFocusable(true);
++            swatch.setContentDescription(BrowserProfileInfo.getPaletteColorName(idx));
++            swatch.setOnClickListener(
++                    v -> {
++                        selectedColor[0] = idx;
++                        refreshSwatches.run();
++                    });
++            swatchViews[i] = swatch;
++            swatchRow.addView(swatch);
++        }
++        refreshSwatches.run();
++
++        AlertDialog dialog =
++                new AlertDialog.Builder(context)
++                        .setTitle(
++                                isEdit
++                                        ? R.string.browser_profile_edit_dialog_title
++                                        : R.string.browser_profile_create_dialog_title)
++                        .setView(content)
++                        .setNegativeButton(R.string.cancel, null)
++                        .setPositiveButton(
++                                isEdit
++                                        ? R.string.save
++                                        : R.string.browser_profile_create_confirm,
++                                null)
++                        .create();
++
++        dialog.setOnShowListener(
++                d -> {
++                    Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
++                    Runnable validate =
++                            () -> {
++                                String raw =
++                                        nameInput.getText() != null
++                                                ? nameInput.getText().toString()
++                                                : "";
++                                String trimmed = raw.trim();
++                                updatePreview.run();
++                                if (TextUtils.isEmpty(trimmed)) {
++                                    inputLayout.setError(null);
++                                    positive.setEnabled(false);
++                                    return;
++                                }
++                                if (trimmed.length() > MAX_NAME_LENGTH) {
++                                    inputLayout.setError(
++                                            context.getString(R.string.browser_profile_error_too_long));
++                                    positive.setEnabled(false);
++                                    return;
++                                }
++                                if (isDuplicateName(trimmed, editing, existingProfiles)) {
++                                    inputLayout.setError(
++                                            context.getString(
++                                                    R.string.browser_profile_error_duplicate));
++                                    positive.setEnabled(false);
++                                    return;
++                                }
++                                inputLayout.setError(null);
++                                positive.setEnabled(true);
++                            };
++
++                    nameInput.addTextChangedListener(
++                            new TextWatcher() {
++                                @Override
++                                public void beforeTextChanged(
++                                        CharSequence s, int start, int count, int after) {}
++
++                                @Override
++                                public void onTextChanged(
++                                        CharSequence s, int start, int before, int count) {}
++
++                                @Override
++                                public void afterTextChanged(Editable s) {
++                                    validate.run();
++                                }
++                            });
++                    validate.run();
++
++                    positive.setOnClickListener(
++                            v -> {
++                                String trimmed =
++                                        nameInput.getText() != null
++                                                ? nameInput.getText().toString().trim()
++                                                : "";
++                                if (trimmed.isEmpty()
++                                        || isDuplicateName(trimmed, editing, existingProfiles)) {
++                                    validate.run();
++                                    return;
++                                }
++                                dialog.dismiss();
++                                listener.onConfirmed(
++                                        trimmed,
++                                        selectedColor[0],
++                                        !isEdit && switchNowCheck.isChecked());
++                            });
++                });
++
++        dialog.show();
++    }
++
++    private static boolean isDuplicateName(
++            String candidate,
++            @Nullable BrowserProfileInfo editing,
++            List<BrowserProfileInfo> existingProfiles) {
++        String lower = candidate.toLowerCase(Locale.getDefault());
++        for (BrowserProfileInfo info : existingProfiles) {
++            if (editing != null && info.dirName.equals(editing.dirName)) continue;
++            if (info.displayName.trim().toLowerCase(Locale.getDefault()).equals(lower)) {
++                return true;
++            }
++        }
++        return false;
++    }
++}
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
+new file mode 100644
+index 0000000..3938966
+--- /dev/null
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
+@@ -0,0 +1,295 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import android.content.Context;
++import android.graphics.Color;
++import android.graphics.drawable.ColorDrawable;
++import android.graphics.drawable.GradientDrawable;
++import android.text.TextUtils;
++import android.util.TypedValue;
++import android.view.Gravity;
++import android.view.LayoutInflater;
++import android.view.View;
++import android.view.ViewGroup;
++import android.view.Window;
++import android.view.WindowManager;
++import android.widget.ImageButton;
++import android.widget.ImageView;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import androidx.annotation.ColorInt;
++import androidx.appcompat.app.AlertDialog;
++import androidx.appcompat.app.AppCompatDialog;
++
++import com.google.android.material.button.MaterialButton;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.R;
++import org.chromium.chrome.browser.multiwindow.MultiInstancePersistentStore;
++import org.chromium.chrome.browser.tabpersistence.TabStateDirectory;
++
++import java.util.List;
++
++/**
++ * R8-safe bottom-docked Material 3 sheet for listing, switching, creating, editing, and safely
++ * deleting browser profiles on Android.
++ */
++@NullMarked
++public class BrowserProfileManagerSheet {
++    /** Callbacks to notify the host activity when profile state or selection changes. */
++    public interface Delegate {
++        void onSwitchToProfile(String dirName);
++
++        void onProfilesChanged();
++    }
++
++    private final Context mContext;
++    private final Delegate mDelegate;
++    private final AppCompatDialog mDialog;
++    private final TextView mSubtitleView;
++    private final LinearLayout mListContainer;
++    private final View mEmptyStateCard;
++
++    public BrowserProfileManagerSheet(Context context, Delegate delegate) {
++        mContext = context;
++        mDelegate = delegate;
++        mDialog = new AppCompatDialog(context);
++        mDialog.supportRequestWindowFeature(Window.FEATURE_NO_TITLE);
++        mDialog.setCanceledOnTouchOutside(true);
++
++        View root =
++                LayoutInflater.from(context)
++                        .inflate(R.layout.browser_profile_manager_sheet, null, false);
++        applyRoundedSheetBackground(root);
++
++        mSubtitleView = root.findViewById(R.id.profile_sheet_subtitle);
++        mListContainer = root.findViewById(R.id.profile_list_container);
++        mEmptyStateCard = root.findViewById(R.id.profile_empty_state_card);
++
++        MaterialButton addButton = root.findViewById(R.id.profile_sheet_add_button);
++        MaterialButton emptyCreateButton = root.findViewById(R.id.profile_empty_create_button);
++        View.OnClickListener createClick = v -> openCreateDialog();
++        addButton.setOnClickListener(createClick);
++        emptyCreateButton.setOnClickListener(createClick);
++
++        mDialog.setContentView(root);
++        configureBottomSheetWindow();
++    }
++
++    private void applyRoundedSheetBackground(View root) {
++        float radiusPx = 24f * mContext.getResources().getDisplayMetrics().density;
++        GradientDrawable bg = new GradientDrawable();
++        bg.setShape(GradientDrawable.RECTANGLE);
++        bg.setCornerRadii(new float[] {radiusPx, radiusPx, radiusPx, radiusPx, 0f, 0f, 0f, 0f});
++        bg.setColor(resolveSurfaceColor());
++        root.setBackground(bg);
++    }
++
++    private @ColorInt int resolveSurfaceColor() {
++        TypedValue tv = new TypedValue();
++        if (mContext.getTheme().resolveAttribute(android.R.attr.colorBackground, tv, true)) {
++            if (tv.type >= TypedValue.TYPE_FIRST_COLOR_INT
++                    && tv.type <= TypedValue.TYPE_LAST_COLOR_INT) {
++                return tv.data;
++            }
++            if (tv.resourceId != 0) {
++                return mContext.getColor(tv.resourceId);
++            }
++        }
++        return Color.WHITE;
++    }
++
++    private void configureBottomSheetWindow() {
++        Window window = mDialog.getWindow();
++        if (window == null) return;
++        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
++        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
++        window.setGravity(Gravity.BOTTOM);
++        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
++        window.setDimAmount(0.5f);
++    }
++
++    public void show() {
++        renderProfiles();
++        mDialog.show();
++        configureBottomSheetWindow();
++    }
++
++    public void dismiss() {
++        if (mDialog.isShowing()) {
++            mDialog.dismiss();
++        }
++    }
++
++    private void renderProfiles() {
++        List<BrowserProfileInfo> profiles = ProfileManager.getBrowserProfiles();
++        int count = profiles.size();
++        mSubtitleView.setText(
++                count == 1
++                        ? mContext.getString(R.string.browser_profile_count_single)
++                        : mContext.getString(R.string.browser_profile_count_plural, count));
++
++        mListContainer.removeAllViews();
++        LayoutInflater inflater = LayoutInflater.from(mContext);
++
++        for (BrowserProfileInfo info : profiles) {
++            View row = inflater.inflate(R.layout.browser_profile_list_item, mListContainer, false);
++            bindProfileRow(row, info, profiles);
++            mListContainer.addView(row);
++        }
++
++        mEmptyStateCard.setVisibility(count <= 1 ? View.VISIBLE : View.GONE);
++    }
++
++    private void bindProfileRow(
++            View row, BrowserProfileInfo info, List<BrowserProfileInfo> allProfiles) {
++        TextView avatarView = row.findViewById(R.id.profile_item_avatar);
++        TextView nameView = row.findViewById(R.id.profile_item_name);
++        TextView metaView = row.findViewById(R.id.profile_item_meta);
++        ImageView activeCheck = row.findViewById(R.id.profile_item_active_check);
++        ImageButton editButton = row.findViewById(R.id.profile_item_edit);
++        ImageButton deleteButton = row.findViewById(R.id.profile_item_delete);
++
++        avatarView.setText(info.getInitial());
++        GradientDrawable avatarBg = new GradientDrawable();
++        avatarBg.setShape(GradientDrawable.OVAL);
++        avatarBg.setColor(info.getChipColor());
++        avatarView.setBackground(avatarBg);
++
++        nameView.setText(info.displayName);
++
++        String subtitle = buildSubtitle(info);
++        if (TextUtils.isEmpty(subtitle)) {
++            metaView.setVisibility(View.GONE);
++        } else {
++            metaView.setVisibility(View.VISIBLE);
++            metaView.setText(subtitle);
++        }
++
++        if (info.isActive) {
++            activeCheck.setVisibility(View.VISIBLE);
++            GradientDrawable highlight = new GradientDrawable();
++            highlight.setCornerRadius(14f * mContext.getResources().getDisplayMetrics().density);
++            highlight.setColor(0x18808080);
++            highlight.setStroke(
++                    Math.round(1.5f * mContext.getResources().getDisplayMetrics().density),
++                    info.getChipColor());
++            row.setBackground(highlight);
++        } else {
++            activeCheck.setVisibility(View.GONE);
++        }
++
++        row.setOnClickListener(
++                v -> {
++                    if (info.isActive) {
++                        dismiss();
++                        return;
++                    }
++                    dismiss();
++                    mDelegate.onSwitchToProfile(info.dirName);
++                });
++
++        editButton.setOnClickListener(
++                v ->
++                        BrowserProfileEditorDialog.showEdit(
++                                mContext,
++                                info,
++                                allProfiles,
++                                (newName, newColor, unused) -> {
++                                    boolean ok =
++                                            ProfileManager.updateBrowserProfile(
++                                                    info.dirName, newName, newColor);
++                                    if (!ok) {
++                                        Toast.makeText(
++                                                        mContext,
++                                                        R.string.browser_profile_error_update_failed,
++                                                        Toast.LENGTH_SHORT)
++                                                .show();
++                                        return;
++                                    }
++                                    renderProfiles();
++                                    mDelegate.onProfilesChanged();
++                                }));
++
++        boolean canDelete = !info.isDefault && !info.isActive;
++        deleteButton.setVisibility(canDelete ? View.VISIBLE : View.GONE);
++        if (canDelete) {
++            deleteButton.setOnClickListener(v -> confirmDelete(info));
++        }
++    }
++
++    private String buildSubtitle(BrowserProfileInfo info) {
++        if (info.isActive && info.isDefault) {
++            return mContext.getString(R.string.browser_profile_status_active_default);
++        }
++        if (info.isActive) {
++            return mContext.getString(R.string.browser_profile_status_active);
++        }
++        if (info.isDefault) {
++            return mContext.getString(R.string.browser_profile_status_default);
++        }
++        return mContext.getString(R.string.browser_profile_status_tap_to_switch);
++    }
++
++    private void openCreateDialog() {
++        List<BrowserProfileInfo> existing = ProfileManager.getBrowserProfiles();
++        BrowserProfileEditorDialog.showCreate(
++                mContext,
++                existing,
++                (displayName, colorIndex, switchImmediately) ->
++                        ProfileManager.createBrowserProfile(
++                                displayName,
++                                colorIndex,
++                                switchImmediately,
++                                (@Nullable String createdDir) -> {
++                                    if (TextUtils.isEmpty(createdDir)) {
++                                        Toast.makeText(
++                                                        mContext,
++                                                        R.string.browser_profile_error_create_failed,
++                                                        Toast.LENGTH_SHORT)
++                                                .show();
++                                        return;
++                                    }
++                                    mDelegate.onProfilesChanged();
++                                    if (switchImmediately) {
++                                        dismiss();
++                                        mDelegate.onSwitchToProfile(createdDir);
++                                    } else {
++                                        renderProfiles();
++                                    }
++                                }));
++    }
++
++    private void confirmDelete(BrowserProfileInfo info) {
++        new AlertDialog.Builder(mContext)
++                .setTitle(R.string.browser_profile_delete_confirm_title)
++                .setMessage(
++                        mContext.getString(
++                                R.string.browser_profile_delete_confirm_message, info.displayName))
++                .setNegativeButton(R.string.cancel, null)
++                .setPositiveButton(
++                        R.string.browser_profile_delete_action,
++                        (dialog, which) -> {
++                            boolean deleted = ProfileManager.deleteBrowserProfile(info.dirName);
++                            if (!deleted) {
++                                Toast.makeText(
++                                                mContext,
++                                                R.string.browser_profile_error_delete_failed,
++                                                Toast.LENGTH_SHORT)
++                                        .show();
++                                return;
++                            }
++                            TabStateDirectory.deleteProfileTabStateDirectory(info.dirName);
++                            MultiInstancePersistentStore.deleteProfileStore(info.dirName);
++                            renderProfiles();
++                            mDelegate.onProfilesChanged();
++                        })
++                .show();
++    }
++}

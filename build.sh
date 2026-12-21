@@ -1,7 +1,7 @@
 #!/bin/bash
 source common.sh
 set_keys
-install_deps
+install_deps golang-go
 sudo dpkg --add-architecture i386; sudo apt-get update; sudo apt-get install -y libgcc-s1:i386
 
 fetch_chromium
@@ -9,6 +9,7 @@ sync_chromium
 ./build/install-build-deps.sh --no-prompt
 
 source $SCRIPT_DIR/patch.sh
+ensure_singbox_libbox "$PWD/third_party/singbox"
 cp $SCRIPT_DIR/args.gn out/Default/args.gn
 gn gen out/Default # gn args out/Default; echo 'treat_warnings_as_errors = false' >> out/Default/args.gn
 mkdir -p out/tmp out/release

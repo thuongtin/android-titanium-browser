@@ -1,0 +1,718 @@
+From 9a6bec847b7be0812b23cfd4362c270dcbfb89fa Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 19:56:43 +0700
+Subject: [PATCH 14/15] Add Android per-profile proxy UI dialog, row badges,
+ and bottom bar indicator
+
+---
+ chrome/android/chrome_java_resources.gni      |   2 +
+ chrome/android/chrome_java_sources.gni        |   1 +
+ .../res/drawable/ic_profile_proxy_20dp.xml    |  16 ++
+ .../res/layout/browser_profile_list_item.xml  |  40 ++-
+ .../layout/browser_profile_proxy_dialog.xml   | 168 +++++++++++++
+ .../profiles/BrowserProfileManagerSheet.java  |  56 ++++-
+ .../profiles/BrowserProfileProxyDialog.java   | 238 ++++++++++++++++++
+ .../bottombar/BottomBarProfileController.java |  28 ++-
+ 8 files changed, 526 insertions(+), 23 deletions(-)
+ create mode 100644 chrome/android/java/res/drawable/ic_profile_proxy_20dp.xml
+ create mode 100644 chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
+ create mode 100644 chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
+
+diff --git a/chrome/android/chrome_java_resources.gni b/chrome/android/chrome_java_resources.gni
+index dc76fe2..39ee270 100644
+--- a/chrome/android/chrome_java_resources.gni
++++ b/chrome/android/chrome_java_resources.gni
+@@ -294,6 +294,7 @@ chrome_java_resources = [
+   "java/res/drawable/ic_browser_profiles_24dp.xml",
+   "java/res/drawable/ic_profile_delete_20dp.xml",
+   "java/res/drawable/ic_profile_edit_20dp.xml",
++  "java/res/drawable/ic_profile_proxy_20dp.xml",
+   "java/res/drawable/ic_checkmark_24dp.xml",
+   "java/res/drawable/ic_cloud_off_24dp.xml",
+   "java/res/drawable/ic_cloud_offline_24dp.xml",
+@@ -432,6 +433,7 @@ chrome_java_resources = [
+   "java/res/layout/browser_profile_editor_dialog.xml",
+   "java/res/layout/browser_profile_list_item.xml",
+   "java/res/layout/browser_profile_manager_sheet.xml",
++  "java/res/layout/browser_profile_proxy_dialog.xml",
+   "java/res/layout/account_chooser_dialog_title.xml",
+   "java/res/layout/account_management_account_row.xml",
+   "java/res/layout/account_management_account_row_with_ai_tier_ring.xml",
+diff --git a/chrome/android/chrome_java_sources.gni b/chrome/android/chrome_java_sources.gni
+index a3a3e36..3f2e20a 100644
+--- a/chrome/android/chrome_java_sources.gni
++++ b/chrome/android/chrome_java_sources.gni
+@@ -1091,6 +1091,7 @@ chrome_java_sources = [
+   # LINT.IfChange(MainSettingsBuildRule)
+   "java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java",
+   "java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java",
++  "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java",
+   "java/src/org/chromium/chrome/browser/settings/MainSettings.java",
+ 
+   # LINT.ThenChange(//components/browser_ui/settings/android/java/src/org/chromium/components/browser_ui/settings/search/SettingsIndexData.java:MainSettingsClassName)
+diff --git a/chrome/android/java/res/drawable/ic_profile_proxy_20dp.xml b/chrome/android/java/res/drawable/ic_profile_proxy_20dp.xml
+new file mode 100644
+index 0000000..03473c5
+--- /dev/null
++++ b/chrome/android/java/res/drawable/ic_profile_proxy_20dp.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM11,19.93c-3.95,-0.49 -7,-3.85 -7,-7.93 0,-0.62 0.08,-1.21 0.21,-1.79L9,15v1c0,1.1 0.9,2 2,2v1.93zM17.9,17.39c-0.26,-0.81 -1,-1.39 -1.9,-1.39h-1v-3c0,-0.55 -0.45,-1 -1,-1H8v-2h2c0.55,0 1,-0.45 1,-1V7h2c1.1,0 2,-0.9 2,-2v-0.41c2.93,1.19 5,4.06 5,7.41 0,2.08 -0.8,3.97 -2.1,5.39z" />
++</vector>
+diff --git a/chrome/android/java/res/layout/browser_profile_list_item.xml b/chrome/android/java/res/layout/browser_profile_list_item.xml
+index 9f01923..21c3884 100644
+--- a/chrome/android/java/res/layout/browser_profile_list_item.xml
++++ b/chrome/android/java/res/layout/browser_profile_list_item.xml
+@@ -36,14 +36,34 @@ found in the LICENSE file.
+         android:layout_weight="1"
+         android:orientation="vertical">
+ 
+-        <TextView
+-            android:id="@+id/profile_item_name"
++        <LinearLayout
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:ellipsize="end"
+-            android:maxLines="1"
+-            android:textSize="15sp"
+-            android:textStyle="bold" />
++            android:gravity="center_vertical"
++            android:orientation="horizontal">
++
++            <TextView
++                android:id="@+id/profile_item_name"
++                android:layout_width="0dp"
++                android:layout_height="wrap_content"
++                android:layout_weight="1"
++                android:ellipsize="end"
++                android:maxLines="1"
++                android:textSize="15sp"
++                android:textStyle="bold" />
++
++            <TextView
++                android:id="@+id/profile_item_proxy_badge"
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:layout_marginStart="6dp"
++                android:paddingHorizontal="6dp"
++                android:paddingVertical="2dp"
++                android:textColor="@android:color/white"
++                android:textSize="10sp"
++                android:textStyle="bold"
++                android:visibility="gone" />
++        </LinearLayout>
+ 
+         <TextView
+             android:id="@+id/profile_item_meta"
+@@ -65,6 +85,14 @@ found in the LICENSE file.
+         android:src="@drawable/ic_checkmark_24dp"
+         android:visibility="gone" />
+ 
++    <ImageButton
++        android:id="@+id/profile_item_proxy"
++        android:layout_width="40dp"
++        android:layout_height="40dp"
++        android:background="?attr/selectableItemBackgroundBorderless"
++        android:contentDescription="@string/browser_profile_proxy_action"
++        android:src="@drawable/ic_profile_proxy_20dp" />
++
+     <ImageButton
+         android:id="@+id/profile_item_edit"
+         android:layout_width="40dp"
+diff --git a/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml b/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
+new file mode 100644
+index 0000000..b35f857
+--- /dev/null
++++ b/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
+@@ -0,0 +1,168 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content">
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:orientation="vertical"
++        android:paddingHorizontal="22dp"
++        android:paddingTop="12dp"
++        android:paddingBottom="8dp">
++
++        <TextView
++            android:id="@+id/profile_proxy_subtitle"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginBottom="10dp"
++            android:textColor="?android:attr/textColorSecondary"
++            android:textSize="13sp" />
++
++        <RadioGroup
++            android:id="@+id/profile_proxy_mode_group"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="horizontal">
++
++            <RadioButton
++                android:id="@+id/profile_proxy_mode_direct"
++                android:layout_width="0dp"
++                android:layout_height="wrap_content"
++                android:layout_weight="1"
++                android:text="@string/browser_profile_proxy_mode_direct" />
++
++            <RadioButton
++                android:id="@+id/profile_proxy_mode_socks5"
++                android:layout_width="0dp"
++                android:layout_height="wrap_content"
++                android:layout_weight="1"
++                android:text="@string/browser_profile_proxy_mode_socks5" />
++
++            <RadioButton
++                android:id="@+id/profile_proxy_mode_http"
++                android:layout_width="0dp"
++                android:layout_height="wrap_content"
++                android:layout_weight="1"
++                android:text="@string/browser_profile_proxy_mode_http" />
++        </RadioGroup>
++
++        <LinearLayout
++            android:id="@+id/profile_proxy_fields_container"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="10dp"
++            android:orientation="vertical">
++
++            <com.google.android.material.textfield.TextInputLayout
++                android:id="@+id/profile_proxy_host_layout"
++                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:hint="@string/browser_profile_proxy_host_hint"
++                app:errorEnabled="true">
++
++                <com.google.android.material.textfield.TextInputEditText
++                    android:id="@+id/profile_proxy_host_input"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:imeOptions="actionNext"
++                    android:inputType="textNoSuggestions|textUri"
++                    android:maxLines="1" />
++            </com.google.android.material.textfield.TextInputLayout>
++
++            <com.google.android.material.textfield.TextInputLayout
++                android:id="@+id/profile_proxy_port_layout"
++                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:hint="@string/browser_profile_proxy_port_hint"
++                app:errorEnabled="true">
++
++                <com.google.android.material.textfield.TextInputEditText
++                    android:id="@+id/profile_proxy_port_input"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:imeOptions="actionNext"
++                    android:inputType="number"
++                    android:maxLength="5"
++                    android:maxLines="1" />
++            </com.google.android.material.textfield.TextInputLayout>
++
++            <com.google.android.material.textfield.TextInputLayout
++                android:id="@+id/profile_proxy_user_layout"
++                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:hint="@string/browser_profile_proxy_username_hint">
++
++                <com.google.android.material.textfield.TextInputEditText
++                    android:id="@+id/profile_proxy_user_input"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:imeOptions="actionNext"
++                    android:inputType="textNoSuggestions"
++                    android:maxLines="1" />
++            </com.google.android.material.textfield.TextInputLayout>
++
++            <com.google.android.material.textfield.TextInputLayout
++                android:id="@+id/profile_proxy_pass_layout"
++                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:layout_marginTop="10dp"
++                android:hint="@string/browser_profile_proxy_password_hint"
++                app:endIconMode="password_toggle">
++
++                <com.google.android.material.textfield.TextInputEditText
++                    android:id="@+id/profile_proxy_pass_input"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:imeOptions="actionDone"
++                    android:inputType="textPassword"
++                    android:maxLines="1" />
++            </com.google.android.material.textfield.TextInputLayout>
++
++            <LinearLayout
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:layout_marginTop="12dp"
++                android:gravity="center_vertical"
++                android:orientation="horizontal">
++
++                <com.google.android.material.button.MaterialButton
++                    android:id="@+id/profile_proxy_test_button"
++                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
++                    android:layout_width="wrap_content"
++                    android:layout_height="wrap_content"
++                    android:text="@string/browser_profile_proxy_test_button"
++                    android:textAllCaps="false" />
++
++                <TextView
++                    android:id="@+id/profile_proxy_test_status"
++                    android:layout_width="0dp"
++                    android:layout_height="wrap_content"
++                    android:layout_marginStart="12dp"
++                    android:layout_weight="1"
++                    android:ellipsize="end"
++                    android:maxLines="2"
++                    android:textColor="?android:attr/textColorSecondary"
++                    android:textSize="12sp" />
++            </LinearLayout>
++
++            <TextView
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:layout_marginTop="8dp"
++                android:text="@string/browser_profile_proxy_leak_guard_note"
++                android:textColor="?android:attr/textColorSecondary"
++                android:textSize="12sp" />
++        </LinearLayout>
++    </LinearLayout>
++</ScrollView>
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
+index 3938966..014cf55 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
+@@ -151,8 +151,10 @@ public class BrowserProfileManagerSheet {
+             View row, BrowserProfileInfo info, List<BrowserProfileInfo> allProfiles) {
+         TextView avatarView = row.findViewById(R.id.profile_item_avatar);
+         TextView nameView = row.findViewById(R.id.profile_item_name);
++        TextView proxyBadge = row.findViewById(R.id.profile_item_proxy_badge);
+         TextView metaView = row.findViewById(R.id.profile_item_meta);
+         ImageView activeCheck = row.findViewById(R.id.profile_item_active_check);
++        ImageButton proxyButton = row.findViewById(R.id.profile_item_proxy);
+         ImageButton editButton = row.findViewById(R.id.profile_item_edit);
+         ImageButton deleteButton = row.findViewById(R.id.profile_item_delete);
+ 
+@@ -164,7 +166,20 @@ public class BrowserProfileManagerSheet {
+ 
+         nameView.setText(info.displayName);
+ 
+-        String subtitle = buildSubtitle(info);
++        BrowserProfileProxyConfig proxyConfig =
++                ProfileManager.getBrowserProfileProxy(info.dirName);
++        if (proxyConfig.isEnabled()) {
++            proxyBadge.setVisibility(View.VISIBLE);
++            proxyBadge.setText(proxyConfig.getTypeLabel());
++            GradientDrawable badgeBg = new GradientDrawable();
++            badgeBg.setCornerRadius(10f * mContext.getResources().getDisplayMetrics().density);
++            badgeBg.setColor(Color.parseColor("#0D9488"));
++            proxyBadge.setBackground(badgeBg);
++        } else {
++            proxyBadge.setVisibility(View.GONE);
++        }
++
++        String subtitle = buildSubtitle(info, proxyConfig);
+         if (TextUtils.isEmpty(subtitle)) {
+             metaView.setVisibility(View.GONE);
+         } else {
+@@ -195,6 +210,25 @@ public class BrowserProfileManagerSheet {
+                     mDelegate.onSwitchToProfile(info.dirName);
+                 });
+ 
++        proxyButton.setOnClickListener(
++                v ->
++                        BrowserProfileProxyDialog.show(
++                                mContext,
++                                info,
++                                savedConfig -> {
++                                    ProfileManager.setBrowserProfileProxy(
++                                            info.dirName, savedConfig);
++                                    renderProfiles();
++                                    mDelegate.onProfilesChanged();
++                                    Toast.makeText(
++                                                    mContext,
++                                                    savedConfig.isEnabled()
++                                                            ? R.string.browser_profile_proxy_saved
++                                                            : R.string.browser_profile_proxy_cleared,
++                                                    Toast.LENGTH_SHORT)
++                                            .show();
++                                }));
++
+         editButton.setOnClickListener(
+                 v ->
+                         BrowserProfileEditorDialog.showEdit(
+@@ -224,17 +258,21 @@ public class BrowserProfileManagerSheet {
+         }
+     }
+ 
+-    private String buildSubtitle(BrowserProfileInfo info) {
++    private String buildSubtitle(BrowserProfileInfo info, BrowserProfileProxyConfig proxyConfig) {
++        String base;
+         if (info.isActive && info.isDefault) {
+-            return mContext.getString(R.string.browser_profile_status_active_default);
+-        }
+-        if (info.isActive) {
+-            return mContext.getString(R.string.browser_profile_status_active);
++            base = mContext.getString(R.string.browser_profile_status_active_default);
++        } else if (info.isActive) {
++            base = mContext.getString(R.string.browser_profile_status_active);
++        } else if (info.isDefault) {
++            base = mContext.getString(R.string.browser_profile_status_default);
++        } else {
++            base = mContext.getString(R.string.browser_profile_status_tap_to_switch);
+         }
+-        if (info.isDefault) {
+-            return mContext.getString(R.string.browser_profile_status_default);
++        if (proxyConfig.isEnabled()) {
++            return base + " · " + proxyConfig.toBadgeLabel();
+         }
+-        return mContext.getString(R.string.browser_profile_status_tap_to_switch);
++        return base;
+     }
+ 
+     private void openCreateDialog() {
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
+new file mode 100644
+index 0000000..7cda460
+--- /dev/null
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
+@@ -0,0 +1,238 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import android.content.Context;
++import android.graphics.Color;
++import android.text.Editable;
++import android.text.TextWatcher;
++import android.view.LayoutInflater;
++import android.view.View;
++import android.widget.Button;
++import android.widget.RadioGroup;
++import android.widget.TextView;
++
++import androidx.appcompat.app.AlertDialog;
++
++import com.google.android.material.button.MaterialButton;
++import com.google.android.material.textfield.TextInputEditText;
++import com.google.android.material.textfield.TextInputLayout;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.chrome.R;
++
++/** Material 3 dialog for configuring Direct / SOCKS5 / HTTP proxy per browser profile. */
++@NullMarked
++public final class BrowserProfileProxyDialog {
++    private static final int TEST_TIMEOUT_MS = 5_000;
++
++    /** Callback invoked when the user saves a valid per-profile proxy configuration. */
++    public interface Listener {
++        void onSaved(BrowserProfileProxyConfig config);
++    }
++
++    private BrowserProfileProxyDialog() {}
++
++    public static void show(Context context, BrowserProfileInfo profile, Listener listener) {
++        BrowserProfileProxyConfig current = ProfileManager.getBrowserProfileProxy(profile.dirName);
++
++        View content =
++                LayoutInflater.from(context)
++                        .inflate(R.layout.browser_profile_proxy_dialog, null, false);
++        TextView subtitleView = content.findViewById(R.id.profile_proxy_subtitle);
++        RadioGroup modeGroup = content.findViewById(R.id.profile_proxy_mode_group);
++        View fieldsContainer = content.findViewById(R.id.profile_proxy_fields_container);
++        TextInputLayout hostLayout = content.findViewById(R.id.profile_proxy_host_layout);
++        TextInputEditText hostInput = content.findViewById(R.id.profile_proxy_host_input);
++        TextInputLayout portLayout = content.findViewById(R.id.profile_proxy_port_layout);
++        TextInputEditText portInput = content.findViewById(R.id.profile_proxy_port_input);
++        TextInputEditText userInput = content.findViewById(R.id.profile_proxy_user_input);
++        TextInputEditText passInput = content.findViewById(R.id.profile_proxy_pass_input);
++        MaterialButton testButton = content.findViewById(R.id.profile_proxy_test_button);
++        TextView testStatus = content.findViewById(R.id.profile_proxy_test_status);
++
++        subtitleView.setText(
++                context.getString(R.string.browser_profile_proxy_dialog_subtitle, profile.displayName));
++
++        if (current.type == BrowserProfileProxyConfig.TYPE_SOCKS5) {
++            modeGroup.check(R.id.profile_proxy_mode_socks5);
++        } else if (current.type == BrowserProfileProxyConfig.TYPE_HTTP) {
++            modeGroup.check(R.id.profile_proxy_mode_http);
++        } else {
++            modeGroup.check(R.id.profile_proxy_mode_direct);
++        }
++
++        if (current.isEnabled()) {
++            hostInput.setText(current.host);
++            portInput.setText(String.valueOf(current.port));
++            userInput.setText(current.username);
++            passInput.setText(current.password);
++        }
++
++        AlertDialog dialog =
++                new AlertDialog.Builder(context)
++                        .setTitle(R.string.browser_profile_proxy_dialog_title)
++                        .setView(content)
++                        .setNegativeButton(R.string.cancel, null)
++                        .setPositiveButton(R.string.save, null)
++                        .create();
++
++        dialog.setOnShowListener(
++                d -> {
++                    Button saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
++
++                    Runnable validate =
++                            () -> {
++                                int mode = getSelectedType(modeGroup);
++                                boolean showFields = mode != BrowserProfileProxyConfig.TYPE_DIRECT;
++                                fieldsContainer.setVisibility(
++                                        showFields ? View.VISIBLE : View.GONE);
++                                if (!showFields) {
++                                    hostLayout.setError(null);
++                                    portLayout.setError(null);
++                                    saveButton.setEnabled(true);
++                                    testButton.setEnabled(false);
++                                    return;
++                                }
++
++                                String host = readText(hostInput);
++                                String portRaw = readText(portInput);
++                                boolean hostOk = BrowserProfileProxyConfig.isValidHost(host);
++                                int parsedPort = BrowserProfileProxyConfig.parsePort(portRaw);
++                                boolean portOk = parsedPort > 0;
++
++                                hostLayout.setError(
++                                        host.trim().isEmpty() || hostOk
++                                                ? null
++                                                : context.getString(
++                                                        R.string.browser_profile_proxy_error_host));
++                                portLayout.setError(
++                                        portRaw.trim().isEmpty() || portOk
++                                                ? null
++                                                : context.getString(
++                                                        R.string.browser_profile_proxy_error_port));
++
++                                boolean valid = hostOk && portOk;
++                                saveButton.setEnabled(valid);
++                                testButton.setEnabled(valid);
++                            };
++
++                    TextWatcher watcher =
++                            new TextWatcher() {
++                                @Override
++                                public void beforeTextChanged(
++                                        CharSequence s, int start, int count, int after) {}
++
++                                @Override
++                                public void onTextChanged(
++                                        CharSequence s, int start, int before, int count) {}
++
++                                @Override
++                                public void afterTextChanged(Editable s) {
++                                    testStatus.setText("");
++                                    validate.run();
++                                }
++                            };
++
++                    hostInput.addTextChangedListener(watcher);
++                    portInput.addTextChangedListener(watcher);
++                    userInput.addTextChangedListener(watcher);
++                    passInput.addTextChangedListener(watcher);
++                    modeGroup.setOnCheckedChangeListener(
++                            (group, checkedId) -> {
++                                testStatus.setText("");
++                                validate.run();
++                            });
++
++                    testButton.setOnClickListener(
++                            v -> {
++                                BrowserProfileProxyConfig candidate =
++                                        buildCandidate(
++                                                modeGroup, hostInput, portInput, userInput, passInput);
++                                if (!candidate.isEnabled()) {
++                                    validate.run();
++                                    return;
++                                }
++                                testButton.setEnabled(false);
++                                testStatus.setTextColor(Color.GRAY);
++                                testStatus.setText(R.string.browser_profile_proxy_test_running);
++                                Thread worker =
++                                        new Thread(
++                                                () -> {
++                                                    LocalSocks5AuthBridge.TestResult res =
++                                                            LocalSocks5AuthBridge.testConnection(
++                                                                    candidate, TEST_TIMEOUT_MS);
++                                                    content.post(
++                                                            () -> {
++                                                                if (!dialog.isShowing()) return;
++                                                                testButton.setEnabled(true);
++                                                                if (res.ok) {
++                                                                    testStatus.setTextColor(
++                                                                            Color.parseColor("#16A34A"));
++                                                                    testStatus.setText(
++                                                                            context.getString(
++                                                                                    R.string.browser_profile_proxy_test_ok,
++                                                                                    res.latencyMs));
++                                                                } else {
++                                                                    testStatus.setTextColor(
++                                                                            Color.parseColor("#E11D48"));
++                                                                    testStatus.setText(
++                                                                            context.getString(
++                                                                                    R.string.browser_profile_proxy_test_failed,
++                                                                                    res.errorDetail));
++                                                                }
++                                                            });
++                                                },
++                                                "TitaniumProxyTest");
++                                worker.setDaemon(true);
++                                worker.start();
++                            });
++
++                    saveButton.setOnClickListener(
++                            v -> {
++                                BrowserProfileProxyConfig candidate =
++                                        buildCandidate(
++                                                modeGroup, hostInput, portInput, userInput, passInput);
++                                if (!candidate.isValid()) {
++                                    validate.run();
++                                    return;
++                                }
++                                dialog.dismiss();
++                                listener.onSaved(candidate);
++                            });
++
++                    validate.run();
++                });
++
++        dialog.show();
++    }
++
++    private static int getSelectedType(RadioGroup modeGroup) {
++        int id = modeGroup.getCheckedRadioButtonId();
++        if (id == R.id.profile_proxy_mode_socks5) return BrowserProfileProxyConfig.TYPE_SOCKS5;
++        if (id == R.id.profile_proxy_mode_http) return BrowserProfileProxyConfig.TYPE_HTTP;
++        return BrowserProfileProxyConfig.TYPE_DIRECT;
++    }
++
++    private static String readText(TextInputEditText editText) {
++        Editable text = editText.getText();
++        return text != null ? text.toString() : "";
++    }
++
++    private static BrowserProfileProxyConfig buildCandidate(
++            RadioGroup modeGroup,
++            TextInputEditText hostInput,
++            TextInputEditText portInput,
++            TextInputEditText userInput,
++            TextInputEditText passInput) {
++        int mode = getSelectedType(modeGroup);
++        if (mode == BrowserProfileProxyConfig.TYPE_DIRECT) {
++            return BrowserProfileProxyConfig.direct();
++        }
++        int port = BrowserProfileProxyConfig.parsePort(readText(portInput));
++        return new BrowserProfileProxyConfig(
++                mode, readText(hostInput), port, readText(userInput), readText(passInput));
++    }
++}
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
+index 3a0a1a5..98d27cd 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
+@@ -20,6 +20,7 @@ import org.chromium.base.supplier.NullableObservableSupplier;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.browser.profiles.BrowserProfileInfo;
++import org.chromium.chrome.browser.profiles.BrowserProfileProxyConfig;
+ import org.chromium.chrome.browser.profiles.Profile;
+ import org.chromium.chrome.browser.profiles.ProfileManager;
+ 
+@@ -89,7 +90,7 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+     public void refresh() {
+         if (!ProfileManager.isInitialized()) {
+             String fallbackName = ProfileManager.getActiveProfileDirectoryName();
+-            bindChip(fallbackName, 0);
++            bindChip(fallbackName, fallbackName, 0);
+             updateArrowState(false);
+             return;
+         }
+@@ -110,25 +111,31 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+ 
+         if (mActiveIndex >= 0) {
+             BrowserProfileInfo active = profiles.get(mActiveIndex);
+-            bindChip(active.displayName, active.colorIndex);
++            BrowserProfileProxyConfig proxy = ProfileManager.getBrowserProfileProxy(active.dirName);
++            String chipLabel =
++                    proxy.isEnabled()
++                            ? active.displayName + " · " + proxy.getTypeLabel()
++                            : active.displayName;
++            bindChip(active.displayName, chipLabel, active.colorIndex);
+             mChipButton.setContentDescription(
+                     mContext.getString(
+-                            R.string.browser_profile_chip_content_description, active.displayName));
++                            R.string.browser_profile_chip_content_description, chipLabel));
+         } else {
+-            bindChip(ProfileManager.getActiveProfileDirectoryName(), 0);
++            String fallback = ProfileManager.getActiveProfileDirectoryName();
++            bindChip(fallback, fallback, 0);
+         }
+ 
+         boolean canCycle = profiles.size() > 1 && mDelegate != null;
+         updateArrowState(canCycle);
+     }
+ 
+-    private void bindChip(String displayName, int colorIndex) {
+-        mAvatarView.setText(BrowserProfileInfo.getInitial(displayName));
++    private void bindChip(String initialSource, String displayLabel, int colorIndex) {
++        mAvatarView.setText(BrowserProfileInfo.getInitial(initialSource));
+         GradientDrawable badge = new GradientDrawable();
+         badge.setShape(GradientDrawable.OVAL);
+         badge.setColor(BrowserProfileInfo.getPaletteColor(colorIndex));
+         mAvatarView.setBackground(badge);
+-        mNameView.setText(displayName);
++        mNameView.setText(displayLabel);
+     }
+ 
+     private void updateArrowState(boolean canCycle) {
+@@ -169,7 +176,12 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+         Menu menu = popup.getMenu();
+         for (int i = 0; i < mProfiles.size(); i++) {
+             BrowserProfileInfo info = mProfiles.get(i);
+-            String label = info.isActive ? "✓  " + info.displayName : info.displayName;
++            BrowserProfileProxyConfig proxy = ProfileManager.getBrowserProfileProxy(info.dirName);
++            String name =
++                    proxy.isEnabled()
++                            ? info.displayName + " (" + proxy.getTypeLabel() + ")"
++                            : info.displayName;
++            String label = info.isActive ? "✓  " + name : name;
+             menu.add(0, i, i, label);
+         }
+         menu.add(

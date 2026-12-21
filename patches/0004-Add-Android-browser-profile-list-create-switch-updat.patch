@@ -1,0 +1,759 @@
+From d3f52a0caea18154b8d9a558a5c106c000033779 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 14:47:30 +0700
+Subject: [PATCH 04/10] Add Android browser profile list, create, switch, update, and
+ delete JNI
+
+---
+ chrome/browser/chrome_browser_main.cc         |  21 ++
+ chrome/browser/profiles/BUILD.gn              |   1 +
+ chrome/browser/profiles/android/BUILD.gn      |   2 +
+ .../browser/profiles/BrowserProfileInfo.java  |  91 ++++++
+ .../browser/profiles/ProfileManager.java      | 196 ++++++++++++
+ chrome/browser/profiles/profile_manager.cc    |   2 -
+ .../profiles/profile_manager_android.cc       | 290 ++++++++++++++++++
+ 7 files changed, 601 insertions(+), 2 deletions(-)
+ create mode 100644 chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java
+
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+index 41b28743df..591114ed2c 100644
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -64,6 +64,8 @@
+ #if BUILDFLAG(ENABLE_DOWNGRADE_PROCESSING)
+ #include "chrome/browser/downgrade/downgrade_manager_delegate_impl.h"  // nogncheck
+ #endif
++#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
++#include "chrome/common/chrome_constants.h"
+ #include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/profiles/profile_manager_observer.h"
+ #include "chrome/browser/profiles/profiles_state.h"
+@@ -1584,6 +1586,25 @@ void ChromeBrowserMainParts::PreProfileInit() {
+   publisher_host_factory_resetter_ =
+       apps::AppServiceProxyFactory::GetInstance()->SetPublisherHostFactory(
+           std::make_unique<apps::PublisherHostFactoryImpl>());
++#else
++  // Clean up any profile directories marked for deletion before an unexpected exit.
++  if (PrefService* local_state = g_browser_process->local_state()) {
++    const base::ListValue& deleted_profiles =
++        local_state->GetList(prefs::kProfilesDeleted);
++    if (!deleted_profiles.empty()) {
++      base::FilePath user_data_dir =
++          g_browser_process->profile_manager()->user_data_dir();
++      for (const base::Value& entry : deleted_profiles) {
++        if (const std::string* base_name = entry.GetIfString();
++            base_name && !base_name->empty() &&
++            *base_name != chrome::kInitialProfile) {
++          NukeProfileFromDisk(user_data_dir.AppendASCII(*base_name),
++                              base::OnceClosure());
++        }
++      }
++      local_state->ClearPref(prefs::kProfilesDeleted);
++    }
++  }
+ #endif
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+diff --git a/chrome/browser/profiles/BUILD.gn b/chrome/browser/profiles/BUILD.gn
+index b4ba2767a9..3446247eed 100644
+--- a/chrome/browser/profiles/BUILD.gn
++++ b/chrome/browser/profiles/BUILD.gn
+@@ -174,6 +174,7 @@ source_set("misc") {
+       "//chrome/browser/android:profile_token",
+       "//chrome/browser/flags:flags_android",
+       "//chrome/browser/profiles/android:jni_headers",
++      "//chrome/browser/thumbnail/cc",
+       "//chrome/common:constants",
+       "//content/public/browser",
+     ]
+diff --git a/chrome/browser/profiles/android/BUILD.gn b/chrome/browser/profiles/android/BUILD.gn
+index 4436b867da..7155b7d344 100644
+--- a/chrome/browser/profiles/android/BUILD.gn
++++ b/chrome/browser/profiles/android/BUILD.gn
+@@ -21,6 +21,7 @@ android_library("java") {
+ 
+   srcjar_deps = [ ":jni_headers" ]
+   sources = [
++    "java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java",
+     "java/src/org/chromium/chrome/browser/profiles/OtrProfileId.java",
+     "java/src/org/chromium/chrome/browser/profiles/Profile.java",
+     "java/src/org/chromium/chrome/browser/profiles/ProfileIntentUtils.java",
+@@ -36,6 +37,7 @@ android_library("java") {
+ 
+ generate_jni("jni_headers") {
+   sources = [
++    "java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java",
+     "java/src/org/chromium/chrome/browser/profiles/OtrProfileId.java",
+     "java/src/org/chromium/chrome/browser/profiles/Profile.java",
+     "java/src/org/chromium/chrome/browser/profiles/ProfileKey.java",
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java
+new file mode 100644
+index 0000000000..16ea588e2b
+--- /dev/null
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java
+@@ -0,0 +1,91 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import android.graphics.Color;
++import android.text.TextUtils;
++
++import androidx.annotation.ColorInt;
++
++import org.jni_zero.CalledByNative;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++
++import java.util.Locale;
++
++/** Immutable metadata describing a regular browser profile on Android. */
++@NullMarked
++public final class BrowserProfileInfo {
++    /** Curated 8-color Material 3 accent palette with strong contrast for white initials. */
++    private static final @ColorInt int[] PALETTE_COLORS = {
++        Color.parseColor("#2563EB"), // Cobalt
++        Color.parseColor("#0D9488"), // Teal
++        Color.parseColor("#E11D48"), // Rose
++        Color.parseColor("#D97706"), // Amber
++        Color.parseColor("#7C3AED"), // Plum
++        Color.parseColor("#16A34A"), // Sage
++        Color.parseColor("#EA580C"), // Coral
++        Color.parseColor("#4F46E5"), // Indigo
++    };
++
++    private static final String[] PALETTE_NAMES = {
++        "Cobalt", "Teal", "Rose", "Amber", "Plum", "Sage", "Coral", "Indigo",
++    };
++
++    public final String dirName;
++    public final String displayName;
++    public final int colorIndex;
++    public final boolean isDefault;
++    public final boolean isActive;
++
++    @CalledByNative
++    public BrowserProfileInfo(
++            String dirName,
++            String displayName,
++            int colorIndex,
++            boolean isDefault,
++            boolean isActive) {
++        this.dirName = dirName;
++        this.displayName = displayName;
++        this.colorIndex = normalizeColorIndex(colorIndex);
++        this.isDefault = isDefault;
++        this.isActive = isActive;
++    }
++
++    public static int getPaletteSize() {
++        return PALETTE_COLORS.length;
++    }
++
++    public static int normalizeColorIndex(int index) {
++        int n = PALETTE_COLORS.length;
++        return ((index % n) + n) % n;
++    }
++
++    public static @ColorInt int getPaletteColor(int index) {
++        return PALETTE_COLORS[normalizeColorIndex(index)];
++    }
++
++    public static String getPaletteColorName(int index) {
++        return PALETTE_NAMES[normalizeColorIndex(index)];
++    }
++
++    public @ColorInt int getChipColor() {
++        return getPaletteColor(colorIndex);
++    }
++
++    /** Returns an uppercase first codepoint monogram for the profile avatar chip. */
++    public static String getInitial(@Nullable String name) {
++        if (TextUtils.isEmpty(name)) return "P";
++        String trimmed = name.trim();
++        if (trimmed.isEmpty()) return "P";
++        int cp = trimmed.codePointAt(0);
++        return new String(Character.toChars(cp)).toUpperCase(Locale.getDefault());
++    }
++
++    public String getInitial() {
++        return getInitial(displayName);
++    }
++}
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+index f9fc8cc7b3..35396cdb5d 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+@@ -4,23 +4,36 @@
+ 
+ package org.chromium.chrome.browser.profiles;
+ 
++import android.content.Context;
++import android.content.SharedPreferences;
++import android.text.TextUtils;
++
+ import androidx.annotation.VisibleForTesting;
+ 
+ import org.jni_zero.CalledByNative;
+ import org.jni_zero.JniType;
+ import org.jni_zero.NativeMethods;
+ 
++import org.chromium.base.Callback;
++import org.chromium.base.ContextUtils;
+ import org.chromium.base.ObserverList;
+ import org.chromium.base.ResettersForTesting;
+ import org.chromium.base.ThreadUtils;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ 
++import java.util.ArrayList;
++import java.util.Collections;
+ import java.util.List;
+ 
+ /** Java interface to the C++ ProfileManager. */
+ @NullMarked
+ public class ProfileManager {
++    private static final String PROFILE_PREFS_NAME = "titanium_browser_profiles";
++    private static final String KEY_ACTIVE_PROFILE_DIR = "active_profile_dir";
++    private static final String KEY_PROFILE_COLOR_PREFIX = "profile_color_";
++    public static final String DEFAULT_PROFILE_DIR = "Default";
++
+     private static @Nullable Profile sLastUsedProfileForTesting;
+ 
+     private static @Nullable ObserverList<Observer> sObservers;
+@@ -114,6 +127,169 @@ public class ProfileManager {
+         ProfileManagerJni.get().onProfileActivated(profile);
+     }
+ 
++    private static SharedPreferences getProfilePrefs() {
++        return ContextUtils.getApplicationContext()
++                .getSharedPreferences(PROFILE_PREFS_NAME, Context.MODE_PRIVATE);
++    }
++
++    private static int getPersistedProfileColorIndex(String dirName, int fallbackColorIndex) {
++        if (TextUtils.isEmpty(dirName)) {
++            return BrowserProfileInfo.normalizeColorIndex(fallbackColorIndex);
++        }
++        int stored = getProfilePrefs().getInt(KEY_PROFILE_COLOR_PREFIX + dirName, -1);
++        return stored >= 0
++                ? BrowserProfileInfo.normalizeColorIndex(stored)
++                : BrowserProfileInfo.normalizeColorIndex(fallbackColorIndex);
++    }
++
++    private static void setPersistedProfileColorIndex(@Nullable String dirName, int colorIndex) {
++        if (TextUtils.isEmpty(dirName)) return;
++        getProfilePrefs()
++                .edit()
++                .putInt(
++                        KEY_PROFILE_COLOR_PREFIX + dirName,
++                        BrowserProfileInfo.normalizeColorIndex(colorIndex))
++                .commit();
++    }
++
++    private static void clearPersistedProfileColorIndex(@Nullable String dirName) {
++        if (TextUtils.isEmpty(dirName)) return;
++        getProfilePrefs().edit().remove(KEY_PROFILE_COLOR_PREFIX + dirName).apply();
++    }
++
++    /** Returns the persisted active profile directory name, safe to call pre-native. */
++    public static String getActiveProfileDirectoryName() {
++        String saved = getProfilePrefs().getString(KEY_ACTIVE_PROFILE_DIR, DEFAULT_PROFILE_DIR);
++        return TextUtils.isEmpty(saved) ? DEFAULT_PROFILE_DIR : saved;
++    }
++
++    /** Returns empty string for Default or a sanitized subdir segment for non-default profiles. */
++    public static String getActiveProfileSubdirName() {
++        String dir = getActiveProfileDirectoryName();
++        if (TextUtils.isEmpty(dir) || DEFAULT_PROFILE_DIR.equals(dir)) return "";
++        StringBuilder sb = new StringBuilder();
++        for (int i = 0; i < dir.length(); i++) {
++            char c = dir.charAt(i);
++            if ((c >= 'a' && c <= 'z')
++                    || (c >= 'A' && c <= 'Z')
++                    || (c >= '0' && c <= '9')
++                    || c == '_'
++                    || c == '-') {
++                sb.append(c);
++            } else {
++                sb.append('_');
++            }
++        }
++        return sb.toString();
++    }
++
++    /** Persists active profile directory name synchronously for pre-native readers. */
++    public static void setPersistedActiveProfileDir(@Nullable String dirName) {
++        String normalized =
++                (TextUtils.isEmpty(dirName) || DEFAULT_PROFILE_DIR.equals(dirName))
++                        ? DEFAULT_PROFILE_DIR
++                        : dirName.trim();
++        getProfilePrefs().edit().putString(KEY_ACTIVE_PROFILE_DIR, normalized).commit();
++    }
++
++    /** Lists all regular browser profiles known to native ProfileAttributesStorage. */
++    public static List<BrowserProfileInfo> getBrowserProfiles() {
++        ThreadUtils.assertOnUiThread();
++        if (!sInitialized) return Collections.emptyList();
++        BrowserProfileInfo[] entries = ProfileManagerJni.get().getBrowserProfiles();
++        if (entries == null || entries.length == 0) return Collections.emptyList();
++        List<BrowserProfileInfo> result = new ArrayList<>(entries.length);
++        for (BrowserProfileInfo entry : entries) {
++            if (entry == null) continue;
++            int persistedColor = getPersistedProfileColorIndex(entry.dirName, entry.colorIndex);
++            if (persistedColor != entry.colorIndex) {
++                result.add(
++                        new BrowserProfileInfo(
++                                entry.dirName,
++                                entry.displayName,
++                                persistedColor,
++                                entry.isDefault,
++                                entry.isActive));
++            } else {
++                result.add(entry);
++            }
++        }
++        return result;
++    }
++
++    /** Creates a new regular browser profile asynchronously with display name and color chip. */
++    public static void createBrowserProfile(
++            String displayName,
++            int colorIndex,
++            boolean switchImmediately,
++            Callback<@Nullable String> callback) {
++        ThreadUtils.assertOnUiThread();
++        if (!sInitialized) {
++            callback.onResult(null);
++            return;
++        }
++        final int normalizedColor = BrowserProfileInfo.normalizeColorIndex(colorIndex);
++        ProfileManagerJni.get()
++                .createBrowserProfile(
++                        displayName.trim(),
++                        normalizedColor,
++                        switchImmediately,
++                        (@Nullable String createdDirName) -> {
++                            if (!TextUtils.isEmpty(createdDirName)) {
++                                setPersistedProfileColorIndex(createdDirName, normalizedColor);
++                            }
++                            callback.onResult(createdDirName);
++                        });
++    }
++
++    /** Loads (if needed) and activates an existing browser profile by directory name. */
++    public static void switchToBrowserProfile(String dirName, Callback<Boolean> callback) {
++        ThreadUtils.assertOnUiThread();
++        if (!sInitialized || TextUtils.isEmpty(dirName)) {
++            callback.onResult(false);
++            return;
++        }
++        ProfileManagerJni.get()
++                .switchToBrowserProfile(
++                        dirName,
++                        (Boolean success) -> {
++                            if (Boolean.TRUE.equals(success)) {
++                                setPersistedActiveProfileDir(dirName);
++                            }
++                            callback.onResult(Boolean.TRUE.equals(success));
++                        });
++    }
++
++    /** Updates an existing browser profile's display name and color chip index. */
++    public static boolean updateBrowserProfile(
++            String dirName, String newDisplayName, int newColorIndex) {
++        ThreadUtils.assertOnUiThread();
++        if (!sInitialized || TextUtils.isEmpty(dirName) || TextUtils.isEmpty(newDisplayName)) {
++            return false;
++        }
++        int normalizedColor = BrowserProfileInfo.normalizeColorIndex(newColorIndex);
++        boolean updated =
++                ProfileManagerJni.get()
++                        .updateBrowserProfile(dirName, newDisplayName.trim(), normalizedColor);
++        if (updated) {
++            setPersistedProfileColorIndex(dirName, normalizedColor);
++        }
++        return updated;
++    }
++
++    /** Deletes a non-default, non-active browser profile and removes its data directory. */
++    public static boolean deleteBrowserProfile(String dirName) {
++        ThreadUtils.assertOnUiThread();
++        if (!sInitialized || TextUtils.isEmpty(dirName) || DEFAULT_PROFILE_DIR.equals(dirName)) {
++            return false;
++        }
++        boolean deleted = ProfileManagerJni.get().deleteBrowserProfile(dirName);
++        if (deleted) {
++            clearPersistedProfileColorIndex(dirName);
++        }
++        return deleted;
++    }
++
+     /**
+      * Destroys the Profile. Destruction is delayed until all associated renderers have been killed,
+      * so the profile might not be destroyed upon returning from this call.
+@@ -154,5 +330,25 @@ public class ProfileManager {
+ 
+         @JniType("std::vector<Profile*>")
+         List<Profile> getLoadedProfiles();
++
++        BrowserProfileInfo[] getBrowserProfiles();
++
++        void createBrowserProfile(
++                @JniType("std::string") String displayName,
++                int colorIndex,
++                boolean switchImmediately,
++                @JniType("base::OnceCallback<void(std::string)>")
++                        Callback<@Nullable String> callback);
++
++        void switchToBrowserProfile(
++                @JniType("std::string") String dirName,
++                @JniType("base::OnceCallback<void(bool)>") Callback<Boolean> callback);
++
++        boolean updateBrowserProfile(
++                @JniType("std::string") String dirName,
++                @JniType("std::string") String newDisplayName,
++                int newColorIndex);
++
++        boolean deleteBrowserProfile(@JniType("std::string") String dirName);
+     }
+ }
+diff --git a/chrome/browser/profiles/profile_manager.cc b/chrome/browser/profiles/profile_manager.cc
+index a6213b7120..c1d52aabd3 100644
+--- a/chrome/browser/profiles/profile_manager.cc
++++ b/chrome/browser/profiles/profile_manager.cc
+@@ -2208,13 +2208,11 @@ void ProfileManager::OnProfileDestructionComplete(
+ }
+ 
+ void ProfileManager::SetProfileAsLastUsed(Profile* last_active) {
+-#if !BUILDFLAG(IS_ANDROID)
+   // The profile may incorrectly become "active" during its destruction, caused
+   // by the UI teardown. See https://crbug.com/40686320
+   if (IsProfileDirectoryMarkedForDeletion(last_active->GetPath())) {
+     return;
+   }
+-#endif
+ 
+   // If there is a primary account, mark it as used "just now".
+   signin::IdentityManager* identity_manager =
+diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
+index cafc632feb..6dc42746d7 100644
+--- a/chrome/browser/profiles/profile_manager_android.cc
++++ b/chrome/browser/profiles/profile_manager_android.cc
+@@ -3,16 +3,105 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/profiles/profile_manager_android.h"
++#include "chrome/browser/thumbnail/cc/thumbnail_cache.h"
+ 
++#include <algorithm>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/android/callback_android.h"
++#include "base/android/jni_array.h"
++#include "base/android/jni_string.h"
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
+ #include "chrome/browser/profiles/profile_destroyer.h"
++#include "chrome/common/chrome_constants.h"
++#include "components/prefs/pref_service.h"
++#include "third_party/jni_zero/default_conversions.h"
+ 
+ // Must come after all headers that specialize FromJniType() / ToJniType().
++#include "chrome/browser/profiles/android/jni_headers/BrowserProfileInfo_jni.h"
+ #include "chrome/browser/profiles/android/jni_headers/ProfileManager_jni.h"
+ 
+ using jni_zero::ScopedJavaLocalRef;
+ 
++namespace {
++
++std::u16string NormalizeProfileName(const std::string& raw_name) {
++  std::u16string trimmed;
++  base::TrimWhitespace(base::UTF8ToUTF16(raw_name), base::TRIM_ALL, &trimmed);
++  return trimmed;
++}
++
++bool HasDuplicateProfileName(ProfileAttributesStorage& storage,
++                             const std::u16string& candidate,
++                             const base::FilePath& exclude_path) {
++  std::u16string lower_candidate = base::ToLowerASCII(candidate);
++  for (ProfileAttributesEntry* entry : storage.GetAllProfilesAttributes()) {
++    if (!entry || entry->IsOmitted() || entry->GetPath() == exclude_path) {
++      continue;
++    }
++    std::u16string existing;
++    base::TrimWhitespace(entry->GetName(), base::TRIM_ALL, &existing);
++    if (base::ToLowerASCII(existing) == lower_candidate) {
++      return true;
++    }
++  }
++  return false;
++}
++
++void OnBrowserProfileCreated(
++    int32_t color_index,
++    bool switch_immediately,
++    base::OnceCallback<void(std::string)> callback,
++    Profile* profile) {
++  if (!profile) {
++    std::move(callback).Run(std::string());
++    return;
++  }
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (profile_manager) {
++    ProfileAttributesEntry* entry =
++        profile_manager->GetProfileAttributesStorage()
++            .GetProfileAttributesWithPath(profile->GetPath());
++    if (entry) {
++      entry->SetAvatarIconIndex(static_cast<size_t>(color_index));
++    }
++    // Switching is completed explicitly by Java switchToBrowserProfile()
++    // after the active window saves its tabs for the outgoing profile.
++    (void)switch_immediately;
++  }
++  std::move(callback).Run(profile->GetBaseName().AsUTF8Unsafe());
++}
++
++void OnBrowserProfileLoadedForSwitch(base::OnceCallback<void(bool)> callback,
++                                     Profile* profile) {
++  if (!profile) {
++    std::move(callback).Run(false);
++    return;
++  }
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!profile_manager) {
++    std::move(callback).Run(false);
++    return;
++  }
++  profile_manager->SetProfileAsLastUsed(profile);
++  if (g_browser_process->local_state()) {
++    g_browser_process->local_state()->CommitPendingWrite();
++  }
++  std::move(callback).Run(true);
++}
++
++}  // namespace
++
+ ProfileManagerAndroid::ProfileManagerAndroid(ProfileManager* manager) {
+   profile_manager_observation_.Observe(manager);
+ }
+@@ -63,4 +152,205 @@ static void JNI_ProfileManager_DestroyWhenAppropriate(JNIEnv* env,
+   ProfileDestroyer::DestroyOTRProfileWhenAppropriate(profile);
+ }
+ 
++// static
++static ScopedJavaLocalRef<jobjectArray> JNI_ProfileManager_GetBrowserProfiles(
++    JNIEnv* env) {
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!profile_manager) {
++    return nullptr;
++  }
++
++  base::FilePath active_base = ProfileManager::GetLastUsedProfileBaseName();
++  std::vector<ProfileAttributesEntry*> entries =
++      profile_manager->GetProfileAttributesStorage()
++          .GetAllProfilesAttributesSortedByNameWithCheck();
++
++  std::vector<ProfileAttributesEntry*> visible;
++  for (ProfileAttributesEntry* entry : entries) {
++    if (!entry || entry->IsOmitted() || entry->IsEphemeral() ||
++        IsProfileDirectoryMarkedForDeletion(entry->GetPath())) {
++      continue;
++    }
++    visible.push_back(entry);
++  }
++
++  std::stable_sort(
++      visible.begin(), visible.end(),
++      [](const ProfileAttributesEntry* a, const ProfileAttributesEntry* b) {
++        bool a_default = a->GetPath().BaseName().AsUTF8Unsafe() ==
++                         chrome::kInitialProfile;
++        bool b_default = b->GetPath().BaseName().AsUTF8Unsafe() ==
++                         chrome::kInitialProfile;
++        if (a_default != b_default) {
++          return a_default;
++        }
++        return a->GetPath().BaseName() < b->GetPath().BaseName();
++      });
++
++  ScopedJavaLocalRef<jclass> info_clazz =
++      base::android::GetClass(
++          env, "org/chromium/chrome/browser/profiles/BrowserProfileInfo");
++  ScopedJavaLocalRef<jobjectArray> array =
++      ScopedJavaLocalRef<jobjectArray>::Adopt(
++          env, env->NewObjectArray(static_cast<jsize>(visible.size()),
++                                   info_clazz.obj(), nullptr));
++  for (size_t i = 0; i < visible.size(); ++i) {
++    const ProfileAttributesEntry* entry = visible[i];
++    std::string dir_name = entry->GetPath().BaseName().AsUTF8Unsafe();
++    std::string display_name = base::UTF16ToUTF8(entry->GetName());
++    if (display_name.empty()) {
++      display_name = dir_name;
++    }
++    bool is_default = (dir_name == chrome::kInitialProfile);
++    bool is_active = (entry->GetPath().BaseName() == active_base);
++    int32_t color_index = static_cast<int32_t>(entry->GetAvatarIconIndex());
++    ScopedJavaLocalRef<jobject> info = Java_BrowserProfileInfo_Constructor(
++        env, base::android::ConvertUTF8ToJavaString(env, dir_name),
++        base::android::ConvertUTF8ToJavaString(env, display_name), color_index,
++        is_default, is_active);
++    env->SetObjectArrayElement(array.obj(), static_cast<jsize>(i), info.obj());
++  }
++  return array;
++}
++
++// static
++static void JNI_ProfileManager_CreateBrowserProfile(
++    JNIEnv* env,
++    const std::string& display_name,
++    int32_t color_index,
++    bool switch_immediately,
++    base::OnceCallback<void(std::string)> callback) {
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!profile_manager) {
++    std::move(callback).Run(std::string());
++    return;
++  }
++  std::u16string name = NormalizeProfileName(display_name);
++  if (name.empty() ||
++      HasDuplicateProfileName(profile_manager->GetProfileAttributesStorage(),
++                              name, base::FilePath())) {
++    std::move(callback).Run(std::string());
++    return;
++  }
++  ProfileManager::CreateMultiProfileAsync(
++      name, static_cast<size_t>(std::max(0, color_index)),
++      /*is_hidden=*/false,
++      base::BindOnce(&OnBrowserProfileCreated, std::max(0, color_index),
++                     switch_immediately, std::move(callback)));
++}
++
++// static
++static void JNI_ProfileManager_SwitchToBrowserProfile(
++    JNIEnv* env,
++    const std::string& dir_name,
++    base::OnceCallback<void(bool)> callback) {
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!profile_manager || dir_name.empty() ||
++      dir_name.find('/') != std::string::npos ||
++      dir_name.find('\\') != std::string::npos ||
++      dir_name.find("..") != std::string::npos) {
++    std::move(callback).Run(false);
++    return;
++  }
++  base::FilePath target_path =
++      profile_manager->user_data_dir().AppendASCII(dir_name);
++  if (IsProfileDirectoryMarkedForDeletion(target_path) ||
++      !profile_manager->GetProfileAttributesStorage()
++           .GetProfileAttributesWithPath(target_path)) {
++    std::move(callback).Run(false);
++    return;
++  }
++  profile_manager->CreateProfileAsync(
++      target_path,
++      base::BindOnce(&OnBrowserProfileLoadedForSwitch, std::move(callback)));
++}
++
++// static
++static jboolean JNI_ProfileManager_UpdateBrowserProfile(
++    JNIEnv* env,
++    const std::string& dir_name,
++    const std::string& new_display_name,
++    int32_t new_color_index) {
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!profile_manager || dir_name.empty() ||
++      dir_name.find('/') != std::string::npos ||
++      dir_name.find('\\') != std::string::npos ||
++      dir_name.find("..") != std::string::npos) {
++    return false;
++  }
++  std::u16string name = NormalizeProfileName(new_display_name);
++  if (name.empty()) {
++    return false;
++  }
++  base::FilePath target_path =
++      profile_manager->user_data_dir().AppendASCII(dir_name);
++  ProfileAttributesStorage& storage =
++      profile_manager->GetProfileAttributesStorage();
++  ProfileAttributesEntry* entry =
++      storage.GetProfileAttributesWithPath(target_path);
++  if (!entry || IsProfileDirectoryMarkedForDeletion(target_path)) {
++    return false;
++  }
++  if (HasDuplicateProfileName(storage, name, target_path)) {
++    return false;
++  }
++  entry->SetLocalProfileName(name, /*is_default_name=*/false);
++  entry->SetAvatarIconIndex(static_cast<size_t>(std::max(0, new_color_index)));
++  if (g_browser_process->local_state()) {
++    g_browser_process->local_state()->CommitPendingWrite();
++  }
++  return true;
++}
++
++// static
++static jboolean JNI_ProfileManager_DeleteBrowserProfile(
++    JNIEnv* env,
++    const std::string& dir_name) {
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!profile_manager || dir_name.empty() ||
++      dir_name == chrome::kInitialProfile ||
++      dir_name.find('/') != std::string::npos ||
++      dir_name.find('\\') != std::string::npos ||
++      dir_name.find("..") != std::string::npos) {
++    return false;
++  }
++  base::FilePath target_path =
++      profile_manager->user_data_dir().AppendASCII(dir_name);
++  if (target_path.BaseName() == ProfileManager::GetLastUsedProfileBaseName()) {
++    return false;
++  }
++  ProfileAttributesStorage& storage =
++      profile_manager->GetProfileAttributesStorage();
++  if (!storage.GetProfileAttributesWithPath(target_path)) {
++    return false;
++  }
++  Profile* loaded_profile = profile_manager->GetProfileByPath(target_path);
++  const bool is_loaded =
++      loaded_profile != nullptr ||
++      !profile_manager->GetKeepAlivesByPath(target_path).empty();
++  if (!IsProfileDirectoryMarkedForDeletion(target_path)) {
++    ScheduleProfileDirectoryForDeletion(target_path);
++    MarkProfileDirectoryForDeletion(target_path);
++  }
++  if (loaded_profile) {
++    profile_manager->NotifyOnProfileMarkedForPermanentDeletion(loaded_profile);
++    if (PrefService* profile_prefs = loaded_profile->GetPrefs()) {
++      profile_prefs->OnStoreDeletionFromDisk();
++    }
++  }
++  storage.RemoveProfile(target_path);
++  if (g_browser_process->local_state()) {
++    g_browser_process->local_state()->CommitPendingWrite();
++  }
++  // Never nuke a profile directory while a live or loading Profile* still holds
++  // open SQLite/LevelDB/PrefService handles. Defer disk cleanup to shutdown
++  // (NukeDeletedProfilesFromDisk) or next startup (prefs::kProfilesDeleted in
++  // chrome_browser_main.cc), matching desktop DeleteProfileHelper.
++  thumbnail::ThumbnailCache::DeleteProfileCacheDirectory(dir_name);
++  if (!is_loaded) {
++    NukeProfileFromDisk(target_path, base::OnceClosure());
++  }
++  return true;
++}
++
+ DEFINE_JNI(ProfileManager)
+-- 
+2.53.0
+

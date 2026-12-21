@@ -1,0 +1,69 @@
+From 2a83677b4f1d707438b461dad22b908c4b7cdc33 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 20:28:27 +0700
+Subject: [PATCH 16/19] Package arm64 sing-box libbox JNI and ProGuard keep
+ rules in Chromium APK
+
+---
+ chrome/android/chrome_public_apk_tmpl.gni |  5 +++++
+ chrome/android/proguard/main.flags        |  8 +++++++-
+ third_party/singbox/BUILD.gn              | 16 ++++++++++++++++
+ 3 files changed, 28 insertions(+), 1 deletion(-)
+ create mode 100644 third_party/singbox/BUILD.gn
+
+diff --git a/chrome/android/chrome_public_apk_tmpl.gni b/chrome/android/chrome_public_apk_tmpl.gni
+index a4d5530..b0339c1 100644
+--- a/chrome/android/chrome_public_apk_tmpl.gni
++++ b/chrome/android/chrome_public_apk_tmpl.gni
+@@ -559,6 +559,11 @@ template("chrome_common_apk_or_module_tmpl") {
+       loadable_modules += [ "$root_out_dir/libcrashpad_handler_trampoline.so" ]
+     }
+ 
++    if (current_cpu == "arm64") {
++      deps += [ "//third_party/singbox:libgojni" ]
++      loadable_modules += [ "$root_out_dir/libgojni.so" ]
++    }
++
+     if (build_with_internal_optimization_guide) {
+       if (android_64bit_target_cpu && !_is_64_bit_browser) {
+         asset_deps += [ "//components/optimization_guide/internal:optimization_guide_internal($android_secondary_abi_toolchain)" ]
+diff --git a/chrome/android/proguard/main.flags b/chrome/android/proguard/main.flags
+index 3b26152..f00ede8 100644
+--- a/chrome/android/proguard/main.flags
++++ b/chrome/android/proguard/main.flags
+@@ -39,4 +39,10 @@
+ 
+ # Test APK targets do not include the XR bundle code, but do include XrModule.java,
+ # which references XrModuleProvider via an @IdentifierNameString.
+--dontwarn org.chromium.chrome.browser.xr.scenecore.XrModuleProviderImpl
+\ No newline at end of file
++-dontwarn org.chromium.chrome.browser.xr.scenecore.XrModuleProviderImpl
++
++# Keep gomobile-generated sing-box libbox JNI bindings.
++-keep class go.** { *; }
++-keep class libbox.** { *; }
++-dontwarn go.**
++-dontwarn libbox.**
+\ No newline at end of file
+diff --git a/third_party/singbox/BUILD.gn b/third_party/singbox/BUILD.gn
+new file mode 100644
+index 0000000..9d72851
+--- /dev/null
++++ b/third_party/singbox/BUILD.gn
+@@ -0,0 +1,16 @@
++# Copyright 2026 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//build/config/android/rules.gni")
++
++android_java_prebuilt("libbox_java") {
++  jar_path = "libbox_classes.jar"
++  supports_android = true
++  enable_bytecode_checks = false
++}
++
++copy("libgojni") {
++  sources = [ "jni/arm64-v8a/libgojni.so" ]
++  outputs = [ "$root_out_dir/libgojni.so" ]
++}

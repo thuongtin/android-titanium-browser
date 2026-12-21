@@ -1,0 +1,602 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 14:47:30 +0700
+Subject: [PATCH 05/10] Add Android bottom bar left-corner profile switcher
+ controls
+
+---
+ .../BottomBarContainerCoordinator.java        |  10 +
+ .../browser/toolbar/ToolbarManager.java       |  12 +
+ chrome/browser/ui/android/bottombar/BUILD.gn  |   5 +
+ .../bottom_bar_profile_pill_background.xml    |  18 ++
+ .../drawable/ic_profile_chevron_left_24dp.xml |  15 ++
+ .../ic_profile_chevron_right_24dp.xml         |  15 ++
+ .../java/res/layout/bottom_bar_layout.xml     |  65 ++++++
+ .../bottombar/java/res/values/dimens.xml      |   3 +
+ .../ui/bottombar/BottomBarCoordinator.java    |  14 ++
+ .../bottombar/BottomBarProfileController.java | 217 ++++++++++++++++++
+ .../BottomBarProfileSwitcherDelegate.java     |  17 ++
+ .../browser/ui/bottombar/BottomBarView.java   |  14 ++
+ 12 files changed, 405 insertions(+)
+ create mode 100644 chrome/browser/ui/android/bottombar/java/res/drawable/bottom_bar_profile_pill_background.xml
+ create mode 100644 chrome/browser/ui/android/bottombar/java/res/drawable/ic_profile_chevron_left_24dp.xml
+ create mode 100644 chrome/browser/ui/android/bottombar/java/res/drawable/ic_profile_chevron_right_24dp.xml
+ create mode 100644 chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
+ create mode 100644 chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileSwitcherDelegate.java
+
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/bottombar/BottomBarContainerCoordinator.java b/chrome/android/java/src/org/chromium/chrome/browser/bottombar/BottomBarContainerCoordinator.java
+index 838aa9e..83a4b6e 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/bottombar/BottomBarContainerCoordinator.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/bottombar/BottomBarContainerCoordinator.java
+@@ -38,6 +38,7 @@ import org.chromium.chrome.browser.ui.bottombar.BottomBar;
+ import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils;
+ import org.chromium.chrome.browser.ui.bottombar.BottomBarCoordinator;
+ import org.chromium.chrome.browser.ui.bottombar.BottomBarMediator;
++import org.chromium.chrome.browser.ui.bottombar.BottomBarProfileSwitcherDelegate;
+ import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
+ import org.chromium.components.browser_ui.widget.scrim.ScrimManager;
+ 
+@@ -225,6 +226,15 @@ public class BottomBarContainerCoordinator
+         return mBottomBarCoordinator;
+     }
+ 
++    public void setProfileSwitcherDelegate(
++            @Nullable BottomBarProfileSwitcherDelegate delegate) {
++        mBottomBarCoordinator.setProfileSwitcherDelegate(delegate);
++    }
++
++    public void refreshProfileSwitcher() {
++        mBottomBarCoordinator.refreshProfileSwitcher();
++    }
++
+     /** Attaches the provided bottom bar view to the container. */
+     public void attachBottomBarView(View view) {
+         mBottomBarContainer.addView(view);
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+index 4de5939..62912cc 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+@@ -240,6 +240,7 @@ import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils;
+ import org.chromium.chrome.browser.ui.bottombar.BottomBarEducationDialogCoordinator;
+ import org.chromium.chrome.browser.ui.bottombar.BottomBarHostManager;
+ import org.chromium.chrome.browser.ui.bottombar.BottomBarMetrics;
++import org.chromium.chrome.browser.ui.bottombar.BottomBarProfileSwitcherDelegate;
+ import org.chromium.chrome.browser.ui.bottombar.BottomBarUtils;
+ import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTask;
+ import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTaskFeatureKey;
+@@ -546,6 +547,7 @@ public class ToolbarManager
+     private @Nullable UndoBarThrottle mUndoBarThrottle;
+     private final @Nullable BottomBarHostManager mBottomBarHostManager;
+     private @Nullable BottomBarEducationDialogCoordinator mBottomBarEducationDialogCoordinator;
++    private @Nullable BottomBarContainerCoordinator mBottomBarContainerCoordinator;
+     private final @Nullable OneshotSupplier<HubManager> mHubManagerSupplier;
+ 
+     private OverridableTabCount mOverridableTabCount;
+@@ -2655,6 +2657,12 @@ public class ToolbarManager
+         }
+     }
+ 
++    public void refreshBottomBarProfileSwitcher() {
++        if (mBottomBarContainerCoordinator != null) {
++            mBottomBarContainerCoordinator.refreshProfileSwitcher();
++        }
++    }
++
+     private void enableBottomBar() {
+         View bottomAppBarContainer =
+                 ((ViewStub) mActivity.findViewById(R.id.bottom_app_bar_container_stub)).inflate();
+@@ -2679,6 +2687,10 @@ public class ToolbarManager
+                         mBrowserControlsSizer,
+                         mScrimManager,
+                         mControlContainer);
++        mBottomBarContainerCoordinator = bottomBarContainerCoordinator;
++        if (mActivity instanceof BottomBarProfileSwitcherDelegate delegate) {
++            bottomBarContainerCoordinator.setProfileSwitcherDelegate(delegate);
++        }
+         bottomBarContainerOneshotSupplier.set(bottomBarContainerCoordinator);
+ 
+         if (mBottomBarHostManager != null) {
+diff --git a/chrome/browser/ui/android/bottombar/BUILD.gn b/chrome/browser/ui/android/bottombar/BUILD.gn
+index f3d134d..4074438 100644
+--- a/chrome/browser/ui/android/bottombar/BUILD.gn
++++ b/chrome/browser/ui/android/bottombar/BUILD.gn
+@@ -13,6 +13,9 @@ android_resources("java_resources") {
+     "java/res/drawable/bottom_bar_education_illustration_ergonomics.xml",
+     "java/res/drawable/bottom_bar_education_illustration_gemini.xml",
+     "java/res/drawable/bottom_bar_new_tab_background.xml",
++    "java/res/drawable/bottom_bar_profile_pill_background.xml",
++    "java/res/drawable/ic_profile_chevron_left_24dp.xml",
++    "java/res/drawable/ic_profile_chevron_right_24dp.xml",
+     "java/res/layout/bottom_bar_app_menu_template.xml",
+     "java/res/layout/bottom_bar_education_content.xml",
+     "java/res/layout/bottom_bar_generic_template.xml",
+@@ -83,6 +86,8 @@ android_library("java") {
+     "java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarHostManager.java",
+     "java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarLongPressMenuHandler.java",
+     "java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java",
++    "java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java",
++    "java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileSwitcherDelegate.java",
+     "java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java",
+     "java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarUtils.java",
+     "java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java",
+diff --git a/chrome/browser/ui/android/bottombar/java/res/drawable/bottom_bar_profile_pill_background.xml b/chrome/browser/ui/android/bottombar/java/res/drawable/bottom_bar_profile_pill_background.xml
+new file mode 100644
+index 0000000..12085c3
+--- /dev/null
++++ b/chrome/browser/ui/android/bottombar/java/res/drawable/bottom_bar_profile_pill_background.xml
+@@ -0,0 +1,18 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<ripple xmlns:android="http://schemas.android.com/apk/res/android"
++    android:color="?attr/colorControlHighlight">
++    <item>
++        <shape android:shape="rectangle">
++            <corners android:radius="18dp" />
++            <solid android:color="#18808080" />
++            <stroke
++                android:width="1dp"
++                android:color="#28808080" />
++        </shape>
++    </item>
++</ripple>
+diff --git a/chrome/browser/ui/android/bottombar/java/res/drawable/ic_profile_chevron_left_24dp.xml b/chrome/browser/ui/android/bottombar/java/res/drawable/ic_profile_chevron_left_24dp.xml
+new file mode 100644
+index 0000000..b0209e2
+--- /dev/null
++++ b/chrome/browser/ui/android/bottombar/java/res/drawable/ic_profile_chevron_left_24dp.xml
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M15.41,7.41L14,6l-6,6 6,6 1.41,-1.41L10.83,12z" />
++</vector>
+diff --git a/chrome/browser/ui/android/bottombar/java/res/drawable/ic_profile_chevron_right_24dp.xml b/chrome/browser/ui/android/bottombar/java/res/drawable/ic_profile_chevron_right_24dp.xml
+new file mode 100644
+index 0000000..a8e6900
+--- /dev/null
++++ b/chrome/browser/ui/android/bottombar/java/res/drawable/ic_profile_chevron_right_24dp.xml
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M10,6L8.59,7.41 13.17,12l-4.58,4.59L10,18l6,-6z" />
++</vector>
+diff --git a/chrome/browser/ui/android/bottombar/java/res/layout/bottom_bar_layout.xml b/chrome/browser/ui/android/bottombar/java/res/layout/bottom_bar_layout.xml
+index 32baddf..2381387 100644
+--- a/chrome/browser/ui/android/bottombar/java/res/layout/bottom_bar_layout.xml
++++ b/chrome/browser/ui/android/bottombar/java/res/layout/bottom_bar_layout.xml
+@@ -19,6 +19,71 @@ found in the LICENSE file.
+     android:baselineAligned="false"
+     android:background="@android:color/transparent">
+ 
++    <!-- Left-corner quick profile switcher: < [avatar + name] > -->
++    <LinearLayout
++        android:id="@+id/profile_switcher_container"
++        android:layout_width="wrap_content"
++        android:layout_height="match_parent"
++        android:orientation="horizontal"
++        android:gravity="center_vertical"
++        android:paddingStart="2dp"
++        android:paddingEnd="4dp">
++
++        <ImageButton
++            android:id="@+id/profile_prev_button"
++            android:layout_width="@dimen/bottom_bar_profile_arrow_width"
++            android:layout_height="match_parent"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:contentDescription="@string/browser_profile_previous"
++            android:scaleType="centerInside"
++            android:src="@drawable/ic_profile_chevron_left_24dp" />
++
++        <LinearLayout
++            android:id="@+id/profile_chip_button"
++            android:layout_width="wrap_content"
++            android:layout_height="34dp"
++            android:minWidth="48dp"
++            android:orientation="horizontal"
++            android:gravity="center_vertical"
++            android:paddingStart="6dp"
++            android:paddingEnd="10dp"
++            android:background="@drawable/bottom_bar_profile_pill_background"
++            android:clickable="true"
++            android:focusable="true"
++            android:longClickable="true">
++
++            <TextView
++                android:id="@+id/profile_chip_avatar"
++                android:layout_width="@dimen/bottom_bar_profile_avatar_size"
++                android:layout_height="@dimen/bottom_bar_profile_avatar_size"
++                android:gravity="center"
++                android:includeFontPadding="false"
++                android:textColor="@android:color/white"
++                android:textSize="11sp"
++                android:textStyle="bold" />
++
++            <TextView
++                android:id="@+id/profile_chip_name"
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:layout_marginStart="6dp"
++                android:maxWidth="@dimen/bottom_bar_profile_name_max_width"
++                android:maxLines="1"
++                android:ellipsize="end"
++                android:textSize="12sp"
++                android:textStyle="bold" />
++        </LinearLayout>
++
++        <ImageButton
++            android:id="@+id/profile_next_button"
++            android:layout_width="@dimen/bottom_bar_profile_arrow_width"
++            android:layout_height="match_parent"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:contentDescription="@string/browser_profile_next"
++            android:scaleType="centerInside"
++            android:src="@drawable/ic_profile_chevron_right_24dp" />
++    </LinearLayout>
++
+     <!-- TODO(crbug.com/504981728): Try to unify ids with the toolbar. -->
+     <org.chromium.chrome.browser.ui.bottombar.BottomBarButtonContainer
+         android:id="@+id/home_button_container"
+diff --git a/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml b/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml
+index 20b7856..e756c71 100644
+--- a/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml
++++ b/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml
+@@ -31,4 +31,7 @@ found in the LICENSE file.
+     <!-- How far the long-press menu overlaps the top of the bottom bar, like the
+          toolbar menu. -->
+     <dimen name="bottom_bar_long_press_menu_overlap">2dp</dimen>
++    <dimen name="bottom_bar_profile_arrow_width">38dp</dimen>
++    <dimen name="bottom_bar_profile_avatar_size">22dp</dimen>
++    <dimen name="bottom_bar_profile_name_max_width">88dp</dimen>
+ </resources>
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
+index 34ffaa4..6805938 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
+@@ -49,6 +49,7 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
+     private final @Nullable BottomBarEducationCoordinator mEducationCoordinator;
+     private final BottomBarLongPressMenuHandler mLongPressMenuHandler;
+     private final NullableObservableSupplier<Tab> mTabSupplier;
++    private final BottomBarProfileController mProfileController;
+ 
+     /**
+      * @param parent The parent view to inflate the bottom bar into.
+@@ -136,9 +137,20 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
+                         tabSupplier,
+                         mLongPressMenuHandler);
+         mTabSupplier = tabSupplier;
++        mProfileController = new BottomBarProfileController(mView, profileSupplier);
++        mView.setProfileController(mProfileController);
+         mMcp = PropertyModelChangeProcessor.create(mModel, mView, BottomBarViewBinder::bind);
+     }
+ 
++    public void setProfileSwitcherDelegate(
++            @Nullable BottomBarProfileSwitcherDelegate delegate) {
++        mProfileController.setDelegate(delegate);
++    }
++
++    public void refreshProfileSwitcher() {
++        mProfileController.refresh();
++    }
++
+     private List<ActionConfig> createActionConfigs(BottomBarView view) {
+         List<ActionConfig> configs = new ArrayList<>();
+ 
+@@ -248,6 +260,8 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
+ 
+     @Override
+     public void destroy() {
++        mView.setProfileController(null);
++        mProfileController.destroy();
+         mButtonManager.destroy();
+         mMediator.destroy();
+         mMcp.destroy();
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
+new file mode 100644
+index 0000000..3a0a1a5
+--- /dev/null
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
+@@ -0,0 +1,217 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.ui.bottombar;
++
++import android.content.Context;
++import android.content.res.ColorStateList;
++import android.graphics.drawable.GradientDrawable;
++import android.view.Menu;
++import android.view.View;
++import android.widget.ImageButton;
++import android.widget.PopupMenu;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import org.chromium.base.Callback;
++import org.chromium.base.lifetime.Destroyable;
++import org.chromium.base.supplier.NullableObservableSupplier;
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.browser.profiles.BrowserProfileInfo;
++import org.chromium.chrome.browser.profiles.Profile;
++import org.chromium.chrome.browser.profiles.ProfileManager;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/** Controls the left-corner profile switcher (< [●A Name] >) in the bottom bar. */
++@NullMarked
++public class BottomBarProfileController implements ProfileManager.Observer, Destroyable {
++    private static final float DISABLED_ARROW_ALPHA = 0.36f;
++    private static final int MANAGE_MENU_ITEM_ID = 10000;
++
++    private final Context mContext;
++    private final View mContainer;
++    private final ImageButton mPrevButton;
++    private final ImageButton mNextButton;
++    private final View mChipButton;
++    private final TextView mAvatarView;
++    private final TextView mNameView;
++    private final NullableObservableSupplier<Profile> mProfileSupplier;
++    private final Callback<@Nullable Profile> mProfileCallback = (profile) -> refresh();
++
++    private @Nullable BottomBarProfileSwitcherDelegate mDelegate;
++    private List<BrowserProfileInfo> mProfiles = new ArrayList<>();
++    private int mActiveIndex = -1;
++
++    public BottomBarProfileController(
++            BottomBarView bottomBarView, NullableObservableSupplier<Profile> profileSupplier) {
++        mContext = bottomBarView.getContext();
++        mContainer = bottomBarView.findViewById(R.id.profile_switcher_container);
++        mPrevButton = bottomBarView.findViewById(R.id.profile_prev_button);
++        mNextButton = bottomBarView.findViewById(R.id.profile_next_button);
++        mChipButton = bottomBarView.findViewById(R.id.profile_chip_button);
++        mAvatarView = bottomBarView.findViewById(R.id.profile_chip_avatar);
++        mNameView = bottomBarView.findViewById(R.id.profile_chip_name);
++        mProfileSupplier = profileSupplier;
++
++        mPrevButton.setOnClickListener(v -> cycleProfile(-1));
++        mNextButton.setOnClickListener(v -> cycleProfile(1));
++        mPrevButton.setOnLongClickListener(v -> showFullProfileNameToast());
++        mNextButton.setOnLongClickListener(v -> showFullProfileNameToast());
++
++        mChipButton.setOnClickListener(
++                v -> {
++                    if (mDelegate != null) {
++                        mDelegate.openBrowserProfileManager();
++                    }
++                });
++        mChipButton.setOnLongClickListener(v -> showQuickSwitchPopup());
++
++        ProfileManager.addObserver(this);
++        mProfileSupplier.addSyncObserverAndCallIfNonNull(mProfileCallback);
++        refresh();
++    }
++
++    public void setDelegate(@Nullable BottomBarProfileSwitcherDelegate delegate) {
++        mDelegate = delegate;
++        refresh();
++    }
++
++    public void applyIconTint(ColorStateList tint) {
++        mPrevButton.setImageTintList(tint);
++        mNextButton.setImageTintList(tint);
++        mNameView.setTextColor(tint);
++    }
++
++    public void refresh() {
++        if (!ProfileManager.isInitialized()) {
++            String fallbackName = ProfileManager.getActiveProfileDirectoryName();
++            bindChip(fallbackName, 0);
++            updateArrowState(false);
++            return;
++        }
++
++        List<BrowserProfileInfo> profiles = ProfileManager.getBrowserProfiles();
++        mProfiles = profiles;
++        mActiveIndex = -1;
++        for (int i = 0; i < profiles.size(); i++) {
++            if (profiles.get(i).isActive) {
++                mActiveIndex = i;
++                break;
++            }
++        }
++
++        if (mActiveIndex < 0 && !profiles.isEmpty()) {
++            mActiveIndex = 0;
++        }
++
++        if (mActiveIndex >= 0) {
++            BrowserProfileInfo active = profiles.get(mActiveIndex);
++            bindChip(active.displayName, active.colorIndex);
++            mChipButton.setContentDescription(
++                    mContext.getString(
++                            R.string.browser_profile_chip_content_description, active.displayName));
++        } else {
++            bindChip(ProfileManager.getActiveProfileDirectoryName(), 0);
++        }
++
++        boolean canCycle = profiles.size() > 1 && mDelegate != null;
++        updateArrowState(canCycle);
++    }
++
++    private void bindChip(String displayName, int colorIndex) {
++        mAvatarView.setText(BrowserProfileInfo.getInitial(displayName));
++        GradientDrawable badge = new GradientDrawable();
++        badge.setShape(GradientDrawable.OVAL);
++        badge.setColor(BrowserProfileInfo.getPaletteColor(colorIndex));
++        mAvatarView.setBackground(badge);
++        mNameView.setText(displayName);
++    }
++
++    private void updateArrowState(boolean canCycle) {
++        mPrevButton.setEnabled(canCycle);
++        mNextButton.setEnabled(canCycle);
++        float alpha = canCycle ? 1.0f : DISABLED_ARROW_ALPHA;
++        mPrevButton.setAlpha(alpha);
++        mNextButton.setAlpha(alpha);
++    }
++
++    private void cycleProfile(int delta) {
++        if (mDelegate == null || mProfiles.size() <= 1) return;
++        int current = mActiveIndex >= 0 ? mActiveIndex : 0;
++        int count = mProfiles.size();
++        int targetIndex = ((current + delta) % count + count) % count;
++        BrowserProfileInfo target = mProfiles.get(targetIndex);
++        if (target.isActive) return;
++        mDelegate.switchToBrowserProfile(target.dirName);
++    }
++
++    private boolean showFullProfileNameToast() {
++        if (mActiveIndex < 0 || mActiveIndex >= mProfiles.size()) return false;
++        BrowserProfileInfo active = mProfiles.get(mActiveIndex);
++        String text =
++                mContext.getString(
++                        R.string.browser_profile_position_toast,
++                        active.displayName,
++                        mActiveIndex + 1,
++                        mProfiles.size());
++        Toast.makeText(mContext, text, Toast.LENGTH_SHORT).show();
++        return true;
++    }
++
++    private boolean showQuickSwitchPopup() {
++        refresh();
++        if (mProfiles.isEmpty()) return false;
++        PopupMenu popup = new PopupMenu(mContext, mChipButton);
++        Menu menu = popup.getMenu();
++        for (int i = 0; i < mProfiles.size(); i++) {
++            BrowserProfileInfo info = mProfiles.get(i);
++            String label = info.isActive ? "✓  " + info.displayName : info.displayName;
++            menu.add(0, i, i, label);
++        }
++        menu.add(
++                1,
++                MANAGE_MENU_ITEM_ID,
++                mProfiles.size(),
++                mContext.getString(R.string.browser_profile_manage_action));
++        popup.setOnMenuItemClickListener(
++                item -> {
++                    if (mDelegate == null) return false;
++                    int id = item.getItemId();
++                    if (id == MANAGE_MENU_ITEM_ID) {
++                        mDelegate.openBrowserProfileManager();
++                        return true;
++                    }
++                    if (id >= 0 && id < mProfiles.size()) {
++                        BrowserProfileInfo selected = mProfiles.get(id);
++                        if (!selected.isActive) {
++                            mDelegate.switchToBrowserProfile(selected.dirName);
++                        }
++                        return true;
++                    }
++                    return false;
++                });
++        popup.show();
++        return true;
++    }
++
++    @Override
++    public void onProfileAdded(Profile profile) {
++        refresh();
++    }
++
++    @Override
++    public void onProfileDestroyed(Profile profile) {
++        refresh();
++    }
++
++    @Override
++    public void destroy() {
++        ProfileManager.removeObserver(this);
++        mProfileSupplier.removeObserver(mProfileCallback);
++        mDelegate = null;
++    }
++}
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileSwitcherDelegate.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileSwitcherDelegate.java
+new file mode 100644
+index 0000000..666ffd2
+--- /dev/null
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileSwitcherDelegate.java
+@@ -0,0 +1,17 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.ui.bottombar;
++
++import org.chromium.build.annotations.NullMarked;
++
++/** Host callbacks used by the bottom bar left-corner profile switcher. */
++@NullMarked
++public interface BottomBarProfileSwitcherDelegate {
++    /** Switches the active browser window to the regular profile identified by {@code dirName}. */
++    void switchToBrowserProfile(String dirName);
++
++    /** Opens the profile management bottom sheet. */
++    void openBrowserProfileManager();
++}
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
+index 6e28729..dc76fe8 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
+@@ -47,6 +47,7 @@ public class BottomBarView extends LinearLayout {
+     private @Nullable ColorStateList mCachedIconTint;
+     private @Nullable Integer mColorScheme;
+     private @Nullable Boolean mNewTabBackgroundVisible;
++    private @Nullable BottomBarProfileController mProfileController;
+     private @ColorInt int mNewTabBackgroundTintForTesting;
+     private @ColorInt int mNewTabRippleBackgroundColorForTesting;
+     private @ColorInt int mOtherRipplesColorForTesting;
+@@ -256,6 +257,9 @@ public class BottomBarView extends LinearLayout {
+         mNewTabContainer.setColorScheme(mCachedIconTint, scheme);
+         mTabSwitcherContainer.setColorScheme(mCachedIconTint, scheme);
+         mAppMenuContainer.setColorScheme(mCachedIconTint, scheme);
++        if (mProfileController != null) {
++            mProfileController.applyIconTint(mCachedIconTint);
++        }
+     }
+ 
+     /** Resets the view colors to its configured {@link BrandedColorScheme}. */
+@@ -330,6 +334,16 @@ public class BottomBarView extends LinearLayout {
+         mNewTabContainer.setColorScheme(tint, colorScheme);
+         mTabSwitcherContainer.setColorScheme(tint, colorScheme);
+         mAppMenuContainer.setColorScheme(tint, colorScheme);
++        if (mProfileController != null) {
++            mProfileController.applyIconTint(tint);
++        }
++    }
++
++    public void setProfileController(@Nullable BottomBarProfileController controller) {
++        mProfileController = controller;
++        if (controller != null && mCachedIconTint != null) {
++            controller.applyIconTint(mCachedIconTint);
++        }
+     }
+ 
+     public void setNewTabBackgroundVisible(boolean visible) {

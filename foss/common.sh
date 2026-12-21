@@ -2,6 +2,9 @@ export DEPOT_TOOLS_UPDATE=0
 GOOGLE=https://dl.google.com/dl/android/maven2
 CENTRAL=https://repo1.maven.org/maven2
 MICROG_LIBS="vision-common vision tasks phenotype location fido clearcut basement base auth-api-phone"
+JOBS=$(awk '/^MemTotal:/ { print int($2 / 2097152) }' /proc/meminfo)
+[ $JOBS -le $(nproc) ] || JOBS=$(nproc)
+[ $JOBS -ge 1 ] || JOBS=1
 
 pin() {
     curl -s https://chrome-infra-packages.appspot.com/p/chromium/third_party/$1/+/$(git show HEAD:DEPS | grep -A1 "'package': 'chromium/third_party/$1'" | grep -oP "'version': '\K[^']+") | grep -m1 -oP 'version:2@\K[^<"& ]+(?=\.\w{10})'
@@ -84,7 +87,7 @@ build_gn() {
 build_node() {
     node=$(grep -oP '^NODE_VERSION="\K[^"]+' third_party/node/update_node_binaries)
     curl -L https://nodejs.org/dist/$node/node-$node.tar.gz | tar xz -C ..
-    (cd ../node-$node; python3 configure.py --prefix=$SCRIPT_DIR/chromium/src/third_party/node/linux/node-linux-x64; make -j$(nproc) install)
+    (cd ../node-$node; python3 configure.py --prefix=$SCRIPT_DIR/chromium/src/third_party/node/linux/node-linux-x64; make -j$JOBS install)
 }
 
 build_go() {

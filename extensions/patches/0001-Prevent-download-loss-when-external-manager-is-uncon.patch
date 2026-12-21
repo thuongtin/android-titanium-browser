@@ -1,0 +1,280 @@
+From 1ee6997405d0f313abf46dbdc130d581d9c1291c Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 14:48:11 +0700
+Subject: [PATCH] Prevent download loss when external manager is unconfigured
+ or fails to launch
+
+---
+ src/background.js | 111 +++++++++++++++++++++++++++++++++++++++++-----
+ src/options.js    |  18 +++++++-
+ src/send.html     |   1 +
+ src/send.js       |   9 ++++
+ 4 files changed, 125 insertions(+), 14 deletions(-)
+
+diff --git a/src/background.js b/src/background.js
+index 26f32d7..eb4c081 100644
+--- a/src/background.js
++++ b/src/background.js
+@@ -6,6 +6,64 @@ const MENU_ID = "titanium-download-link";
+ const MENU_TITLE = "Download with download manager";
+ 
+ const handledIds = new Set();
++const fallbackTokens = new Map();
++
++function enqueueFallbackToken(url) {
++  const token = { url, consumed: false };
++  let queue = fallbackTokens.get(url);
++  if (!queue) {
++    queue = [];
++    fallbackTokens.set(url, queue);
++  }
++  queue.push(token);
++  return token;
++}
++
++function retireFallbackToken(token) {
++  if (!token || token.consumed) return false;
++  token.consumed = true;
++  const queue = fallbackTokens.get(token.url);
++  if (!queue) return true;
++  const idx = queue.indexOf(token);
++  if (idx >= 0) queue.splice(idx, 1);
++  if (queue.length === 0) fallbackTokens.delete(token.url);
++  return true;
++}
++
++function consumeFallbackUrl(...urls) {
++  for (const url of urls) {
++    if (!url) continue;
++    const queue = fallbackTokens.get(url);
++    if (!queue || queue.length === 0) continue;
++    const token = queue.shift();
++    if (queue.length === 0) fallbackTokens.delete(url);
++    if (token && !token.consumed) {
++      token.consumed = true;
++      return true;
++    }
++  }
++  return false;
++}
++
++async function fallbackBrowserDownload(url, filename, reason) {
++  logEvent(`falling back to browser download for ${url}: ${reason}`);
++  const token = enqueueFallbackToken(url);
++  try {
++    const opts = { url };
++    if (filename) opts.filename = filename;
++    const id = await chrome.downloads.download(opts);
++    handledIds.add(id);
++    // Retire token idempotently if chrome.downloads.download() resolved before
++    // onCreated finished loading settings, so a later independent download of
++    // the same URL never inherits a stale bypass token.
++    retireFallbackToken(token);
++    return true;
++  } catch (e) {
++    retireFallbackToken(token);
++    logEvent(`fallback chrome.downloads.download failed: ${e.message}`);
++    return false;
++  }
++}
+ 
+ async function cancelAndErase(id) {
+   handledIds.add(id);
+@@ -45,11 +103,14 @@ async function fireIntent(intentUrl, display) {
+       logEvent(`auto mode: navigating tab ${tab.id} to intent`);
+       try {
+         await chrome.tabs.update(tab.id, { url: intentUrl });
++        return true;
+       } catch (e) {
+         logEvent(`tabs.update failed: ${e.message}`);
++        return false;
+       }
+-      return;
+     }
++    logEvent("auto mode: no active tab available for external download launch");
++    return false;
+   }
+   const payload = encodeURIComponent(JSON.stringify({ intent: intentUrl, ...display }));
+   try {
+@@ -57,16 +118,22 @@ async function fireIntent(intentUrl, display) {
+       url: chrome.runtime.getURL("send.html") + "#" + payload,
+       active: true,
+     });
++    return true;
+   } catch (e) {
+     logEvent(`tabs.create(send.html) failed: ${e.message}`);
++    return false;
+   }
+ }
+ 
+-async function handOff(url, meta) {
++async function handOff(url, meta, allowFallback = false) {
+   const settings = await getSettings();
+-  if (settings.manager === "custom" && !settings.packageName.trim()) {
+-    logEvent("no package configured for custom manager; ignoring");
+-    return;
++  const pkg = settings.packageName.trim();
++  if (!pkg) {
++    logEvent("no package configured for download manager; skipping handoff");
++    if (allowFallback) {
++      await fallbackBrowserDownload(url, meta.filename || "", "no package configured");
++    }
++    return false;
+   }
+   const ctx = {
+     ua: navigator.userAgent,
+@@ -74,12 +141,16 @@ async function handOff(url, meta) {
+     filename: meta.filename || urlBasename(url),
+     cookies: settings.forwardCookies ? await getCookieHeader(url) : "",
+   };
+-  logEvent(`sending ${ctx.filename || url} to ${settings.packageName}`);
+-  await fireIntent(buildIntentUrl(url, settings, ctx), {
++  logEvent(`sending ${ctx.filename || url} to ${pkg}`);
++  const launched = await fireIntent(buildIntentUrl(url, settings, ctx), {
+     name: ctx.filename,
+-    app: settings.packageName.trim(),
++    app: pkg,
+     url,
+   });
++  if (!launched && allowFallback) {
++    await fallbackBrowserDownload(url, ctx.filename, `failed to launch ${pkg}`);
++  }
++  return launched;
+ }
+ 
+ chrome.runtime.onMessage.addListener((msg, sender) => {
+@@ -87,6 +158,11 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
+     chrome.tabs.remove(sender.tab.id).catch(() => {});
+   } else if (msg && msg.type === "log") {
+     logEvent(msg.text);
++  } else if (msg && msg.type === "fallbackDownload" && msg.url) {
++    fallbackBrowserDownload(msg.url, msg.filename || "", "user requested browser fallback")
++      .finally(() => {
++        if (sender.tab) chrome.tabs.remove(sender.tab.id).catch(() => {});
++      });
+   } else if (msg && msg.type === "getCrx" && msg.crx) {
+     // needs a visible page
+     chrome.tabs.create({
+@@ -98,8 +174,15 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
+ 
+ function shouldRedirect(item, settings) {
+   if (!settings.enabled) return "disabled in settings";
++  if (!settings.packageName || !settings.packageName.trim()) {
++    return "no download manager package configured";
++  }
+   if (handledIds.has(item.id)) return "already handled";
+   const url = item.finalUrl || item.url;
++  if (consumeFallbackUrl(url, item.url)) {
++    handledIds.add(item.id);
++    return "browser fallback download";
++  }
+   let protocol = "";
+   try { protocol = new URL(url).protocol; } catch {}
+   if (protocol !== "http:" && protocol !== "https:") return `non-http scheme ${protocol}`;
+@@ -123,10 +206,14 @@ chrome.downloads.onCreated.addListener(async (item) => {
+   }
+   logEvent(`redirecting download ${url}`);
+   await cancelAndErase(item.id);
+-  await handOff(url, {
+-    referrer: item.referrer || "",
+-    filename: item.filename ? item.filename.split("/").pop() : "",
+-  });
++  await handOff(
++    url,
++    {
++      referrer: item.referrer || "",
++      filename: item.filename ? item.filename.split("/").pop() : "",
++    },
++    /* allowFallback= */ true
++  );
+ });
+ 
+ async function rebuildMenu() {
+diff --git a/src/options.js b/src/options.js
+index a732403..83ed0f9 100644
+--- a/src/options.js
++++ b/src/options.js
+@@ -128,6 +128,14 @@ for (const [key, mgr] of Object.entries(MANAGERS)) {
+   els.manager.appendChild(opt);
+ }
+ 
++function syncRedirectToggleState() {
++  const hasPackage = !!els.packageName.value.trim();
++  els.enabled.disabled = !hasPackage;
++  if (!hasPackage && els.enabled.checked) {
++    els.enabled.checked = false;
++  }
++}
++
+ function refreshManagerUi(settings) {
+   const mgr = MANAGERS[els.manager.value] || MANAGERS.custom;
+   els.knownPackages.replaceChildren(
+@@ -141,6 +149,7 @@ function refreshManagerUi(settings) {
+   if (settings === undefined) {
+     els.packageName.value = mgr.defaultPackage;
+   }
++  syncRedirectToggleState();
+ }
+ 
+ let saveTimer;
+@@ -175,11 +184,16 @@ getSettings().then((settings) => {
+   refreshManagerUi(settings);
+ 
+   els.manager.addEventListener("change", () => {
+-    els.enabled.checked = true;
+     refreshManagerUi();
++    els.enabled.checked = !!els.packageName.value.trim();
++    syncRedirectToggleState();
+     save();
+   });
++  els.packageName.addEventListener("input", syncRedirectToggleState);
+   for (const el of [els.enabled, els.skipExtensions, els.handoffMode, els.packageName, els.customMode, els.forwardCookies, els.patchEdge, els.patchOpera]) {
+-    el.addEventListener("change", save);
++    el.addEventListener("change", () => {
++      syncRedirectToggleState();
++      save();
++    });
+   }
+ });
+diff --git a/src/send.html b/src/send.html
+index aa5467f..c89aecd 100644
+--- a/src/send.html
++++ b/src/send.html
+@@ -11,6 +11,7 @@
+     <div id="name"></div>
+     <div id="url"></div>
+     <button id="send" class="primary"></button>
++    <button id="fallback">Download in browser instead</button>
+     <div><a href="#" id="cancel">Cancel</a></div>
+     <div id="hint" hidden>If nothing opened, the download manager application was not detected. Check the package ID and the intent format configured in extension options.</div>
+   </main>
+diff --git a/src/send.js b/src/send.js
+index ddf2248..34e3746 100644
+--- a/src/send.js
++++ b/src/send.js
+@@ -8,6 +8,7 @@ try {
+ if (!payload || !payload.intent || !payload.intent.startsWith("intent:")) {
+   document.getElementById("name").textContent = "Nothing to send.";
+   document.getElementById("send").hidden = true;
++  document.getElementById("fallback").hidden = true;
+ } else {
+   document.getElementById("name").textContent = payload.name || "(file)";
+   document.getElementById("url").textContent = payload.url || "";
+@@ -19,6 +20,14 @@ if (!payload || !payload.intent || !payload.intent.startsWith("intent:")) {
+     location.href = payload.intent;
+     setTimeout(() => chrome.runtime.sendMessage({ type: "closeMe" }), 6000);
+   });
++
++  document.getElementById("fallback").addEventListener("click", () => {
++    chrome.runtime.sendMessage({
++      type: "fallbackDownload",
++      url: payload.url,
++      filename: payload.name || "",
++    });
++  });
+ }
+ 
+ document.getElementById("cancel").addEventListener("click", (e) => {
+-- 
+2.54.0 (Apple Git-157)
+

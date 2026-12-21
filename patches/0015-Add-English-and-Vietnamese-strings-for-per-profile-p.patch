@@ -1,0 +1,107 @@
+From ccc08f614c9c7e45ca980ced3e803d7cee790d72 Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 19:57:37 +0700
+Subject: [PATCH 15/15] Add English and Vietnamese strings for per-profile
+ proxy settings
+
+---
+ .../strings/android_chrome_strings.grd        | 57 +++++++++++++++++++
+ .../android_chrome_strings_vi.xtb             | 18 ++++++
+ 2 files changed, 75 insertions(+)
+
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index df135c0..bc16f7e 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -8429,6 +8429,63 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+       <message name="IDS_BROWSER_PROFILE_ERROR_DELETE_FAILED" desc="Toast shown when profile deletion fails.">
+         Couldn’t delete profile
+       </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_ACTION" desc="Accessibility label for configuring a profile proxy.">
++        Profile proxy
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_DIALOG_TITLE" desc="Title of dialog configuring per-profile proxy settings.">
++        Profile proxy
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_DIALOG_SUBTITLE" desc="Subtitle naming which profile the proxy applies to.">
++        Traffic for “<ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>” only
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_MODE_DIRECT" desc="Radio option for direct (no custom proxy) mode.">
++        Direct
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_MODE_SOCKS5" desc="Radio option for SOCKS5 proxy mode.">
++        SOCKS5
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_MODE_HTTP" desc="Radio option for HTTP CONNECT proxy mode.">
++        HTTP
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_HOST_HINT" desc="Hint for proxy hostname or IP address field.">
++        Host (IP or domain)
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_PORT_HINT" desc="Hint for proxy port field.">
++        Port (1–65535)
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_USERNAME_HINT" desc="Hint for optional proxy username field.">
++        Username (optional)
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_PASSWORD_HINT" desc="Hint for optional proxy password field.">
++        Password (optional)
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_BUTTON" desc="Button label to test connectivity to the configured proxy.">
++        Test connection
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_RUNNING" desc="Status while testing proxy connectivity.">
++        Testing…
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_OK" desc="Status when proxy connectivity test succeeds.">
++        Connected (<ph name="LATENCY_MS">%1$d<ex>18</ex></ph> ms)
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_TEST_FAILED" desc="Status when proxy connectivity test fails.">
++        Failed: <ph name="REASON">%1$s<ex>Connection refused</ex></ph>
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_ERROR_HOST" desc="Validation error for invalid proxy host.">
++        Enter a valid hostname or IP address
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_ERROR_PORT" desc="Validation error for invalid proxy port.">
++        Enter a port between 1 and 65535
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_LEAK_GUARD_NOTE" desc="Note explaining leak protections applied to proxied profiles.">
++        Remote DNS, WebRTC UDP guard, and preloading off apply to this profile.
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_SAVED" desc="Toast shown when a profile proxy configuration is saved.">
++        Profile proxy saved
++      </message>
++      <message name="IDS_BROWSER_PROFILE_PROXY_CLEARED" desc="Toast shown when a profile is switched back to direct mode.">
++        Profile set to direct connection
++      </message>
+ 
+       <!-- Loading modal dialog strings -->
+       <message name="IDS_LOADING_MODAL_DIALOG_CONTENT_DESCRIPTION" desc="Accessibility content description for the fullscreen loading modal dialog.">
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+index 39106d9..1be1670 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+@@ -2202,4 +2202,22 @@ Ví dụ: một số trang web có thể phản hồi yêu cầu này bằng cá
+ <translation id="992745192656291733"><ph name="TAB_COUNT" /> thẻ</translation>
+ <translation id="996149300115483134">Trình đơn thẻ nguồn cấp dữ liệu đang đóng</translation>
+ <translation id="99907655649633293"><ph name="TAB_TITLE" />, thẻ ẩn danh</translation>
++<translation id="1603417922958860417">Proxy hồ sơ</translation>
++<translation id="4983217474468158067">Chỉ áp dụng cho lưu lượng của “<ph name="PROFILE_NAME" />”</translation>
++<translation id="9015591577950519664">Trực tiếp</translation>
++<translation id="5704042487957930227">SOCKS5</translation>
++<translation id="2971424273970731397">HTTP</translation>
++<translation id="7617151659212977924">Máy chủ (IP hoặc tên miền)</translation>
++<translation id="7729492533335985563">Cổng (1–65535)</translation>
++<translation id="3544879808695557954">Tên đăng nhập (tuỳ chọn)</translation>
++<translation id="6949434160682548041">Mật khẩu (tuỳ chọn)</translation>
++<translation id="4144311891575528392">Thử kết nối</translation>
++<translation id="2204285178635056462">Đang kiểm tra…</translation>
++<translation id="4263518804606668432">Đã kết nối (<ph name="LATENCY_MS" /> ms)</translation>
++<translation id="4719572243382700238">Thất bại: <ph name="REASON" /></translation>
++<translation id="2272114052372458545">Nhập tên miền hoặc địa chỉ IP hợp lệ</translation>
++<translation id="498500779773943119">Nhập cổng từ 1 đến 65535</translation>
++<translation id="1283425214456960899">Áp dụng DNS từ xa, chặn WebRTC UDP rò rỉ và tắt tải trước cho hồ sơ này.</translation>
++<translation id="8181341827488069505">Đã lưu proxy cho hồ sơ</translation>
++<translation id="467713946386649782">Đã chuyển hồ sơ sang kết nối trực tiếp</translation>
+ </translationbundle>
+\ No newline at end of file

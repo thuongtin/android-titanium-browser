@@ -1,0 +1,725 @@
+From 41136060677ace29a4f19e39f2237abc3c9a2dbb Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 20 Dec 2026 14:47:29 +0700
+Subject: [PATCH 02/10] Isolate Android tab state, thumbnails, and multi-instance
+ data per profile
+
+---
+ .../browser/app/tabmodel/ActiveTabCache.java  |  11 +-
+ .../browser/app/tabmodel/TabCountTracker.java |  12 +-
+ .../TabbedModeTabPersistencePolicy.java       |  14 ++-
+ .../android/compositor/tab_content_manager.cc |  11 +-
+ .../android/compositor/tab_content_manager.h  |   5 +-
+ .../browser/tab_ui/TabContentManager.java     |  28 ++++-
+ .../tab_ui/TabContentManagerUnitTest.java     |   4 +-
+ .../tabpersistence/TabStateDirectory.java     | 112 +++++++++++++++++-
+ .../browser/thumbnail/cc/thumbnail_cache.cc   |  31 ++++-
+ chrome/browser/thumbnail/cc/thumbnail_cache.h |   6 +-
+ .../MultiInstancePersistentStore.java         |  98 +++++++++++++--
+ 11 files changed, 288 insertions(+), 44 deletions(-)
+
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/ActiveTabCache.java b/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/ActiveTabCache.java
+index 78afcafbfb..13b3705deb 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/ActiveTabCache.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/ActiveTabCache.java
+@@ -15,6 +15,7 @@ import org.chromium.chrome.browser.tab.StorageLoadedData.LoadedTabState;
+ import org.chromium.chrome.browser.tab.Tab;
+ import org.chromium.chrome.browser.tabmodel.TabModel;
+ import org.chromium.chrome.browser.tabmodel.TabModelSelector;
++import org.chromium.chrome.browser.tabpersistence.TabStateDirectory;
+ 
+ /**
+  * Responsible for caching the active tab's state by coordinating window active-tab tracking and
+@@ -63,8 +64,9 @@ public class ActiveTabCache {
+         assertOnUiThread();
+         mTabModelSelector = selector;
+         mCipherFactory = cipherFactory;
+-        mRegularTabCacheKey = new TabCacheKey(windowTag, /* isIncognito= */ false);
+-        mIncognitoTabCacheKey = new TabCacheKey(windowTag, /* isIncognito= */ true);
++        String scopedWindowTag = TabStateDirectory.scopeTagForActiveProfile(windowTag);
++        mRegularTabCacheKey = new TabCacheKey(scopedWindowTag, /* isIncognito= */ false);
++        mIncognitoTabCacheKey = new TabCacheKey(scopedWindowTag, /* isIncognito= */ true);
+         mTabCache = TabCacheManager.create(CACHE_TAG, cipherFactory);
+ 
+         if (cipherFactory == null) {
+@@ -145,8 +147,9 @@ public class ActiveTabCache {
+      * @param windowTag The window tag to clean up.
+      */
+     public static void cleanupWindow(String windowTag) {
+-        TabCache.cleanup(CACHE_TAG, new TabCacheKey(windowTag, /* isIncognito= */ false));
+-        TabCache.cleanup(CACHE_TAG, new TabCacheKey(windowTag, /* isIncognito= */ true));
++        String scopedWindowTag = TabStateDirectory.scopeTagForActiveProfile(windowTag);
++        TabCache.cleanup(CACHE_TAG, new TabCacheKey(scopedWindowTag, /* isIncognito= */ false));
++        TabCache.cleanup(CACHE_TAG, new TabCacheKey(scopedWindowTag, /* isIncognito= */ true));
+     }
+ 
+     /** Clears all active tab cache global state. */
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/TabCountTracker.java b/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/TabCountTracker.java
+index 1e7f7fd798..122c62c74d 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/TabCountTracker.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/TabCountTracker.java
+@@ -10,6 +10,7 @@ import android.content.SharedPreferences;
+ import org.chromium.base.ContextUtils;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.chrome.browser.tabmodel.TabOrchestratorType;
++import org.chromium.chrome.browser.tabpersistence.TabStateDirectory;
+ 
+ /**
+  * Responsible for persisting the number of tabs in a tab model. Used to quickly determine how many
+@@ -38,11 +39,11 @@ public class TabCountTracker {
+      * @param orchestratorType The orchestrator type representing the tab model orchestrator.
+      */
+     public TabCountTracker(String windowTag, @TabOrchestratorType int orchestratorType) {
+-        mWindowTag = windowTag;
++        mWindowTag = TabStateDirectory.scopeTagForActiveProfile(windowTag);
+         mRegularModelNumTabsKey =
+-                getNumTabsKeyForModel(windowTag, orchestratorType, /* incognito= */ false);
++                getNumTabsKeyForModel(mWindowTag, orchestratorType, /* incognito= */ false);
+         mIncognitoModelNumTabsKey =
+-                getNumTabsKeyForModel(windowTag, orchestratorType, /* incognito= */ true);
++                getNumTabsKeyForModel(mWindowTag, orchestratorType, /* incognito= */ true);
+     }
+ 
+     /**
+@@ -95,10 +96,11 @@ public class TabCountTracker {
+      * @param windowTag The tag for the window to clean up.
+      */
+     public static void cleanupWindow(String windowTag) {
++        String scopedTag = TabStateDirectory.scopeTagForActiveProfile(windowTag);
+         SharedPreferences.Editor editor = getSharedPreferences().edit();
+         for (@TabOrchestratorType int type = 0; type < TabOrchestratorType.NUM_ENTRIES; type++) {
+-            editor.remove(getNumTabsKeyForModel(windowTag, type, /* incognito= */ false));
+-            editor.remove(getNumTabsKeyForModel(windowTag, type, /* incognito= */ true));
++            editor.remove(getNumTabsKeyForModel(scopedTag, type, /* incognito= */ false));
++            editor.remove(getNumTabsKeyForModel(scopedTag, type, /* incognito= */ true));
+         }
+         editor.apply();
+     }
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabbedModeTabPersistencePolicy.java b/chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabbedModeTabPersistencePolicy.java
+index 58b31690a6..c5fe069be9 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabbedModeTabPersistencePolicy.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/tabmodel/TabbedModeTabPersistencePolicy.java
+@@ -15,7 +15,6 @@ import androidx.annotation.WorkerThread;
+ import org.chromium.base.Callback;
+ import org.chromium.base.ContextUtils;
+ import org.chromium.base.Log;
+-import org.chromium.base.PathUtils;
+ import org.chromium.base.StreamUtil;
+ import org.chromium.base.ThreadUtils;
+ import org.chromium.base.metrics.RecordHistogram;
+@@ -85,6 +84,7 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
+     private static boolean sMigrationAttempted;
+ 
+     private final String mMetadataFileName;
++    private final File mStateDirectory;
+     private final @Nullable String mOtherWindowTag;
+     private final boolean mMergeTabsOnStartup;
+     private final int mMaxSelectors;
+@@ -113,6 +113,7 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
+             boolean tabMergingEnabled,
+             Supplier<Boolean> isRecreatingSupplier) {
+         mMetadataFileName = metadataFileName;
++        mStateDirectory = TabStateDirectory.getOrCreateTabbedModeStateDirectory();
+         if (mergeTabsOnStartup || tabMergingEnabled) {
+             assert otherWindowTag != null
+                     : "otherMetadataFileName must be non-null if tab merging is enabled.";
+@@ -151,7 +152,10 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
+ 
+     @Override
+     public File getOrCreateStateDirectory() {
+-        return TabStateDirectory.getOrCreateTabbedModeStateDirectory();
++        if (!mStateDirectory.exists()) {
++            mStateDirectory.mkdirs();
++        }
++        return mStateDirectory;
+     }
+ 
+     @Override
+@@ -580,8 +584,10 @@ public class TabbedModeTabPersistencePolicy implements TabPersistencePolicy {
+             if (mDestroyed) return null;
+ 
+             mTabFileNames = getOrCreateStateDirectory().list();
+-            String thumbnailDirectory = PathUtils.getThumbnailCacheDirectory();
+-            mThumbnailFileNames = new File(thumbnailDirectory).list();
++            File thumbnailDirectory =
++                    TabContentManager.getThumbnailCacheDirectoryForActiveProfile();
++            String[] thumbnailFiles = thumbnailDirectory.list();
++            mThumbnailFileNames = thumbnailFiles != null ? thumbnailFiles : new String[0];
+             mOtherTabIds = mOtherTabSupplier.get();
+ 
+             ContextUtils.getApplicationContext()
+diff --git a/chrome/browser/android/compositor/tab_content_manager.cc b/chrome/browser/android/compositor/tab_content_manager.cc
+index 5d6a2379dc..dae704442c 100644
+--- a/chrome/browser/android/compositor/tab_content_manager.cc
++++ b/chrome/browser/android/compositor/tab_content_manager.cc
+@@ -216,11 +216,13 @@ TabContentManager::TabContentManager(JNIEnv* env,
+                                      int32_t default_cache_size,
+                                      int32_t compression_queue_max_size,
+                                      int32_t write_queue_max_size,
+-                                     bool save_jpeg_thumbnails)
++                                     bool save_jpeg_thumbnails,
++                                     const std::string& profile_subdir)
+     : thumbnail_cache_(static_cast<size_t>(default_cache_size),
+                        static_cast<size_t>(compression_queue_max_size),
+                        static_cast<size_t>(write_queue_max_size),
+-                       save_jpeg_thumbnails),
++                       save_jpeg_thumbnails,
++                       profile_subdir),
+       weak_java_tab_content_manager_(env, obj) {
+   thumbnail_cache_.AddThumbnailCacheObserver(this);
+ }
+@@ -489,13 +491,14 @@ static jni_zero::JniUniquePtr<TabContentManager> JNI_TabContentManager_Init(
+     int32_t default_cache_size,
+     int32_t compression_queue_max_size,
+     int32_t write_queue_max_size,
+-    bool save_jpeg_thumbnails) {
++    bool save_jpeg_thumbnails,
++    const std::string& profile_subdir) {
+   // Ensure this and its thumbnail cache are created on the UI thread.
+   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M161);
+ 
+   return jni_zero::MakeUnique<TabContentManager>(
+       env, obj, default_cache_size, compression_queue_max_size,
+-      write_queue_max_size, save_jpeg_thumbnails);
++      write_queue_max_size, save_jpeg_thumbnails, profile_subdir);
+ }
+ 
+ }  // namespace android
+diff --git a/chrome/browser/android/compositor/tab_content_manager.h b/chrome/browser/android/compositor/tab_content_manager.h
+index 722c1b12fd..8170c3a265 100644
+--- a/chrome/browser/android/compositor/tab_content_manager.h
++++ b/chrome/browser/android/compositor/tab_content_manager.h
+@@ -7,6 +7,8 @@
+ 
+ #include <jni.h>
+ 
++#include <string>
++
+ #include "base/android/jni_android.h"
+ #include "base/android/jni_weak_ref.h"
+ #include "base/android/scoped_java_ref.h"
+@@ -46,7 +48,8 @@ class TabContentManager : public thumbnail::ThumbnailCacheObserver {
+                     int32_t default_cache_size,
+                     int32_t compression_queue_max_size,
+                     int32_t write_queue_max_size,
+-                    bool save_jpeg_thumbnails);
++                    bool save_jpeg_thumbnails,
++                    const std::string& profile_subdir = std::string());
+ 
+   TabContentManager(const TabContentManager&) = delete;
+   TabContentManager& operator=(const TabContentManager&) = delete;
+diff --git a/chrome/browser/tab_ui/android/java/src/org/chromium/chrome/browser/tab_ui/TabContentManager.java b/chrome/browser/tab_ui/android/java/src/org/chromium/chrome/browser/tab_ui/TabContentManager.java
+index ac1f216935..8bd85a7e18 100644
+--- a/chrome/browser/tab_ui/android/java/src/org/chromium/chrome/browser/tab_ui/TabContentManager.java
++++ b/chrome/browser/tab_ui/android/java/src/org/chromium/chrome/browser/tab_ui/TabContentManager.java
+@@ -42,6 +42,7 @@ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
+ import org.chromium.chrome.browser.flags.ChromeSwitches;
+ import org.chromium.chrome.browser.tab.Tab;
++import org.chromium.chrome.browser.profiles.ProfileManager;
+ import org.chromium.chrome.browser.tabwindow.TabWindowManager;
+ import org.chromium.chrome.browser.ui.native_page.FrozenNativePage;
+ import org.chromium.chrome.browser.ui.native_page.NativePage;
+@@ -203,7 +204,8 @@ public class TabContentManager {
+                                 mFullResThumbnailsMaxSize,
+                                 compressionQueueMaxSize,
+                                 writeQueueMaxSize,
+-                                mSnapshotsEnabled);
++                                mSnapshotsEnabled,
++                                ProfileManager.getActiveProfileSubdirName());
+     }
+ 
+     /** Destroy the native component. */
+@@ -371,12 +373,29 @@ public class TabContentManager {
+         getTabThumbnailFromDisk(tabId, thumbnailSize, callback);
+     }
+ 
++    /**
++     * Returns the thumbnail cache directory scoped to the active profile, matching native
++     * {@code ThumbnailCache::GetCacheDirectoryForProfile}.
++     */
++    public static File getThumbnailCacheDirectoryForActiveProfile() {
++        File baseDir = new File(PathUtils.getThumbnailCacheDirectory());
++        String profileSubdir = ProfileManager.getActiveProfileSubdirName();
++        if (profileSubdir.isEmpty()
++                || "Default".equals(profileSubdir)
++                || profileSubdir.indexOf('/') >= 0
++                || profileSubdir.indexOf('\\') >= 0
++                || profileSubdir.contains("..")) {
++            return baseDir;
++        }
++        return new File(new File(baseDir, "profiles"), profileSubdir);
++    }
++
+     /**
+      * @param tab The {@link Tab} the thumbnail is for.
+      * @return The file storing the thumbnail in ETC1 format of a certain {@link Tab}.
+      */
+     public static File getTabThumbnailFileEtc1(Tab tab) {
+-        return new File(PathUtils.getThumbnailCacheDirectory(), String.valueOf(tab.getId()));
++        return new File(getThumbnailCacheDirectoryForActiveProfile(), String.valueOf(tab.getId()));
+     }
+ 
+     /**
+@@ -384,7 +403,7 @@ public class TabContentManager {
+      * @return The file storing the thumbnail in JPEG format of a certain {@link Tab}.
+      */
+     public static File getTabThumbnailFileJpeg(int tabId) {
+-        return new File(PathUtils.getThumbnailCacheDirectory(), tabId + ".jpeg");
++        return new File(getThumbnailCacheDirectoryForActiveProfile(), tabId + ".jpeg");
+     }
+ 
+     @VisibleForTesting
+@@ -769,7 +788,8 @@ public class TabContentManager {
+                 int defaultCacheSize,
+                 int compressionQueueMaxSize,
+                 int writeQueueMaxSize,
+-                boolean saveJpegThumbnails);
++                boolean saveJpegThumbnails,
++                @JniType("std::string") String profileSubdir);
+ 
+         void captureThumbnail(
+                 JniPtr<NativeTabContentManager> self,
+diff --git a/chrome/browser/tab_ui/android/junit/src/org/chromium/chrome/browser/tab_ui/TabContentManagerUnitTest.java b/chrome/browser/tab_ui/android/junit/src/org/chromium/chrome/browser/tab_ui/TabContentManagerUnitTest.java
+index 3e91fb02c5..bf168fb2dc 100644
+--- a/chrome/browser/tab_ui/android/junit/src/org/chromium/chrome/browser/tab_ui/TabContentManagerUnitTest.java
++++ b/chrome/browser/tab_ui/android/junit/src/org/chromium/chrome/browser/tab_ui/TabContentManagerUnitTest.java
+@@ -9,6 +9,7 @@ import static org.junit.Assert.assertNotNull;
+ import static org.mockito.ArgumentMatchers.any;
+ import static org.mockito.ArgumentMatchers.anyBoolean;
+ import static org.mockito.ArgumentMatchers.anyInt;
++import static org.mockito.ArgumentMatchers.anyString;
+ import static org.mockito.ArgumentMatchers.eq;
+ import static org.mockito.Mockito.never;
+ import static org.mockito.Mockito.verify;
+@@ -61,7 +62,8 @@ public class TabContentManagerUnitTest {
+     @Before
+     public void setUp() {
+         TabContentManagerJni.setInstanceForTesting(mTabContentManagerJni);
+-        when(mTabContentManagerJni.init(any(), anyInt(), anyInt(), anyInt(), anyBoolean()))
++        when(mTabContentManagerJni.init(
++                        any(), anyInt(), anyInt(), anyInt(), anyBoolean(), anyString()))
+                 .thenAnswer(inv -> JniUniquePtr.createForTesting(NATIVE_PTR));
+ 
+         mContext = ContextUtils.getApplicationContext();
+diff --git a/chrome/browser/tabpersistence/android/java/src/org/chromium/chrome/browser/tabpersistence/TabStateDirectory.java b/chrome/browser/tabpersistence/android/java/src/org/chromium/chrome/browser/tabpersistence/TabStateDirectory.java
+index 32f8fd93f5..a0c7ca07a6 100644
+--- a/chrome/browser/tabpersistence/android/java/src/org/chromium/chrome/browser/tabpersistence/TabStateDirectory.java
++++ b/chrome/browser/tabpersistence/android/java/src/org/chromium/chrome/browser/tabpersistence/TabStateDirectory.java
+@@ -5,6 +5,8 @@
+ package org.chromium.chrome.browser.tabpersistence;
+ 
+ import android.content.Context;
++import android.content.SharedPreferences;
++import android.text.TextUtils;
+ 
+ import androidx.annotation.VisibleForTesting;
+ 
+@@ -31,6 +33,14 @@ public class TabStateDirectory {
+     /** The name of the directory where the state for tabbed mode is saved. */
+     @VisibleForTesting public static final String TABBED_MODE_DIRECTORY = "0";
+ 
++    /** Subdirectory under tabs/ holding isolated per-profile tab state folders. */
++    public static final String PROFILES_SUBDIRECTORY = "profiles";
++
++    public static final String DEFAULT_PROFILE_DIR = "Default";
++
++    private static final String PROFILE_PREFS_NAME = "titanium_browser_profiles";
++    private static final String KEY_ACTIVE_PROFILE_DIR = "active_profile_dir";
++
+     /** The name of the directory where the state for custom tabs is saved. */
+     public static final String CUSTOM_TABS_DIRECTORY = "custom_tabs";
+ 
+@@ -41,20 +51,111 @@ public class TabStateDirectory {
+     private static final Object CUSTOM_TABS_DIR_CREATION_LOCK = new Object();
+ 
+     private static @Nullable File sTabbedModeStateDirectory;
++    private static @Nullable String sTabbedModeStateProfileDir;
+     private static @Nullable File sCustomTabsStateDirectory;
+ 
++    /** Returns whether the given profile directory name represents the default profile. */
++    public static boolean isDefaultProfileDirectory(@Nullable String dirName) {
++        return TextUtils.isEmpty(dirName) || DEFAULT_PROFILE_DIR.equals(dirName);
++    }
++
++    /** Sanitizes a profile directory name into a safe single path segment. */
++    public static String sanitizeProfileDirSegment(@Nullable String dirName) {
++        if (isDefaultProfileDirectory(dirName)) return "";
++        StringBuilder sb = new StringBuilder();
++        for (int i = 0; i < dirName.length(); i++) {
++            char c = dirName.charAt(i);
++            if ((c >= 'a' && c <= 'z')
++                    || (c >= 'A' && c <= 'Z')
++                    || (c >= '0' && c <= '9')
++                    || c == '_'
++                    || c == '-') {
++                sb.append(c);
++            } else {
++                sb.append('_');
++            }
++        }
++        return sb.toString();
++    }
++
++    private static SharedPreferences getProfilePrefs() {
++        return ContextUtils.getApplicationContext()
++                .getSharedPreferences(PROFILE_PREFS_NAME, Context.MODE_PRIVATE);
++    }
++
++    /** Returns the active profile directory name, defaulting to {@link #DEFAULT_PROFILE_DIR}. */
++    public static String getActiveProfileDirectoryName() {
++        String saved = getProfilePrefs().getString(KEY_ACTIVE_PROFILE_DIR, DEFAULT_PROFILE_DIR);
++        return TextUtils.isEmpty(saved) ? DEFAULT_PROFILE_DIR : saved;
++    }
++
++    /** Returns empty string for the default profile or a sanitized directory segment otherwise. */
++    public static String getActiveProfileSubdirName() {
++        return sanitizeProfileDirSegment(getActiveProfileDirectoryName());
++    }
++
++    /** Persists the active profile directory name synchronously and invalidates cached dirs. */
++    public static void setActiveProfileDirectoryName(@Nullable String dirName) {
++        String normalized =
++                isDefaultProfileDirectory(dirName) ? DEFAULT_PROFILE_DIR : dirName.trim();
++        getProfilePrefs().edit().putString(KEY_ACTIVE_PROFILE_DIR, normalized).commit();
++        synchronized (TABBED_MODE_DIR_CREATION_LOCK) {
++            sTabbedModeStateDirectory = null;
++            sTabbedModeStateProfileDir = null;
++        }
++    }
++
++    /**
++     * Scopes a window tag to the active profile while leaving the default profile untouched.
++     */
++    public static String scopeTagForActiveProfile(String tag) {
++        String subdir = getActiveProfileSubdirName();
++        return TextUtils.isEmpty(subdir) ? tag : subdir + "__" + tag;
++    }
++
++    /** Deletes isolated tabbed state files for a non-default profile directory. */
++    public static void deleteProfileTabStateDirectory(@Nullable String dirName) {
++        String subdir = sanitizeProfileDirSegment(dirName);
++        if (TextUtils.isEmpty(subdir)) return;
++        File profileDir =
++                new File(new File(getOrCreateBaseStateDirectory(), PROFILES_SUBDIRECTORY), subdir);
++        deleteRecursively(profileDir);
++    }
++
++    private static void deleteRecursively(File file) {
++        if (!file.exists()) return;
++        if (file.isDirectory()) {
++            File[] children = file.listFiles();
++            if (children != null) {
++                for (File child : children) {
++                    deleteRecursively(child);
++                }
++            }
++        }
++        file.delete();
++    }
++
+     /**
+      * The folder where the state should be saved to.
+      * @return A file representing the directory that contains TabModelSelector states.
+      */
+     public static File getOrCreateTabbedModeStateDirectory() {
++        String activeSubdir = getActiveProfileSubdirName();
+         synchronized (TABBED_MODE_DIR_CREATION_LOCK) {
+-            if (sTabbedModeStateDirectory == null) {
+-                sTabbedModeStateDirectory =
+-                        new File(getOrCreateBaseStateDirectory(), TABBED_MODE_DIRECTORY);
+-                if (!sTabbedModeStateDirectory.exists() && !sTabbedModeStateDirectory.mkdirs()) {
+-                    Log.e(TAG, "Failed to create state folder: %s", sTabbedModeStateDirectory);
++            if (sTabbedModeStateDirectory == null
++                    || !activeSubdir.equals(sTabbedModeStateProfileDir)) {
++                File base = getOrCreateBaseStateDirectory();
++                File target =
++                        TextUtils.isEmpty(activeSubdir)
++                                ? new File(base, TABBED_MODE_DIRECTORY)
++                                : new File(
++                                        new File(new File(base, PROFILES_SUBDIRECTORY), activeSubdir),
++                                        TABBED_MODE_DIRECTORY);
++                if (!target.exists() && !target.mkdirs()) {
++                    Log.e(TAG, "Failed to create state folder: %s", target);
+                 }
++                sTabbedModeStateDirectory = target;
++                sTabbedModeStateProfileDir = activeSubdir;
+             }
+         }
+         return sTabbedModeStateDirectory;
+@@ -108,5 +209,6 @@ public class TabStateDirectory {
+ 
+     public static void resetTabbedModeStateDirectoryForTesting() {
+         sTabbedModeStateDirectory = null;
++        sTabbedModeStateProfileDir = null;
+     }
+ }
+diff --git a/chrome/browser/thumbnail/cc/thumbnail_cache.cc b/chrome/browser/thumbnail/cc/thumbnail_cache.cc
+index 80b6f222dc..b9ea38c8fc 100644
+--- a/chrome/browser/thumbnail/cc/thumbnail_cache.cc
++++ b/chrome/browser/thumbnail/cc/thumbnail_cache.cc
+@@ -18,6 +18,7 @@
+ #include "base/feature_list.h"
+ #include "base/files/file.h"
+ #include "base/files/file_path.h"
++#include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+ #include "base/metrics/field_trial_params.h"
+ #include "base/metrics/histogram_functions.h"
+@@ -72,14 +73,17 @@ base::TimeDelta ComputeDelay(base::TimeDelta mean_time) {
+ ThumbnailCache::ThumbnailCache(size_t default_cache_size,
+                                size_t compression_queue_max_size,
+                                size_t write_queue_max_size,
+-                               bool save_jpeg_thumbnails)
++                               bool save_jpeg_thumbnails,
++                               const std::string& profile_subdir)
+     : etc1_file_sequenced_task_runner_(
+           base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock()})),
+       jpeg_file_sequenced_task_runner_(
+           base::ThreadPool::CreateSequencedTaskRunner(
+               {base::MayBlock(), base::TaskPriority::USER_VISIBLE})),
+-      etc1_helper_(GetCacheDirectory(), etc1_file_sequenced_task_runner_),
+-      jpeg_helper_(GetCacheDirectory(), jpeg_file_sequenced_task_runner_),
++      etc1_helper_(GetCacheDirectoryForProfile(profile_subdir),
++                   etc1_file_sequenced_task_runner_),
++      jpeg_helper_(GetCacheDirectoryForProfile(profile_subdir),
++                   jpeg_file_sequenced_task_runner_),
+       compression_queue_max_size_(compression_queue_max_size),
+       write_queue_max_size_(write_queue_max_size),
+       capture_min_request_time_ms_(kDefaultCaptureMinRequestTimeMs),
+@@ -90,6 +94,14 @@ ThumbnailCache::ThumbnailCache(size_t default_cache_size,
+       save_jpeg_thumbnails_(save_jpeg_thumbnails),
+       read_in_progress_(false) {
+   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M163);
++  base::FilePath cache_dir = GetCacheDirectoryForProfile(profile_subdir);
++  if (cache_dir != GetCacheDirectory()) {
++    auto ensure_dir = base::BindRepeating(
++        [](const base::FilePath& dir) { base::CreateDirectory(dir); },
++        cache_dir);
++    etc1_file_sequenced_task_runner_->PostTask(FROM_HERE, ensure_dir);
++    jpeg_file_sequenced_task_runner_->PostTask(FROM_HERE, ensure_dir);
++  }
+   ScheduleRecordCacheMetrics(base::Minutes(1));
+ }
+ 
+@@ -207,6 +219,19 @@ base::FilePath ThumbnailCache::GetCacheDirectory() {
+   return *cache_dir;
+ }
+ 
++base::FilePath ThumbnailCache::GetCacheDirectoryForProfile(
++    const std::string& profile_subdir) {
++  if (profile_subdir.empty() || profile_subdir == "Default" ||
++      profile_subdir.find('/') != std::string::npos ||
++      profile_subdir.find('\\') != std::string::npos ||
++      profile_subdir.find("..") != std::string::npos) {
++    return GetCacheDirectory();
++  }
++  return GetCacheDirectory()
++      .AppendASCII("profiles")
++      .AppendASCII(profile_subdir);
++}
++
+ bool ThumbnailCache::CheckAndUpdateThumbnailMetaData(TabId tab_id,
+                                                      const GURL& url,
+                                                      bool force_update) {
+diff --git a/chrome/browser/thumbnail/cc/thumbnail_cache.h b/chrome/browser/thumbnail/cc/thumbnail_cache.h
+index 9a5fb62ba0..4e83832251 100644
+--- a/chrome/browser/thumbnail/cc/thumbnail_cache.h
++++ b/chrome/browser/thumbnail/cc/thumbnail_cache.h
+@@ -10,6 +10,7 @@
+ #include <list>
+ #include <map>
+ #include <set>
++#include <string>
+ #include <vector>
+ 
+ #include "base/containers/circular_deque.h"
+@@ -54,7 +55,8 @@ class ThumbnailCache : ThumbnailDelegate {
+   ThumbnailCache(size_t default_cache_size,
+                  size_t compression_queue_max_size,
+                  size_t write_queue_max_size,
+-                 bool save_jpeg_thumbnails);
++                 bool save_jpeg_thumbnails,
++                 const std::string& profile_subdir = std::string());
+ 
+   ThumbnailCache(const ThumbnailCache&) = delete;
+   ThumbnailCache& operator=(const ThumbnailCache&) = delete;
+@@ -95,6 +97,8 @@ class ThumbnailCache : ThumbnailDelegate {
+   // ThumbnailDelegate implementation
+   void InvalidateCachedThumbnail(Thumbnail* thumbnail) override;
+   static base::FilePath GetCacheDirectory();
++  static base::FilePath GetCacheDirectoryForProfile(
++      const std::string& profile_subdir);
+ 
+  private:
+   friend class ThumbnailCacheTest;
+diff --git a/chrome/browser/ui/android/multiwindow/java/src/org/chromium/chrome/browser/multiwindow/MultiInstancePersistentStore.java b/chrome/browser/ui/android/multiwindow/java/src/org/chromium/chrome/browser/multiwindow/MultiInstancePersistentStore.java
+index 772c66bca9..27d84c69e3 100644
+--- a/chrome/browser/ui/android/multiwindow/java/src/org/chromium/chrome/browser/multiwindow/MultiInstancePersistentStore.java
++++ b/chrome/browser/ui/android/multiwindow/java/src/org/chromium/chrome/browser/multiwindow/MultiInstancePersistentStore.java
+@@ -5,6 +5,7 @@
+ package org.chromium.chrome.browser.multiwindow;
+ 
+ import android.content.Context;
++import android.text.TextUtils;
+ import android.util.AtomicFile;
+ 
+ import androidx.annotation.VisibleForTesting;
+@@ -27,6 +28,8 @@ import java.io.FileOutputStream;
+ import java.io.IOException;
+ import java.util.Collections;
+ import java.util.HashSet;
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
+ import java.util.Set;
+ 
+ /**
+@@ -38,9 +41,15 @@ public class MultiInstancePersistentStore {
+     private static final String TAG = "MultiInstanceStore";
+     private static final String FILE_NAME = "multi_instance_data.pb";
+     private static final String DIR = "multi_instance";
++    private static final String PROFILE_PREFS_NAME = "titanium_browser_profiles";
++    private static final String KEY_ACTIVE_PROFILE_DIR = "active_profile_dir";
++    private static final String DEFAULT_PROFILE_DIR = "Default";
+ 
+     protected static @Nullable MultiInstanceData sData;
+     private static @Nullable AtomicFile sAtomicFile;
++    private static @Nullable String sLoadedProfileSubdir;
++    private static final Map<String, MultiInstanceData> sLatestSnapshotBySubdir =
++            new ConcurrentHashMap<>();
+     private static @Nullable SequencedTaskRunner sTaskRunner;
+ 
+     static {
+@@ -56,17 +65,73 @@ public class MultiInstancePersistentStore {
+ 
+     protected MultiInstancePersistentStore() {}
+ 
++    private static String getSanitizedProfileSubdir(@Nullable String dirName) {
++        if (TextUtils.isEmpty(dirName) || DEFAULT_PROFILE_DIR.equals(dirName)) return "";
++        StringBuilder sb = new StringBuilder();
++        for (int i = 0; i < dirName.length(); i++) {
++            char c = dirName.charAt(i);
++            if ((c >= 'a' && c <= 'z')
++                    || (c >= 'A' && c <= 'Z')
++                    || (c >= '0' && c <= '9')
++                    || c == '_'
++                    || c == '-') {
++                sb.append(c);
++            } else {
++                sb.append('_');
++            }
++        }
++        return sb.toString();
++    }
++
++    private static String getActiveProfileSubdir() {
++        String saved =
++                ContextUtils.getApplicationContext()
++                        .getSharedPreferences(PROFILE_PREFS_NAME, Context.MODE_PRIVATE)
++                        .getString(KEY_ACTIVE_PROFILE_DIR, DEFAULT_PROFILE_DIR);
++        return getSanitizedProfileSubdir(saved);
++    }
++
++    private static String getProtoFileNameForSubdir(String subdir) {
++        return TextUtils.isEmpty(subdir) ? FILE_NAME : "multi_instance_data_" + subdir + ".pb";
++    }
++
++    private static AtomicFile createAtomicFileForSubdir(String subdir) {
++        File dir = ContextUtils.getApplicationContext().getDir(DIR, Context.MODE_PRIVATE);
++        return new AtomicFile(new File(dir, getProtoFileNameForSubdir(subdir)));
++    }
++
++    /** Reloads multi-instance state when switching active browser profiles. */
++    public static void reloadForProfileChange() {
++        sAtomicFile = null;
++        sData = null;
++        sLoadedProfileSubdir = null;
++        ensureInitialized();
++    }
++
++    /** Deletes the persisted multi-instance proto for a deleted non-default profile. */
++    public static void deleteProfileStore(@Nullable String dirName) {
++        String subdir = getSanitizedProfileSubdir(dirName);
++        if (TextUtils.isEmpty(subdir)) return;
++        sLatestSnapshotBySubdir.remove(subdir);
++        final AtomicFile targetFile = createAtomicFileForSubdir(subdir);
++        getTaskRunner().execute(targetFile::delete);
++    }
++
+     @VisibleForTesting
+     static void ensureInitialized() {
+-        if (sData != null) return;
+-        sData = loadProtoFromFile();
++        String activeSubdir = getActiveProfileSubdir();
++        if (sData != null && activeSubdir.equals(sLoadedProfileSubdir)) return;
++        sAtomicFile = createAtomicFileForSubdir(activeSubdir);
++        sLoadedProfileSubdir = activeSubdir;
++        MultiInstanceData latest = sLatestSnapshotBySubdir.get(activeSubdir);
++        sData = latest != null ? latest : loadProtoFromFile();
+     }
+ 
+     private static AtomicFile getAtomicFile() {
+-        if (sAtomicFile == null) {
+-            File dir = ContextUtils.getApplicationContext().getDir(DIR, Context.MODE_PRIVATE);
+-            File file = new File(dir, FILE_NAME);
+-            sAtomicFile = new AtomicFile(file);
++        String activeSubdir = getActiveProfileSubdir();
++        if (sAtomicFile == null || !activeSubdir.equals(sLoadedProfileSubdir)) {
++            sAtomicFile = createAtomicFileForSubdir(activeSubdir);
++            sLoadedProfileSubdir = activeSubdir;
+         }
+         return sAtomicFile;
+     }
+@@ -92,25 +157,30 @@ public class MultiInstancePersistentStore {
+     }
+ 
+     protected static void saveProto(@Nullable Callback<Boolean> onComplete) {
+-        MultiInstanceData data = sData;
++        final MultiInstanceData data = sData;
+         if (data == null) {
+             if (onComplete != null) onComplete.onResult(false);
+             return;
+         }
++        // Capture destination profile file synchronously before enqueueing so a concurrent
++        // reloadForProfileChange() can never redirect this write into another profile's file.
++        final String targetSubdir =
++                sLoadedProfileSubdir != null ? sLoadedProfileSubdir : getActiveProfileSubdir();
++        final AtomicFile targetFile = createAtomicFileForSubdir(targetSubdir);
++        sLatestSnapshotBySubdir.put(targetSubdir, data);
+ 
+         getTaskRunner()
+                 .execute(
+                         () -> {
+                             boolean success = false;
+-                            AtomicFile atomicFile = getAtomicFile();
+                             FileOutputStream stream = null;
+                             try {
+-                                stream = atomicFile.startWrite();
++                                stream = targetFile.startWrite();
+                                 data.writeTo(stream);
+-                                atomicFile.finishWrite(stream);
++                                targetFile.finishWrite(stream);
+                                 success = true;
+                             } catch (IOException e) {
+-                                if (stream != null) atomicFile.failWrite(stream);
++                                if (stream != null) targetFile.failWrite(stream);
+                                 Log.e(TAG, "Failed to save multi-instance proto", e);
+                             }
+ 
+@@ -123,8 +193,12 @@ public class MultiInstancePersistentStore {
+     }
+ 
+     protected static void deleteProtoFile() {
++        final String targetSubdir =
++                sLoadedProfileSubdir != null ? sLoadedProfileSubdir : getActiveProfileSubdir();
++        final AtomicFile targetFile = createAtomicFileForSubdir(targetSubdir);
++        sLatestSnapshotBySubdir.remove(targetSubdir);
+         sData = null;
+-        getTaskRunner().execute(() -> getAtomicFile().delete());
++        getTaskRunner().execute(targetFile::delete);
+     }
+ 
+     static boolean containsMultiWindowModeCycleStartTime() {
+-- 
+2.53.0
+
