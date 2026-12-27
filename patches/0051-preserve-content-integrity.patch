@@ -8,11 +8,10 @@ unused mutation helpers without changing profile preferences or UI.
 
 ---
 diff --git a/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
+index 39081fa..a8a1f67 100644
 --- a/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
 +++ b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
-@@ -4,166 +4,10 @@
- 
- #include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+@@ -6,7 +6,2 @@
  
 -#include <algorithm>
 -#include <cmath>
@@ -20,10 +19,8 @@ diff --git a/third_party/blink/common/renderer_preferences/profile_fingerprint_s
 -#include <limits>
 -
  #include "base/no_destructor.h"
- #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
+@@ -16,153 +11,2 @@ namespace blink {
  
- namespace blink {
--
 -namespace {
 -
 -constexpr uint32_t kGlRgb = 0x1907;
@@ -174,12 +171,9 @@ diff --git a/third_party/blink/common/renderer_preferences/profile_fingerprint_s
 -}
 -
 -}  // namespace
- 
+-
  ProfileFingerprintSnapshot::ProfileFingerprintSnapshot() = default;
- ProfileFingerprintSnapshot::ProfileFingerprintSnapshot(
-@@ -216,249 +60,4 @@
-   return state_;
- }
+@@ -218,247 +62,2 @@ ProfileFingerprintSnapshot ProfileFingerprintState::Snapshot() const {
  
 -namespace fingerprint {
 -
@@ -428,11 +422,10 @@ diff --git a/third_party/blink/common/renderer_preferences/profile_fingerprint_s
 -}  // namespace fingerprint
  }  // namespace blink
 diff --git a/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h b/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
+index 2775374..60aeb46 100644
 --- a/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
 +++ b/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
-@@ -5,12 +5,9 @@
- #ifndef THIRD_PARTY_BLINK_PUBLIC_COMMON_RENDERER_PREFERENCES_PROFILE_FINGERPRINT_STATE_H_
- #define THIRD_PARTY_BLINK_PUBLIC_COMMON_RENDERER_PREFERENCES_PROFILE_FINGERPRINT_STATE_H_
+@@ -7,8 +7,5 @@
  
 -#include <cstddef>
  #include <cstdint>
@@ -441,11 +434,7 @@ diff --git a/third_party/blink/public/common/renderer_preferences/profile_finger
  
 -#include "base/containers/span.h"
  #include "base/no_destructor.h"
- #include "base/synchronization/lock.h"
- #include "third_party/blink/public/common/common_export.h"
-@@ -62,61 +59,6 @@
-   RendererPrefsObserver observer_ GUARDED_BY(lock_) = nullptr;
- };
+@@ -64,57 +61,2 @@ class BLINK_COMMON_EXPORT ProfileFingerprintState {
  
 -namespace fingerprint {
 -
@@ -503,25 +492,18 @@ diff --git a/third_party/blink/public/common/renderer_preferences/profile_finger
 -
 -}  // namespace fingerprint
  }  // namespace blink
- 
- #endif  // THIRD_PARTY_BLINK_PUBLIC_COMMON_RENDERER_PREFERENCES_PROFILE_FINGERPRINT_STATE_H_
 diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
+index 7a8d41d..31dc363 100644
 --- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 +++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
-@@ -26,10 +26,6 @@
-  */
- 
+@@ -28,6 +28,2 @@
  #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
 -#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
 -#include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
 -#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
 -#include "third_party/skia/include/core/SkBitmap.h"
  
- #include <math.h>
- 
-@@ -1473,48 +1469,6 @@
-   return image_bitmap;
- }
+@@ -1475,44 +1471,2 @@ scoped_refptr<StaticBitmapImage> HTMLCanvasElement::Snapshot(
  
 -namespace {
 -
@@ -566,35 +548,24 @@ diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc 
 -}  // namespace
 -
  String HTMLCanvasElement::ToDataURLInternal(
-     const String& mime_type,
-     const double& quality,
-@@ -1526,9 +1480,7 @@
-   ImageEncodingMimeType encoding_mime_type =
-       ImageEncoderUtils::ToEncodingMimeType(mime_type);
+@@ -1528,5 +1482,3 @@ String HTMLCanvasElement::ToDataURLInternal(
  
 -  scoped_refptr<StaticBitmapImage> image_bitmap =
 -      ApplyCanvasFingerprintNoise(Snapshot(source_buffer),
 -                                  GetExecutionContext());
 +  scoped_refptr<StaticBitmapImage> image_bitmap = Snapshot(source_buffer);
    if (image_bitmap) {
-     std::unique_ptr<ImageDataBuffer> data_buffer =
-         ImageDataBuffer::Create(image_bitmap);
-@@ -1632,8 +1584,7 @@
-       ImageEncoderUtils::ToEncodingMimeType(mime_type);
- 
+@@ -1634,4 +1586,3 @@ void HTMLCanvasElement::toBlob(V8BlobCallback* callback,
    CanvasAsyncBlobCreator* async_creator = nullptr;
 -  scoped_refptr<StaticBitmapImage> image_bitmap =
 -      ApplyCanvasFingerprintNoise(Snapshot(kBackBuffer), GetExecutionContext());
 +  scoped_refptr<StaticBitmapImage> image_bitmap = Snapshot(kBackBuffer);
    if (image_bitmap) {
-     auto* options = ImageEncodeOptions::Create();
-     options->setType(ImageEncoderUtils::MimeTypeName(encoding_mime_type));
 diff --git a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
+index 695bfbd..5f1c6f5 100644
 --- a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
 +++ b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
-@@ -7,12 +7,7 @@
- #include <memory>
- #include <utility>
+@@ -9,8 +9,3 @@
  
 -#include "base/compiler_specific.h"
  #include "base/feature_list.h"
@@ -603,11 +574,7 @@ diff --git a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
 -#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
 -#include "third_party/skia/include/core/SkBitmap.h"
  #include "base/metrics/histogram_functions.h"
- #include "base/numerics/safe_conversions.h"
- #include "base/task/single_thread_task_runner.h"
-@@ -608,43 +603,13 @@
-   }
- 
+@@ -610,35 +605,4 @@ ScriptPromise<Blob> OffscreenCanvas::convertToBlob(
    base::TimeTicks start_time = base::TimeTicks::Now();
 -  auto* execution_context = ExecutionContext::From(script_state);
    scoped_refptr<StaticBitmapImage> image_bitmap = context_->GetImage();
@@ -643,28 +610,20 @@ diff --git a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
 -      }
 -    }
      auto* resolver = MakeGarbageCollected<ScriptPromiseResolver<Blob>>(
-         script_state, exception_state.GetContext());
-     CanvasAsyncBlobCreator::ToBlobFunctionType function_type =
+@@ -647,2 +611,3 @@ ScriptPromise<Blob> OffscreenCanvas::convertToBlob(
          CanvasAsyncBlobCreator::kOffscreenCanvasConvertToBlobPromise;
 +    auto* execution_context = ExecutionContext::From(script_state);
      auto* async_creator = MakeGarbageCollected<CanvasAsyncBlobCreator>(
-         image_bitmap, options, function_type, start_time, execution_context,
-         resolver);
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+index 5be10ed..aa563c4 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-@@ -3,8 +3,6 @@
- // found in the LICENSE file.
- 
+@@ -5,4 +5,2 @@
  #include "third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.h"
 -#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
 -#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
  
- #include <inttypes.h>
- 
-@@ -1518,31 +1516,6 @@
-       SkIRect bounds =
-           snapshot->PaintImageForCurrentFrame().GetSkImageInfo().bounds();
+@@ -1520,27 +1518,2 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
        DCHECK(!bounds.intersect(SkIRect::MakeXYWH(sx, sy, sw, sh)));
 -    } else if (auto fp = ProfileFingerprintState::Get().Snapshot();
 -               fp.enabled && !fp.seed.empty() &&
@@ -692,23 +651,16 @@ diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_c
 -            image_data_pixmap.rowBytes(), sx, sy, fp.seed, origin);
 -      }
      }
-   }
- 
 diff --git a/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc b/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
+index 74e0ac6..3200c45 100644
 --- a/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
 +++ b/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
-@@ -24,8 +24,6 @@
-  */
- 
+@@ -26,4 +26,2 @@
  #include "third_party/blink/renderer/modules/webaudio/offline_audio_context.h"
 -#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
 -#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
  
- #include <optional>
- 
-@@ -579,24 +577,6 @@
-   Member<AudioBuffer> rendered_buffer = pending_render_targets_.front();
- 
+@@ -581,20 +579,2 @@ void OfflineAudioContext::OnChunkRendered() {
    CHECK(rendered_buffer);
 -  // Perturb rendered samples BEFORE resolving the promise (or firing the
 -  // completion event) so custom AudioBuffer.prototype.then getters cannot
@@ -729,14 +681,11 @@ diff --git a/third_party/blink/renderer/modules/webaudio/offline_audio_context.c
 -    }
 -  }
    // Keep the target queued across `Resolve()` so synchronous thenable getters
-   // can enqueue more chunks without starting a duplicate render.
-   resolver->Resolve(rendered_buffer.Get());
 diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+index fedf475..e1a2649 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
-@@ -12,12 +12,7 @@
- #include "base/numerics/checked_math.h"
- #include "base/numerics/safe_conversions.h"
+@@ -14,8 +14,3 @@
  #include "gpu/command_buffer/client/gles2_interface.h"
 -#include <algorithm>
 -#include <string>
@@ -745,11 +694,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_b
 -#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
 -#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
  #include "third_party/blink/public/platform/web_graphics_context_3d_provider.h"
- #include "third_party/blink/renderer/bindings/modules/v8/webgl_any.h"
- #include "third_party/blink/renderer/core/dom/document.h"
-@@ -932,73 +927,6 @@
-     ContextGL()->ReadPixels(x, y, width, height, format, type,
-                             reinterpret_cast<void*>(offset));
+@@ -934,69 +929,2 @@ void WebGL2RenderingContextBase::readPixels(GLint x,
    }
 -
 -  // Perturb PBO-backed readback in-place (preserving offset, PACK_ROW_LENGTH,
@@ -819,22 +764,15 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_b
 -    }
 -  }
  }
- 
- void WebGL2RenderingContextBase::RenderbufferStorageHelper(
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+index 0ab0a7c..ddc9323 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-@@ -25,7 +25,6 @@
- 
- #include "third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h"
+@@ -27,3 +27,2 @@
  #include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
 -#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
  
- #include <inttypes.h>
- 
-@@ -5514,20 +5513,6 @@
-     }
-     ContextGL()->ReadPixels(x, y, width, height, format, type, data);
+@@ -5516,16 +5515,2 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
    }
 -  if (auto fp = ProfileFingerprintState::Get().Snapshot();
 -      fp.enabled && !fp.seed.empty() && data && width > 0 && height > 0) {
@@ -851,5 +789,3 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
 -        fp.seed, origin);
 -  }
  }
- 
- void WebGLRenderingContextBase::RenderbufferStorageImpl(

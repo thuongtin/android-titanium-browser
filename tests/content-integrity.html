@@ -64,6 +64,46 @@ async function imageTest(c) {
   }
 }
 
+function checkRegions(gl, type, expected, label) {
+  const ArrayType = expected.constructor;
+  for (const [x, y] of [[3, 5], [-2, -1]]) {
+    const out = new ArrayType(7 * 6 * 4);
+    gl.readPixels(x, y, 7, 6, gl.RGBA, type, out);
+    for (let j = Math.max(0, -y); j < 6; ++j) {
+      // Only the in-bounds part has defined values.
+      const start = 4 * ((y + j) * size + Math.max(x, 0));
+      const row = out.subarray((j * 7 + Math.max(-x, 0)) * 4, (j + 1) * 7 * 4);
+      equal(row, expected.subarray(start, start + row.length), label + " region " + j);
+    }
+  }
+}
+
+function checkFloat(gl, format, type, ArrayType) {
+  const expected = new ArrayType(size * size * 4);
+  const sample = type === gl.FLOAT ? [0.25, -0.5, 1, 0] : [0x3400, 0xb800, 0x3c00, 0];
+  for (let i = 0; i < expected.length; i += 4) expected.set(sample, i);
+  gl.texImage2D(gl.TEXTURE_2D, 0, format, size, size, 0, gl.RGBA, type, expected);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+    throw Error("incomplete float framebuffer");
+  // WebGL2 guarantees FLOAT for a floating-point surface. HALF_FLOAT readback is optional.
+  const floats = new Float32Array(expected.length);
+  gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, floats);
+  for (let i = 0; i < floats.length; i += 4)
+    equal(floats.subarray(i, i + 4), [0.25, -0.5, 1, 0], "float texel");
+  checkRegions(gl, gl.FLOAT, floats, "float");
+  if (type === gl.HALF_FLOAT &&
+      (gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_TYPE) !== type ||
+       gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT) !== gl.RGBA)) return;
+  checkRegions(gl, type, expected, "native float");
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.PIXEL_PACK_BUFFER, expected.byteLength + 8, gl.STREAM_READ);
+  gl.readPixels(0, 0, size, size, gl.RGBA, type, 8);
+  const result = new ArrayType(expected.length);
+  gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 8, result);
+  equal(result, expected, "float PBO");
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+}
+
 function glTest(kind) {
   const gl = canvas().getContext(kind);
   if (!gl) throw Error(kind + " unavailable");
@@ -80,6 +120,7 @@ function glTest(kind) {
   read(data);
   equal(data, expected, kind);
   equal(src, expected, "texture input");
+  checkRegions(gl, gl.UNSIGNED_BYTE, expected, kind);
   if (kind === "webgl2") {
     const stride = (size + 2) * 4;
     const padded = new Uint8Array((size + 2) * stride).fill(123);
@@ -94,6 +135,16 @@ function glTest(kind) {
     const result = new Uint8Array(padded.length);
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, result);
     equal(result, padded, "PBO including padding");
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.pixelStorei(gl.PACK_ROW_LENGTH, 0);
+    gl.pixelStorei(gl.PACK_SKIP_ROWS, 0);
+    gl.pixelStorei(gl.PACK_SKIP_PIXELS, 0);
+    if (gl.getExtension("EXT_color_buffer_float")) {
+      checkFloat(gl, gl.RGBA32F, gl.FLOAT, Float32Array);
+      checkFloat(gl, gl.RGBA16F, gl.HALF_FLOAT, Uint16Array);
+    } else if (gl.getExtension("EXT_color_buffer_half_float")) {
+      checkFloat(gl, gl.RGBA16F, gl.HALF_FLOAT, Uint16Array);
+    }
   }
   if (gl.getError() !== gl.NO_ERROR) throw Error(kind + " GL error");
 }

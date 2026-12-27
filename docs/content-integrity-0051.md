@@ -21,10 +21,12 @@ trước đây không được sửa lại.
 Mỗi lần cần đủ 5 dòng PASS. WebGL không khả dụng là thiếu điều kiện kiểm thử.
 Trang chỉ dùng dữ liệu tổng hợp tại chỗ. Kiểm tra float16 chạy khi API hỗ trợ.
 
-Trong `tests/run-proxy-tests.sh` tại e92531d, các dòng 131, 133–139, 154,
-156–158 và 163–166 kiểm tra trực tiếp patch lịch sử. Chúng vẫn có thể đạt dù
-mã sau tích hợp đã thay đổi. Thay các điều kiện đó bằng kiểm tra nguồn sau
-khi áp dụng cả chuỗi và chạy trang trên. Thay phần mô phỏng biến đổi ở mục
-2c (ca 1–7), giữ ca 8 về preloading và các kiểm tra ngoài phạm vi. Khi chuyển
-gate, giữ độ phủ định dạng float, half-float, vùng con và tọa độ âm của WebGL
-trên các bản hỗ trợ. Trang hiện kiểm tra WebGL RGBA8 trực tiếp và qua PBO.
+Đặt `TITANIUM_REPLAY_SRC` trỏ tới thư mục gốc của mã Chromium đã áp dụng
+đầy đủ chuỗi patch rồi chạy `bash tests/run-proxy-tests.sh`. Mục 2c kiểm tra
+tám tệp Blink và giữ các ca 8–10 về preloading, hồ sơ ẩn danh và worker.
+Nếu thiếu biến này, script chỉ đối chiếu các dòng thêm và xóa trong patch.
+Kiểm tra nguồn không thay thế việc chạy trang trên Titanium.
+
+Trang kiểm tra RGBA8 trực tiếp và qua PBO, vùng con, tọa độ âm và vùng đệm.
+Nếu được hỗ trợ, WebGL2 kiểm tra thêm RGBA32F và RGBA16F. Trang chỉ đọc
+trực tiếp HALF_FLOAT khi trình duyệt công bố hỗ trợ cặp RGBA và HALF_FLOAT.
