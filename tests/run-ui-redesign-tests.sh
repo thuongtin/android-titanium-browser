@@ -68,7 +68,7 @@ for token in ("SingBoxCoreManager.isCoreAvailable()", "singBoxRadio.setVisibilit
               "BrowserProfileProxyConfig.parsePort(", "\"TitaniumProxyTest\""):
     need(proxy, token)
 need(J + "BrowserProfileManagerSheet.java", "if (info.isDefault || info.isActive) return;")
-need(J + "BrowserProfileManagerSheet.java", "moreButton.setContentDescription(")
+need(J + "BrowserProfileManagerSheet.java", "item.setContentDescription(")
 need(J + "BrowserProfileFingerprintDialog.java", "browser_profile_fp_regenerate_confirm_title")
 need(J + "BrowserProfileUi.java", "dialog.setCanceledOnTouchOutside(false);")
 need(L + "browser_profile_proxy_dialog.xml", 'app:endIconMode="password_toggle"')
@@ -148,12 +148,27 @@ for rel in sorted(owned):
                 assert c.get(ANDROID + "singleLine") == "true", f"{rel}: {cid} must be singleLine"
                 assert c.get(APP + "ensureMinTouchTargetSize") == "true", f"{rel}: {cid} touch"
                 assert "Material3.Chip" in c.get("style", ""), f"{rel}: {cid} M3 chip style"
-row = ET.fromstring(src(L + "browser_profile_list_item.xml")).find(
-    ".//*[@" + ANDROID + "id='@+id/profile_item_chip_row']")
-checks += 2
-assert row is not None and row.tag.endswith(".chip.ChipGroup"), "profile chip row must be a ChipGroup"
-assert {c.get(ANDROID + "id") for c in row} == {
-    "@+id/profile_item_proxy_chip", "@+id/profile_item_fp_chip"}, "profile chip row children"
+# A row has one focus target. Only the switcher switches on a row tap.
+row = ET.fromstring(src(L + "browser_profile_list_item.xml"))
+assert row.get(ANDROID + "minHeight") == "72dp"
+assert row.get(ANDROID + "focusable") == "true"
+assert not any(el.tag.endswith(("Chip", "Button")) for el in row.iter())
+name = row.find(".//*[@" + ANDROID + "id='@+id/profile_item_name']")
+assert name is not None and name.get(ANDROID + "maxLines") == "2"
+assert name.get(ANDROID + "ellipsize") == "end"
+checks += 5
+for token in ("if (quick) switchProfile(info);", "else manage(info.dirName);",
+              "screenWidthDp >= 760", "fontScale <= 1.35f", "manage(null)",
+              "setAccessibilityPaneTitle(", "getOnBackPressedDispatcher()",
+              "SOFT_INPUT_ADJUST_RESIZE", "if (selected == 1) BrowserProfileProxyDialog.mask(page)",
+              "SingBoxCoreManager.runningPort(", "R.string.profile_quick_blocked",
+              "create.setMinHeight(dp(48))", "R.drawable.arrow_back_24px"):
+    need(sheet, token)
+editor = J + "BrowserProfileEditorDialog.java"
+for token in ("swatchRow.addView(swatch, touchPx, touchPx)", "dp(context, 48)",
+              "swatch.setContentDescription(", "BrowserProfileUi.bindAvatar(",
+              "switchNowCheck.setOnCheckedChangeListener(", "isDuplicateName("):
+    need(editor, token)
 
 # Redesign patches: series header style, no U+2014, no literal braces inside new grd messages.
 redesign = [p for p in patches if int(os.path.basename(p)[:4]) >= 25]
@@ -259,3 +274,51 @@ class SwitchTest {
 """)
 PY
 "$JAVA" -ea "$TMP_DIR/SwitchTest.java"
+
+echo "=== UI-4. Run the manager selection logic on compact and expanded windows ==="
+python3 - "$WORK_SRC/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java" "$TMP_DIR/NavigationTest.java" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+selection = source.split("private void manage(", 1)[1].split("boolean split =", 1)[1]
+selection = selection.split("Runnable back =", 1)[0]
+selection = selection.replace("mContext.getResources().getConfiguration().", "")
+Path(sys.argv[2]).write_text("""
+import java.util.*;
+class NavigationTest {
+    static class BrowserProfileInfo {
+        String dirName, displayName;
+        boolean isActive;
+        BrowserProfileInfo(int index) {
+            dirName = "P" + index;
+            displayName = "Hồ sơ làm việc ".repeat(3).substring(0, 40);
+            isActive = index == 47;
+        }
+    }
+    static List<BrowserProfileInfo> profiles = new ArrayList<>();
+    static String open(int screenWidthDp, float fontScale, String directory) {
+        boolean split = """ + selection + """
+        return (split ? "split" : detailOnly ? "detail" : "list")
+                + "/" + (selection == null ? "" : selection.dirName);
+    }
+    public static void main(String[] args) {
+        assert open(376, 1, null).equals("list/");
+        assert open(900, 1, null).equals("split/");
+        for (int n = 0; n < 100; n++) profiles.add(new BrowserProfileInfo(n));
+        for (String language : List.of("vi", "en")) {
+            Locale.setDefault(Locale.forLanguageTag(language));
+            assert open(376, 1, null).equals("list/");
+            assert open(376, 2, "P99").equals("detail/P99");
+            assert open(759, 1, "P0").equals("detail/P0");
+            assert open(760, 1.35f, null).equals("split/P47");
+            assert open(900, 1, "P99").equals("split/P99");
+            assert open(900, 2, null).equals("list/");
+            assert open(900, 2, "P47").equals("detail/P47");
+            assert open(376, 1, "deleted").equals("list/");
+        }
+    }
+}
+""")
+PY
+"$JAVA" -ea "$TMP_DIR/NavigationTest.java"

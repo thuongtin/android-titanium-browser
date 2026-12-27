@@ -1,0 +1,600 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sat, 26 Dec 2026 21:52:00 -0800
+Subject: [PATCH] Simplify profile rows, editor controls and bottom bar entry
+
+---
+diff --git a/chrome/android/java/res/layout/browser_profile_editor_dialog.xml b/chrome/android/java/res/layout/browser_profile_editor_dialog.xml
+index de08e7f..77f3864 100644
+--- a/chrome/android/java/res/layout/browser_profile_editor_dialog.xml
++++ b/chrome/android/java/res/layout/browser_profile_editor_dialog.xml
+@@ -44,7 +44,7 @@ found in the LICENSE file.
+                 android:layout_weight="1"
+                 android:ellipsize="end"
+                 android:importantForAccessibility="no"
+-                android:maxLines="1"
++                android:maxLines="2"
+                 android:textAppearance="@style/TextAppearance.TextLarge.Primary" />
+         </LinearLayout>
+ 
+@@ -56,8 +56,7 @@ found in the LICENSE file.
+             app:counterEnabled="true"
+             app:counterMaxLength="40"
+             app:errorEnabled="true"
+-            app:helperText="@string/browser_profile_editor_helper"
+-            app:helperTextEnabled="true">
++            app:helperTextEnabled="false">
+ 
+             <com.google.android.material.textfield.TextInputEditText
+                 android:id="@+id/profile_name_input"
+@@ -83,15 +82,15 @@ found in the LICENSE file.
+             android:id="@+id/profile_color_swatch_row"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:layout_marginStart="-6dp"
+-            app:chipSpacingHorizontal="0dp"
++            android:layout_marginStart="0dp"
++            app:chipSpacingHorizontal="4dp"
+             app:chipSpacingVertical="0dp" />
+ 
+         <CheckBox
+             android:id="@+id/profile_switch_now_checkbox"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:layout_marginStart="-6dp"
++            android:layout_marginStart="0dp"
+             android:layout_marginTop="8dp"
+             android:checked="false"
+             android:minHeight="48dp"
+diff --git a/chrome/android/java/res/layout/browser_profile_list_item.xml b/chrome/android/java/res/layout/browser_profile_list_item.xml
+index 2f74b65..ae4679b 100644
+--- a/chrome/android/java/res/layout/browser_profile_list_item.xml
++++ b/chrome/android/java/res/layout/browser_profile_list_item.xml
+@@ -1,124 +1,60 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<!--
+-Copyright 2026 The Chromium Authors
+-Use of this source code is governed by a BSD-style license that can be
+-found in the LICENSE file.
+--->
++<!-- Copyright 2026 The Chromium Authors
++     Use of this source code is governed by a BSD-style license that can be
++     found in the LICENSE file. -->
+ <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:app="http://schemas.android.com/apk/res-auto"
+-    android:id="@+id/profile_item_root"
+     android:layout_width="match_parent"
+     android:layout_height="wrap_content"
+-    android:layout_marginVertical="2dp"
++    android:minHeight="72dp"
+     android:background="@drawable/browser_profile_row_background"
+-    android:clickable="true"
+     android:focusable="true"
+-    android:orientation="vertical"
+-    android:paddingStart="12dp"
+-    android:paddingTop="8dp"
+-    android:paddingEnd="4dp"
+-    android:paddingBottom="4dp">
++    android:gravity="center_vertical"
++    android:orientation="horizontal"
++    android:paddingHorizontal="12dp"
++    android:paddingVertical="10dp">
++
++    <TextView
++        android:id="@+id/profile_item_avatar"
++        android:layout_width="40dp"
++        android:layout_height="40dp"
++        android:gravity="center"
++        android:importantForAccessibility="no"
++        android:textSize="17sp"
++        android:textStyle="bold" />
+ 
+     <LinearLayout
+-        android:layout_width="match_parent"
++        android:layout_width="0dp"
+         android:layout_height="wrap_content"
+-        android:gravity="center_vertical"
+-        android:minHeight="48dp"
+-        android:orientation="horizontal">
++        android:layout_marginStart="12dp"
++        android:layout_weight="1"
++        android:importantForAccessibility="noHideDescendants"
++        android:orientation="vertical">
+ 
+         <TextView
+-            android:id="@+id/profile_item_avatar"
+-            android:layout_width="40dp"
+-            android:layout_height="40dp"
+-            android:gravity="center"
+-            android:importantForAccessibility="no"
+-            android:includeFontPadding="false"
+-            android:textColor="@android:color/white"
+-            android:textSize="17sp"
+-            android:textStyle="bold" />
+-
+-        <LinearLayout
+-            android:layout_width="0dp"
++            android:id="@+id/profile_item_name"
++            android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:layout_marginStart="16dp"
+-            android:layout_weight="1"
+-            android:importantForAccessibility="no"
+-            android:orientation="vertical">
+-
+-            <TextView
+-                android:id="@+id/profile_item_name"
+-                android:layout_width="wrap_content"
+-                android:layout_height="wrap_content"
+-                android:ellipsize="end"
+-                android:importantForAccessibility="no"
+-                android:maxLines="3"
+-                android:textAppearance="@style/TextAppearance.TextLarge.Primary" />
+-
+-            <TextView
+-                android:id="@+id/profile_item_meta"
+-                android:layout_width="wrap_content"
+-                android:layout_height="wrap_content"
+-                android:ellipsize="end"
+-                android:importantForAccessibility="no"
+-                android:maxLines="3"
+-                android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
+-        </LinearLayout>
+-
+-        <ImageView
+-            android:id="@+id/profile_item_active_check"
+-            android:layout_width="24dp"
+-            android:layout_height="24dp"
+-            android:layout_marginStart="8dp"
+-            android:importantForAccessibility="no"
+-            android:src="@drawable/ic_profile_check_circle_20dp"
+-            android:visibility="gone"
+-            app:tint="?attr/colorPrimary" />
++            android:ellipsize="end"
++            android:fontFamily="sans-serif-medium"
++            android:maxLines="2"
++            android:textColor="?attr/colorOnSurface"
++            android:textSize="16sp" />
+ 
+-        <Button
+-            android:id="@+id/profile_item_more"
+-            android:layout_width="wrap_content"
++        <TextView
++            android:id="@+id/profile_item_meta"
++            android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:minHeight="48dp"
+-            android:background="?attr/selectableItemBackgroundBorderless"
+-            android:scaleType="center"
+-            android:text="@string/profile_quick_edit"
+-            app:tint="?attr/colorOnSurfaceVariant" />
++            android:layout_marginTop="2dp"
++            android:textColor="?attr/colorOnSurfaceVariant"
++            android:textSize="14sp" />
+     </LinearLayout>
+ 
+-    <!-- ChipGroup wraps the fingerprint chip onto its own line when a long proxy
+-         endpoint fills the row on narrow phones, so both chips stay fully visible
+-         and tappable. Each chip is also capped to the row width and ellipsized. -->
+-    <com.google.android.material.chip.ChipGroup
+-        android:id="@+id/profile_item_chip_row"
+-        android:layout_width="match_parent"
+-        android:layout_height="wrap_content"
+-        android:layout_marginStart="56dp"
+-        app:chipSpacingHorizontal="8dp"
+-        app:chipSpacingVertical="0dp"
+-        app:singleLine="false">
+-
+-        <com.google.android.material.chip.Chip
+-            android:id="@+id/profile_item_proxy_chip"
+-            style="@style/Widget.Material3.Chip.Assist"
+-            android:layout_width="wrap_content"
+-            android:layout_height="wrap_content"
+-            android:ellipsize="end"
+-            android:maxWidth="280dp"
+-            android:singleLine="true"
+-            app:chipIcon="@drawable/ic_profile_proxy_20dp"
+-            app:chipIconSize="18dp"
+-            app:ensureMinTouchTargetSize="true" />
+-
+-        <com.google.android.material.chip.Chip
+-            android:id="@+id/profile_item_fp_chip"
+-            style="@style/Widget.Material3.Chip.Assist"
+-            android:layout_width="wrap_content"
+-            android:layout_height="wrap_content"
+-            android:ellipsize="end"
+-            android:maxWidth="240dp"
+-            android:singleLine="true"
+-            app:chipIcon="@drawable/ic_profile_fingerprint_20dp"
+-            app:chipIconSize="18dp"
+-            app:ensureMinTouchTargetSize="true" />
+-    </com.google.android.material.chip.ChipGroup>
++    <ImageView
++        android:id="@+id/profile_item_active_check"
++        android:layout_width="20dp"
++        android:layout_height="20dp"
++        android:layout_marginStart="8dp"
++        android:importantForAccessibility="no"
++        android:src="@drawable/ic_profile_check_circle_20dp"
++        android:tint="?attr/colorPrimary" />
+ </LinearLayout>
+diff --git a/chrome/android/java/res/layout/browser_profile_manager_sheet.xml b/chrome/android/java/res/layout/browser_profile_manager_sheet.xml
+index 5d7a4aa..50a7bb4 100644
+--- a/chrome/android/java/res/layout/browser_profile_manager_sheet.xml
++++ b/chrome/android/java/res/layout/browser_profile_manager_sheet.xml
+@@ -1,133 +1,45 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<!--
+-Copyright 2026 The Chromium Authors
+-Use of this source code is governed by a BSD-style license that can be
+-found in the LICENSE file.
+--->
++<!-- Copyright 2026 The Chromium Authors
++     Use of this source code is governed by a BSD-style license that can be
++     found in the LICENSE file. -->
+ <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:app="http://schemas.android.com/apk/res-auto"
+     android:layout_width="match_parent"
+     android:layout_height="wrap_content"
+     android:orientation="vertical"
+-    android:paddingBottom="16dp">
++    android:paddingHorizontal="12dp"
++    android:paddingBottom="12dp">
+ 
+-    <View
+-        android:id="@+id/profile_sheet_drag_handle"
+-        android:layout_width="32dp"
+-        android:layout_height="4dp"
+-        android:layout_gravity="center_horizontal"
+-        android:layout_marginTop="12dp"
+-        android:layout_marginBottom="12dp"
+-        android:importantForAccessibility="no" />
+-
+-    <LinearLayout
++    <TextView
++        android:id="@+id/profile_sheet_title"
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+-        android:gravity="center_vertical"
+-        android:orientation="horizontal"
+-        android:paddingStart="24dp"
+-        android:paddingEnd="16dp"
+-        android:paddingBottom="12dp">
+-
+-        <LinearLayout
+-            android:layout_width="0dp"
+-            android:layout_height="wrap_content"
+-            android:layout_weight="1"
+-            android:orientation="vertical">
+-
+-            <TextView
+-                android:id="@+id/profile_sheet_title"
+-                android:layout_width="wrap_content"
+-                android:layout_height="wrap_content"
+-                android:accessibilityHeading="true"
+-                android:text="@string/browser_profiles_title"
+-                android:textAppearance="@style/TextAppearance.Headline.Primary" />
+-
+-            <TextView
+-                android:id="@+id/profile_sheet_subtitle"
+-                android:layout_width="wrap_content"
+-                android:layout_height="wrap_content"
+-                android:layout_marginTop="2dp"
+-                android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
+-        </LinearLayout>
+-
+-        <com.google.android.material.button.MaterialButton
+-            android:id="@+id/profile_sheet_add_button"
+-            style="@style/Widget.Material3.Button.TonalButton.Icon"
+-            android:layout_width="wrap_content"
+-            android:layout_height="wrap_content"
+-            android:minHeight="48dp"
+-            android:text="@string/browser_profile_new_button"
+-            android:textAllCaps="false"
+-            app:icon="@drawable/ic_profile_add_20dp"
+-            app:iconSize="20dp" />
+-    </LinearLayout>
++        android:accessibilityHeading="true"
++        android:paddingHorizontal="12dp"
++        android:paddingTop="20dp"
++        android:paddingBottom="12dp"
++        android:text="@string/profile_quick_switch"
++        android:textColor="?attr/colorOnSurface"
++        android:textSize="22sp" />
+ 
+     <ScrollView
+-        android:id="@+id/profile_list_scroll"
+         android:layout_width="match_parent"
+         android:layout_height="0dp"
+-        android:layout_weight="1"
+-        android:fadeScrollbars="true"
+-        android:scrollbarStyle="outsideOverlay">
++        android:layout_weight="1">
+ 
+         <LinearLayout
+             android:id="@+id/profile_list_container"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:orientation="vertical"
+-            android:paddingHorizontal="12dp" />
++            android:orientation="vertical" />
+     </ScrollView>
+ 
+-    <LinearLayout
+-        android:id="@+id/profile_empty_state_card"
++    <com.google.android.material.button.MaterialButton
++        android:id="@+id/profile_manage_button"
++        style="?attr/materialButtonOutlinedStyle"
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+-        android:layout_marginHorizontal="16dp"
+-        android:layout_marginTop="12dp"
+-        android:background="@drawable/browser_profile_section_background"
+-        android:orientation="horizontal"
+-        android:padding="16dp">
+-
+-        <ImageView
+-            android:layout_width="24dp"
+-            android:layout_height="24dp"
+-            android:layout_marginEnd="16dp"
+-            android:importantForAccessibility="no"
+-            android:src="@drawable/ic_browser_profiles_24dp"
+-            app:tint="?attr/colorPrimary" />
+-
+-        <LinearLayout
+-            android:layout_width="0dp"
+-            android:layout_height="wrap_content"
+-            android:layout_weight="1"
+-            android:orientation="vertical">
+-
+-            <TextView
+-                android:id="@+id/profile_empty_title"
+-                android:layout_width="wrap_content"
+-                android:layout_height="wrap_content"
+-                android:text="@string/browser_profile_empty_title"
+-                android:textAppearance="@style/TextAppearance.TextMediumThick.Primary" />
+-
+-            <TextView
+-                android:id="@+id/profile_empty_description"
+-                android:layout_width="wrap_content"
+-                android:layout_height="wrap_content"
+-                android:layout_marginTop="4dp"
+-                android:text="@string/browser_profile_empty_description"
+-                android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
+-
+-            <com.google.android.material.button.MaterialButton
+-                android:id="@+id/profile_empty_create_button"
+-                style="@style/Widget.Material3.Button.TextButton"
+-                android:layout_width="wrap_content"
+-                android:layout_height="wrap_content"
+-                android:layout_marginStart="-12dp"
+-                android:layout_marginTop="4dp"
+-                android:minHeight="48dp"
+-                android:text="@string/browser_profile_create_first_button"
+-                android:textAllCaps="false" />
+-        </LinearLayout>
+-    </LinearLayout>
++        android:layout_marginTop="8dp"
++        android:minHeight="48dp"
++        android:text="@string/browser_profile_manage_action"
++        android:textAllCaps="false" />
+ </LinearLayout>
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+index e8783d2..59ef9b1 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+@@ -68,10 +68,14 @@ public final class BrowserProfileEditorDialog {
+                         context,
+                         content,
+                         isEdit ? R.string.save : R.string.browser_profile_create_confirm);
+-        if (!isEdit)
+-            page.body.addView(
+-                    BrowserProfileUi.note(context, context.getString(R.string.profile_quick_new)));
+         Button positive = page.save;
++        positive.setLayoutParams(new android.widget.LinearLayout.LayoutParams(-1, -2));
++        ((android.widget.LinearLayout.LayoutParams) positive.getLayoutParams())
++                .setMargins(
++                        BrowserProfileUi.dp(context, 24),
++                        0,
++                        BrowserProfileUi.dp(context, 24),
++                        BrowserProfileUi.dp(context, 12));
+         if (isEdit) {
+             nameInput.setText(editing.displayName);
+             nameInput.setSelection(editing.displayName.length());
+@@ -124,28 +128,20 @@ public final class BrowserProfileEditorDialog {
+             final int idx = i;
+             FrameLayout swatch = new FrameLayout(context);
+             swatch.setMinimumHeight(touchPx);
+-            swatch.setPaddingRelative(8, 4, 12, 4);
+             View circle = new View(context);
+             GradientDrawable fill = new GradientDrawable();
+             fill.setShape(GradientDrawable.OVAL);
+             fill.setColor(BrowserProfileInfo.getPaletteColor(idx));
+             circle.setBackground(fill);
+             swatch.addView(
+-                    circle,
+-                    new FrameLayout.LayoutParams(
+-                            circlePx, circlePx, Gravity.START | Gravity.CENTER_VERTICAL));
++                    circle, new FrameLayout.LayoutParams(circlePx, circlePx, Gravity.CENTER));
+             ImageView check = new ImageView(context);
+             check.setImageResource(R.drawable.ic_profile_check_20dp);
+             check.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+             check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+             FrameLayout.LayoutParams checkLp =
+-                    new FrameLayout.LayoutParams(
+-                            checkPx, checkPx, Gravity.START | Gravity.CENTER_VERTICAL);
+-            checkLp.setMarginStart((circlePx - checkPx) / 2);
++                    new FrameLayout.LayoutParams(checkPx, checkPx, Gravity.CENTER);
+             swatch.addView(check, checkLp);
+-            TextView label = BrowserProfileUi.note(context, BrowserProfileUi.colorName(context, i));
+-            label.setPaddingRelative(circlePx + BrowserProfileUi.dp(context, 8), 0, 0, 0);
+-            swatch.addView(label, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL));
+             swatch.setClickable(true);
+             swatch.setFocusable(true);
+             swatch.setOnClickListener(
+@@ -155,7 +151,7 @@ public final class BrowserProfileEditorDialog {
+                         refreshSwatches.run();
+                     });
+             swatchViews[i] = swatch;
+-            swatchRow.addView(swatch);
++            swatchRow.addView(swatch, touchPx, touchPx);
+         }
+         refreshSwatches.run();
+ 
+@@ -166,11 +162,16 @@ public final class BrowserProfileEditorDialog {
+                     updatePreview.run();
+                     page.dirty =
+                             editing == null
+-                                    ? !raw.isEmpty() || selectedColor[0] != initialColorIndex
++                                    ? switchNowCheck.isChecked()
++                                            || !raw.isEmpty()
++                                            || selectedColor[0] != initialColorIndex
+                                     : !trimmed.equals(editing.displayName)
+                                             || selectedColor[0] != editing.colorIndex;
+                     if (TextUtils.isEmpty(trimmed)) {
+-                        inputLayout.setError(context.getString(R.string.profile_quick_enter));
++                        inputLayout.setError(
++                                page.dirty
++                                        ? context.getString(R.string.profile_quick_enter)
++                                        : null);
+                         positive.setEnabled(false);
+                         return;
+                     }
+@@ -190,6 +191,7 @@ public final class BrowserProfileEditorDialog {
+                     positive.setEnabled(page.dirty);
+                 };
+ 
++        switchNowCheck.setOnCheckedChangeListener((v, checked) -> validate.run());
+         onColor[0] = validate;
+         nameInput.addTextChangedListener(
+                 new TextWatcher() {
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
+index 07f859c..0ddd084 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
+@@ -6,6 +6,7 @@ package org.chromium.chrome.browser.profiles;
+ 
+ import android.content.Context;
+ import android.content.res.Configuration;
++import android.graphics.Color;
+ import android.graphics.drawable.GradientDrawable;
+ import android.view.View;
+ import android.widget.Button;
+@@ -118,7 +119,10 @@ final class BrowserProfileUi {
+         avatar.setText(BrowserProfileInfo.getInitial(displayName));
+         GradientDrawable bg = new GradientDrawable();
+         bg.setShape(GradientDrawable.OVAL);
+-        bg.setColor(BrowserProfileInfo.getPaletteColor(colorIndex));
++        int fill = BrowserProfileInfo.getPaletteColor(colorIndex);
++        bg.setColor(fill);
++        avatar.setTextColor(Color.luminance(fill) > 0.179f ? Color.BLACK : Color.WHITE);
++        avatar.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 18);
+         avatar.setBackground(bg);
+     }
+ 
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
+index 473ee63..1f68da1 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
+@@ -9,11 +9,8 @@ import android.content.res.ColorStateList;
+ import android.graphics.Color;
+ import android.graphics.drawable.GradientDrawable;
+ import android.graphics.drawable.RippleDrawable;
+-import android.view.Menu;
+-import android.view.MenuItem;
+ import android.view.View;
+ import android.widget.ImageView;
+-import android.widget.PopupMenu;
+ import android.widget.TextView;
+ 
+ import org.chromium.base.Callback;
+@@ -26,15 +23,11 @@ import org.chromium.chrome.browser.profiles.BrowserProfileProxyConfig;
+ import org.chromium.chrome.browser.profiles.Profile;
+ import org.chromium.chrome.browser.profiles.ProfileManager;
+ 
+-import java.util.ArrayList;
+ import java.util.List;
+ 
+ /** A single accessible target. Switching profiles always requires an explicit choice. */
+ @NullMarked
+ public class BottomBarProfileController implements ProfileManager.Observer, Destroyable {
+-    private static final int MANAGE_MENU_ITEM_ID = 10000;
+-    private static final int PROFILE_MENU_GROUP = 0;
+-    private static final int MANAGE_MENU_GROUP = 1;
+     private static final int PILL_FILL_ALPHA = 0x1F;
+     private static final int PILL_RIPPLE_ALPHA = 0x33;
+ 
+@@ -47,7 +40,6 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+     private final Callback<@Nullable Profile> mProfileCallback = (profile) -> refresh();
+ 
+     private @Nullable BottomBarProfileSwitcherDelegate mDelegate;
+-    private List<BrowserProfileInfo> mProfiles = new ArrayList<>();
+     private int mActiveIndex = -1;
+ 
+     public BottomBarProfileController(
+@@ -65,7 +57,6 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+                         mDelegate.openBrowserProfileManager();
+                     }
+                 });
+-        mChipButton.setOnLongClickListener(v -> showQuickSwitchPopup());
+ 
+         ProfileManager.addObserver(this);
+         mProfileSupplier.addSyncObserverAndCallIfNonNull(mProfileCallback);
+@@ -104,7 +95,6 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+         }
+ 
+         List<BrowserProfileInfo> profiles = ProfileManager.getBrowserProfiles();
+-        mProfiles = profiles;
+         mActiveIndex = -1;
+         for (int i = 0; i < profiles.size(); i++) {
+             if (profiles.get(i).isActive) {
+@@ -158,49 +148,6 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+         mChipButton.setContentDescription(description);
+     }
+ 
+-    private boolean showQuickSwitchPopup() {
+-        refresh();
+-        if (mProfiles.isEmpty()) return false;
+-        PopupMenu popup = new PopupMenu(mContext, mChipButton);
+-        Menu menu = popup.getMenu();
+-        for (int i = 0; i < mProfiles.size(); i++) {
+-            BrowserProfileInfo info = mProfiles.get(i);
+-            BrowserProfileProxyConfig proxy = ProfileManager.getBrowserProfileProxy(info.dirName);
+-            String name =
+-                    proxy.isEnabled()
+-                            ? info.displayName + " · " + proxy.getTypeLabel()
+-                            : info.displayName;
+-            MenuItem item = menu.add(PROFILE_MENU_GROUP, i, i, name);
+-            item.setCheckable(true);
+-            item.setChecked(info.isActive);
+-        }
+-        menu.setGroupCheckable(PROFILE_MENU_GROUP, true, true);
+-        menu.add(
+-                MANAGE_MENU_GROUP,
+-                MANAGE_MENU_ITEM_ID,
+-                mProfiles.size(),
+-                mContext.getString(R.string.browser_profile_manage_action));
+-        popup.setOnMenuItemClickListener(
+-                item -> {
+-                    if (mDelegate == null) return false;
+-                    int id = item.getItemId();
+-                    if (id == MANAGE_MENU_ITEM_ID) {
+-                        mDelegate.openBrowserProfileManager();
+-                        return true;
+-                    }
+-                    if (id >= 0 && id < mProfiles.size()) {
+-                        BrowserProfileInfo selected = mProfiles.get(id);
+-                        if (!selected.isActive) {
+-                            mDelegate.switchToBrowserProfile(selected.dirName);
+-                        }
+-                        return true;
+-                    }
+-                    return false;
+-                });
+-        popup.show();
+-        return true;
+-    }
+-
+     @Override
+     public void onProfileAdded(Profile profile) {
+         refresh();
