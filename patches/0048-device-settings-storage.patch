@@ -1,0 +1,327 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sun, 27 Dec 2026 12:00:00 -0800
+Subject: [PATCH] Protect device settings from malformed records and stale edits
+
+---
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java
+index 5b28d25..e0ff78d 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java
+@@ -4,6 +4,15 @@
+ 
+ package org.chromium.chrome.browser.profiles;
+ 
++import android.util.JsonReader;
++import android.util.JsonToken;
++import android.util.JsonWriter;
++
++import org.chromium.build.annotations.Nullable;
++
++import java.io.IOException;
++import java.io.StringReader;
++import java.io.StringWriter;
+ import java.nio.charset.StandardCharsets;
+ import java.security.SecureRandom;
+ import java.util.Arrays;
+@@ -12,8 +21,7 @@ import java.util.List;
+ import java.util.Locale;
+ 
+ /**
+- * Pure-Java deterministic per-profile fingerprint configuration and preset catalog.
+- * Zero Android dependencies so it can be unit-tested directly on a host JVM.
++ * Deterministic per-profile fingerprint configuration and preset catalog.
+  */
+ public final class BrowserProfileFingerprintConfig {
+     public static final String PRESET_US_PIXEL9 = "us_pixel9";
+@@ -310,68 +318,60 @@ public final class BrowserProfileFingerprintConfig {
+     }
+ 
+     public String toJson() {
+-        return "{\"enabled\":"
+-                + enabled
+-                + ",\"presetId\":\""
+-                + escapeJson(presetId)
+-                + "\",\"seedHex\":\""
+-                + escapeJson(seedHex)
+-                + "\"}";
+-    }
+-
+-    public static BrowserProfileFingerprintConfig fromJson(String raw) {
+-        if (raw == null || raw.trim().isEmpty()) {
+-            return disabled();
++        StringWriter out = new StringWriter();
++        try (JsonWriter writer = new JsonWriter(out)) {
++            writer.beginObject();
++            writer.name("enabled").value(enabled);
++            writer.name("presetId").value(presetId);
++            writer.name("seedHex").value(seedHex);
++            writer.endObject();
++        } catch (IOException impossible) {
++            throw new AssertionError(impossible);
+         }
+-        boolean enabled = extractJsonBool(raw, "enabled", false);
+-        String presetId = extractJsonString(raw, "presetId", PRESET_US_PIXEL9);
+-        String seedHex = extractJsonString(raw, "seedHex", "");
+-        return new BrowserProfileFingerprintConfig(enabled, presetId, seedHex);
++        return out.toString();
+     }
+ 
+-    private static String escapeJson(String s) {
+-        if (s == null) return "";
+-        StringBuilder sb = new StringBuilder(s.length());
+-        for (int i = 0; i < s.length(); i++) {
+-            char c = s.charAt(i);
+-            if (c == '\\' || c == '"') sb.append('\\');
+-            sb.append(c);
+-        }
+-        return sb.toString();
+-    }
+-
+-    private static boolean extractJsonBool(String json, String key, boolean fallback) {
+-        String token = "\"" + key + "\":";
+-        int idx = json.indexOf(token);
+-        if (idx < 0) return fallback;
+-        int start = idx + token.length();
+-        while (start < json.length() && Character.isWhitespace(json.charAt(start))) start++;
+-        if (json.startsWith("true", start)) return true;
+-        if (json.startsWith("false", start)) return false;
+-        return fallback;
++    public static BrowserProfileFingerprintConfig fromJson(@Nullable String raw) {
++        BrowserProfileFingerprintConfig parsed = parseStored(raw);
++        return parsed == null ? disabled() : parsed;
+     }
+ 
+-    private static String extractJsonString(String json, String key, String fallback) {
+-        String token = "\"" + key + "\":\"";
+-        int idx = json.indexOf(token);
+-        if (idx < 0) return fallback;
+-        int start = idx + token.length();
+-        StringBuilder sb = new StringBuilder();
+-        boolean esc = false;
+-        for (int i = start; i < json.length(); i++) {
+-            char c = json.charAt(i);
+-            if (esc) {
+-                sb.append(c);
+-                esc = false;
+-            } else if (c == '\\') {
+-                esc = true;
+-            } else if (c == '"') {
+-                return sb.toString();
+-            } else {
+-                sb.append(c);
++    // Missing preferences are editable. Unknown schemas and damaged records are read-only.
++    static @Nullable BrowserProfileFingerprintConfig parseStored(@Nullable String raw) {
++        if (raw == null) return disabled();
++        Boolean enabled = null;
++        String preset = null;
++        String seed = null;
++        try (JsonReader reader = new JsonReader(new StringReader(raw))) {
++            reader.beginObject();
++            while (reader.hasNext()) {
++                switch (reader.nextName()) {
++                    case "enabled":
++                        if (enabled != null || reader.peek() != JsonToken.BOOLEAN) return null;
++                        enabled = reader.nextBoolean();
++                        break;
++                    case "presetId":
++                        if (preset != null || reader.peek() != JsonToken.STRING) return null;
++                        preset = reader.nextString();
++                        break;
++                    case "seedHex":
++                        if (seed != null || reader.peek() != JsonToken.STRING) return null;
++                        seed = reader.nextString();
++                        break;
++                    default:
++                        return null;
++                }
+             }
++            reader.endObject();
++            if (reader.peek() != JsonToken.END_DOCUMENT) return null;
++        } catch (IOException | IllegalStateException | NumberFormatException malformed) {
++            return null;
++        }
++        if (enabled == null || preset == null || !preset.equals(findPreset(preset).id)
++                || seed == null || ((enabled || !seed.isEmpty()) && !isValidSeedHex(seed))) {
++            return null;
+         }
+-        return fallback;
++        return new BrowserProfileFingerprintConfig(enabled, preset, seed);
+     }
+ 
+     @Override
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
+index 3bc7d6b..cd5f5a5 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
+@@ -11,6 +11,10 @@ import org.chromium.base.ContextUtils;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ 
++import java.util.HashMap;
++import java.util.Map;
++import java.util.Objects;
++
+ /** Persists per-profile deterministic fingerprint settings in SharedPreferences. */
+ @NullMarked
+ public final class BrowserProfileFingerprintStore {
+@@ -27,33 +31,85 @@ public final class BrowserProfileFingerprintStore {
+         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+     }
+ 
+-    public static BrowserProfileFingerprintConfig get(String dirName) {
+-        if (dirName == null || dirName.isEmpty()) {
+-            return BrowserProfileFingerprintConfig.disabled();
++    public enum SaveResult {
++        SAVED,
++        CONFLICT,
++        UNSUPPORTED,
++        WRITE_FAILED
++    }
++
++    // Process-local revisions also invalidate drafts across delete/recreate and A -> B -> A.
++    private static final Map<String, Long> sRevisions = new HashMap<>();
++
++    public static final class Snapshot {
++        public final BrowserProfileFingerprintConfig config;
++        public final boolean editable;
++        public final boolean hasSettings;
++        private final String mDirectory;
++        private final @Nullable String mRaw;
++        private final long mRevision;
++
++        private Snapshot(String directory, @Nullable String raw, boolean available) {
++            mDirectory = directory;
++            mRaw = raw;
++            hasSettings = raw != null;
++            mRevision = sRevisions.getOrDefault(directory, 0L);
++            BrowserProfileFingerprintConfig parsed =
++                    available ? BrowserProfileFingerprintConfig.parseStored(raw) : null;
++            editable = parsed != null;
++            config = parsed == null ? BrowserProfileFingerprintConfig.disabled() : parsed;
+         }
++    }
++
++    public static BrowserProfileFingerprintConfig get(String dirName) {
++        return snapshot(dirName).config;
++    }
++
++    public static synchronized Snapshot snapshot(String dirName) {
+         SharedPreferences prefs = getPrefs();
+-        if (prefs == null) {
+-            return BrowserProfileFingerprintConfig.disabled();
++        if (prefs == null || dirName == null || dirName.isEmpty()) {
++            return new Snapshot("", null, false);
++        }
++        try {
++            return new Snapshot(dirName, prefs.getString(KEY_PREFIX + dirName, null), true);
++        } catch (ClassCastException wrongPreferenceType) {
++            return new Snapshot(dirName, null, false);
+         }
+-        String raw = prefs.getString(KEY_PREFIX + dirName, null);
+-        return BrowserProfileFingerprintConfig.fromJson(raw);
+     }
+ 
+-    public static BrowserProfileFingerprintConfig set(
+-            String dirName, BrowserProfileFingerprintConfig config) {
+-        BrowserProfileFingerprintConfig normalized =
+-                config.enabled ? config.ensureSeed() : config;
++    static synchronized SaveResult save(
++            String dirName, Snapshot expected, @Nullable BrowserProfileFingerprintConfig draft) {
+         SharedPreferences prefs = getPrefs();
+-        if (prefs != null && dirName != null && !dirName.isEmpty()) {
+-            prefs.edit().putString(KEY_PREFIX + dirName, normalized.toJson()).commit();
++        if (prefs == null || dirName == null || dirName.isEmpty()) return SaveResult.WRITE_FAILED;
++        Snapshot current = snapshot(dirName);
++        if (!expected.editable || !current.editable) return SaveResult.UNSUPPORTED;
++        if (!dirName.equals(expected.mDirectory)
++                || current.mRevision != expected.mRevision
++                || !Objects.equals(current.mRaw, expected.mRaw)) {
++            return SaveResult.CONFLICT;
+         }
+-        return normalized;
++
++        String key = KEY_PREFIX + dirName;
++        SharedPreferences.Editor editor = prefs.edit();
++        if (draft == null) {
++            editor.remove(key);
++        } else {
++            editor.putString(key, (draft.enabled ? draft.ensureSeed() : draft).toJson());
++        }
++        if (!editor.commit()) {
++            // Android publishes edits in RAM before disk I/O. Restore the original for readers
++            // and retries, including an absent key. Never treat the rollback as a saved draft.
++            prefs.edit().putString(key, expected.mRaw).apply();
++            return SaveResult.WRITE_FAILED;
++        }
++        sRevisions.put(dirName, current.mRevision + 1);
++        return SaveResult.SAVED;
+     }
+ 
+-    public static void remove(String dirName) {
++    static synchronized boolean remove(String dirName) {
+         SharedPreferences prefs = getPrefs();
+-        if (prefs != null && dirName != null && !dirName.isEmpty()) {
+-            prefs.edit().remove(KEY_PREFIX + dirName).commit();
+-        }
++        if (dirName == null || dirName.isEmpty()) return false;
++        sRevisions.put(dirName, sRevisions.getOrDefault(dirName, 0L) + 1);
++        return prefs != null && prefs.edit().remove(KEY_PREFIX + dirName).commit();
+     }
+ }
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+index 3746fb4..1f1938e 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+@@ -314,12 +314,24 @@ public class ProfileManager {
+         return BrowserProfileFingerprintStore.get(dirName);
+     }
+ 
+-    public static BrowserProfileFingerprintConfig setBrowserProfileFingerprint(
++    /** A null config clears this profile's key after the same snapshot check as a save. */
++    public static BrowserProfileFingerprintStore.SaveResult saveBrowserProfileFingerprint(
++            String dirName,
++            BrowserProfileFingerprintStore.Snapshot expected,
++            @Nullable BrowserProfileFingerprintConfig config) {
++        ThreadUtils.assertOnUiThread();
++        BrowserProfileFingerprintStore.SaveResult result =
++                BrowserProfileFingerprintStore.save(dirName, expected, config);
++        if (result == BrowserProfileFingerprintStore.SaveResult.SAVED) {
++            syncProfileFingerprintForDirectory(dirName);
++        }
++        return result;
++    }
++
++    public static BrowserProfileFingerprintStore.SaveResult setBrowserProfileFingerprint(
+             String dirName, BrowserProfileFingerprintConfig config) {
+-        BrowserProfileFingerprintConfig saved =
+-                BrowserProfileFingerprintStore.set(dirName, config);
+-        syncProfileFingerprintForDirectory(dirName);
+-        return saved;
++        return saveBrowserProfileFingerprint(
++                dirName, BrowserProfileFingerprintStore.snapshot(dirName), config);
+     }
+ 
+     @CalledByNative
+@@ -335,9 +347,6 @@ public class ProfileManager {
+                             dirName, false, "", "", "", "", "", "", 0, 0.0f, 0, 0, "", "");
+             return;
+         }
+-        if (!BrowserProfileFingerprintConfig.isValidSeedHex(cfg.seedHex)) {
+-            cfg = BrowserProfileFingerprintStore.set(dirName, cfg.ensureSeed());
+-        }
+         BrowserProfileFingerprintConfig.Preset preset = cfg.getPreset();
+         ProfileManagerJni.get()
+                 .applyBrowserProfileFingerprint(
+@@ -430,7 +439,10 @@ public class ProfileManager {
+             clearPersistedProfileColorIndex(dirName);
+             LocalSocks5AuthBridge.stop(dirName);
+             BrowserProfileProxyStore.remove(dirName);
+-        BrowserProfileFingerprintStore.remove(dirName);
++            if (!BrowserProfileFingerprintStore.remove(dirName)
++                    && !BrowserProfileFingerprintStore.remove(dirName)) {
++                org.chromium.base.Log.e("ProfileManager", "Device settings cleanup failed");
++            }
+             SingBoxCoreManager.releasePortForProfile(dirName);
+             SingBoxCoreManager.syncFromStore();
+         }
