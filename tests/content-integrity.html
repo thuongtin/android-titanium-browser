@@ -1,0 +1,132 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Titanium content integrity</title>
+<pre id="log">Running…</pre>
+<script>
+"use strict";
+const size = 64;
+const pixels = new Uint8Array(size * size * 4);
+// Exact premultiplication round trips, including transparent black.
+for (let i = 0; i < pixels.length; i += 4) {
+  pixels.set([[0,0,0,0], [255,0,255,85], [0,255,0,170],
+              [i % 256, i >> 6, 127, 255]][(i >> 2) % 4], i);
+}
+
+function equal(actual, expected, label) {
+  if (actual.length !== expected.length) throw Error(label + " length");
+  for (let i = 0; i < expected.length; ++i) {
+    if (actual[i] !== expected[i])
+      throw Error(label + "[" + i + "] got " + actual[i] + ", expected " + expected[i]);
+  }
+}
+
+function canvas() {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  return c;
+}
+
+async function checkPng(blob, label) {
+  if (!blob || blob.type !== "image/png") throw Error(label + " missing PNG");
+  const bitmap = await createImageBitmap(blob);
+  const ctx = canvas().getContext("2d");
+  ctx.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  equal(ctx.getImageData(0, 0, size, size).data, pixels, label);
+}
+
+async function imageTest(c) {
+  const ctx = c.getContext("2d", {willReadFrequently: true});
+  const original = new ImageData(new Uint8ClampedArray(pixels), size, size);
+  let frame = original;
+  for (let i = 0; i < 16; i++) {
+    ctx.putImageData(frame, 0, 0);
+    frame = ctx.getImageData(0, 0, size, size);
+    equal(frame.data, pixels, "round trip " + i);
+  }
+  if (c instanceof HTMLCanvasElement) {
+    await checkPng(await (await fetch(c.toDataURL())).blob(), "toDataURL");
+    await checkPng(await new Promise(resolve => c.toBlob(resolve)), "toBlob");
+  } else {
+    await checkPng(await c.convertToBlob(), "convertToBlob");
+  }
+  equal(original.data, pixels, "input after export");
+  equal(ctx.getImageData(0, 0, size, size).data, pixels, "surface after export");
+  if (typeof Float16Array !== "undefined") {
+    const frame16 = ctx.getImageData(0, 0, size, size, {pixelFormat: "rgba-float16"});
+    if (frame16.data instanceof Float16Array) {
+      // Check exact endpoints only. Other channels can round during conversion.
+      for (let i = 0; i < pixels.length; i++) {
+        if ((pixels[i] === 0 || pixels[i] === 255) && frame16.data[i] !== pixels[i] / 255)
+          throw Error("float16 endpoint " + i);
+      }
+    }
+  }
+}
+
+function glTest(kind) {
+  const gl = canvas().getContext(kind);
+  if (!gl) throw Error(kind + " unavailable");
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  const src = pixels.slice();
+  src.set([31, 63, 127, 0]);
+  const expected = src.slice();
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D,
+                         gl.getParameter(gl.TEXTURE_BINDING_2D), 0);
+  const read = dest => gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, dest);
+  const data = new Uint8Array(src.length);
+  read(data);
+  equal(data, expected, kind);
+  equal(src, expected, "texture input");
+  if (kind === "webgl2") {
+    const stride = (size + 2) * 4;
+    const padded = new Uint8Array((size + 2) * stride).fill(123);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, padded, gl.STREAM_READ);
+    gl.pixelStorei(gl.PACK_ROW_LENGTH, size + 2);
+    gl.pixelStorei(gl.PACK_SKIP_ROWS, 1);
+    gl.pixelStorei(gl.PACK_SKIP_PIXELS, 1);
+    read(4);
+    for (let y = 0; y < size; ++y)
+      padded.set(expected.subarray(y * size * 4, (y + 1) * size * 4), (y + 1) * stride + 8);
+    const result = new Uint8Array(padded.length);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, result);
+    equal(result, padded, "PBO including padding");
+  }
+  if (gl.getError() !== gl.NO_ERROR) throw Error(kind + " GL error");
+}
+
+async function audioTest() {
+  const length = 8192;
+  const ctx = new OfflineAudioContext(2, length, 48000);
+  const source = ctx.createBufferSource();
+  const input = source.buffer = ctx.createBuffer(2, length, ctx.sampleRate);
+  const channels = [new Float32Array(length), Float32Array.from(
+    {length}, (_, i) => ((i % 127) - 63) / 256)];
+  channels.forEach((samples, i) => input.copyToChannel(samples, i));
+  source.connect(ctx.destination);
+  source.start();
+  const event = new Promise(resolve => ctx.oncomplete = e => resolve(e.renderedBuffer));
+  for (const buffer of [await ctx.startRendering(), await event, input]) {
+    channels.forEach((samples, i) => equal(buffer.getChannelData(i), samples, "audio " + i));
+  }
+}
+
+(async () => {
+  const results = [];
+  for (const [name, run] of [
+    ["Canvas", () => imageTest(canvas())],
+    ["OffscreenCanvas", () => imageTest(new OffscreenCanvas(size, size))],
+    ["WebGL", () => glTest("webgl")],
+    ["WebGL2", () => glTest("webgl2")],
+    ["OfflineAudioContext", audioTest],
+  ]) {
+    try { await run(); results.push("PASS " + name); }
+    catch (e) { results.push("FAIL " + name + " " + e); }
+    document.getElementById("log").textContent = results.join("\n");
+  }
+  document.title = results.every(r => r.startsWith("PASS")) ? "PASS" : "FAIL";
+})();
+</script>
