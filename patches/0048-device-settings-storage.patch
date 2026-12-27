@@ -151,7 +151,7 @@ index 5b28d25..e0ff78d 100644
  
      @Override
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
-index 3bc7d6b..25fa62a 100644
+index 3bc7d6b..cd5f5a5 100644
 --- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
 @@ -11,6 +11,10 @@ import org.chromium.base.ContextUtils;
@@ -165,7 +165,7 @@ index 3bc7d6b..25fa62a 100644
  /** Persists per-profile deterministic fingerprint settings in SharedPreferences. */
  @NullMarked
  public final class BrowserProfileFingerprintStore {
-@@ -27,33 +31,78 @@ public final class BrowserProfileFingerprintStore {
+@@ -27,33 +31,85 @@ public final class BrowserProfileFingerprintStore {
          return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
      }
  
@@ -185,6 +185,7 @@ index 3bc7d6b..25fa62a 100644
 +    public static final class Snapshot {
 +        public final BrowserProfileFingerprintConfig config;
 +        public final boolean editable;
++        public final boolean hasSettings;
 +        private final String mDirectory;
 +        private final @Nullable String mRaw;
 +        private final long mRevision;
@@ -192,6 +193,7 @@ index 3bc7d6b..25fa62a 100644
 +        private Snapshot(String directory, @Nullable String raw, boolean available) {
 +            mDirectory = directory;
 +            mRaw = raw;
++            hasSettings = raw != null;
 +            mRevision = sRevisions.getOrDefault(directory, 0L);
 +            BrowserProfileFingerprintConfig parsed =
 +                    available ? BrowserProfileFingerprintConfig.parseStored(raw) : null;
@@ -225,7 +227,7 @@ index 3bc7d6b..25fa62a 100644
 -        BrowserProfileFingerprintConfig normalized =
 -                config.enabled ? config.ensureSeed() : config;
 +    static synchronized SaveResult save(
-+            String dirName, Snapshot expected, BrowserProfileFingerprintConfig draft) {
++            String dirName, Snapshot expected, @Nullable BrowserProfileFingerprintConfig draft) {
          SharedPreferences prefs = getPrefs();
 -        if (prefs != null && dirName != null && !dirName.isEmpty()) {
 -            prefs.edit().putString(KEY_PREFIX + dirName, normalized.toJson()).commit();
@@ -240,8 +242,13 @@ index 3bc7d6b..25fa62a 100644
 -        return normalized;
 +
 +        String key = KEY_PREFIX + dirName;
-+        String value = (draft.enabled ? draft.ensureSeed() : draft).toJson();
-+        if (!prefs.edit().putString(key, value).commit()) {
++        SharedPreferences.Editor editor = prefs.edit();
++        if (draft == null) {
++            editor.remove(key);
++        } else {
++            editor.putString(key, (draft.enabled ? draft.ensureSeed() : draft).toJson());
++        }
++        if (!editor.commit()) {
 +            // Android publishes edits in RAM before disk I/O. Restore the original for readers
 +            // and retries, including an absent key. Never treat the rollback as a saved draft.
 +            prefs.edit().putString(key, expected.mRaw).apply();
@@ -263,18 +270,19 @@ index 3bc7d6b..25fa62a 100644
      }
  }
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
-index 3746fb4..4a692b7 100644
+index 3746fb4..1f1938e 100644
 --- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
-@@ -314,12 +314,23 @@ public class ProfileManager {
+@@ -314,12 +314,24 @@ public class ProfileManager {
          return BrowserProfileFingerprintStore.get(dirName);
      }
  
 -    public static BrowserProfileFingerprintConfig setBrowserProfileFingerprint(
++    /** A null config clears this profile's key after the same snapshot check as a save. */
 +    public static BrowserProfileFingerprintStore.SaveResult saveBrowserProfileFingerprint(
 +            String dirName,
 +            BrowserProfileFingerprintStore.Snapshot expected,
-+            BrowserProfileFingerprintConfig config) {
++            @Nullable BrowserProfileFingerprintConfig config) {
 +        ThreadUtils.assertOnUiThread();
 +        BrowserProfileFingerprintStore.SaveResult result =
 +                BrowserProfileFingerprintStore.save(dirName, expected, config);
@@ -295,7 +303,7 @@ index 3746fb4..4a692b7 100644
      }
  
      @CalledByNative
-@@ -335,9 +346,6 @@ public class ProfileManager {
+@@ -335,9 +347,6 @@ public class ProfileManager {
                              dirName, false, "", "", "", "", "", "", 0, 0.0f, 0, 0, "", "");
              return;
          }
@@ -305,7 +313,7 @@ index 3746fb4..4a692b7 100644
          BrowserProfileFingerprintConfig.Preset preset = cfg.getPreset();
          ProfileManagerJni.get()
                  .applyBrowserProfileFingerprint(
-@@ -430,7 +438,10 @@ public class ProfileManager {
+@@ -430,7 +439,10 @@ public class ProfileManager {
              clearPersistedProfileColorIndex(dirName);
              LocalSocks5AuthBridge.stop(dirName);
              BrowserProfileProxyStore.remove(dirName);

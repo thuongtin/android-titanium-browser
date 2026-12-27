@@ -153,7 +153,7 @@ class BrowserProfileFingerprintDialog {
         assert same(failed, state.candidate(true)) && onSaved.calls == 1;
         ProfileManager.result = SaveResult.SAVED;
         action.save(true);
-        assert same(defaults, ProfileManager.written) && onSaved.calls == 2 && onSaved.reset;
+        assert ProfileManager.written == null && onSaved.calls == 2 && onSaved.reset;
         for (var result : List.of(SaveResult.CONFLICT, SaveResult.UNSUPPORTED)) {
             page.save.enabled = clearButton.enabled = true;
             ProfileManager.result = result;

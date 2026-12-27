@@ -295,7 +295,7 @@ index aabd472..d2feb91 100644
 +        BrowserProfileFingerprintConfig current = expected.config;
 +        Draft state = new Draft(current);
 +        clearButton.setVisibility(
-+                same(current, BrowserProfileFingerprintConfig.disabled()) ? View.GONE : View.VISIBLE);
++                expected.hasSettings ? View.VISIBLE : View.GONE);
          BrowserProfileUi.Page page = new BrowserProfileUi.Page(context, content, R.string.save);
          Button picker = BrowserProfileUi.button(context, R.string.profile_quick_presets);
          LinearLayout controls = (LinearLayout) controlsContainer;
@@ -354,7 +354,7 @@ index aabd472..d2feb91 100644
                      BrowserProfileFingerprintConfig.Preset selected =
                              BrowserProfileFingerprintConfig.findPreset(state.presetId);
                      for (View option : optionViews) {
-@@ -146,77 +197,136 @@ public final class BrowserProfileFingerprintDialog {
+@@ -146,77 +197,137 @@ public final class BrowserProfileFingerprintDialog {
                          ((RadioButton) option.findViewById(R.id.fp_option_radio))
                                  .setChecked(checked);
                      }
@@ -379,12 +379,13 @@ index aabd472..d2feb91 100644
 -                    seedView.setText(
 -                            context.getString(
 -                                    R.string.browser_profile_fp_seed_label, preview.shortSeed()));
++                    boolean seedChanged = !state.seedHex.equals(current.seedHex);
 +                    status.setText(
 +                            !page.dirty
 +                                    ? (enabled ? R.string.emulation_on : R.string.emulation_idle)
 +                                    : !enabled
 +                                            ? R.string.emulation_turn_off
-+                                            : !state.seedHex.equals(current.seedHex)
++                                            : seedChanged
 +                                                    ? R.string.emulation_new_seed
 +                                                    : R.string.emulation_draft);
                  };
@@ -451,7 +452,7 @@ index aabd472..d2feb91 100644
 +                    state.seedHex = candidate.seedHex;
 +                }
 +                SaveResult result =
-+                        ProfileManager.saveBrowserProfileFingerprint(info.dirName, expected, candidate);
++                        ProfileManager.saveBrowserProfileFingerprint(info.dirName, expected, clear ? null : candidate);
 +                if (result == SaveResult.SAVED) {
 +                    onSaved.onSaved(candidate, clear);
 +                    return;
@@ -545,7 +546,7 @@ index aabd472..d2feb91 100644
      private static void previewRows(LinearLayout preview, boolean expanded) {
          for (int i = 0; i < preview.getChildCount(); i++) {
              preview.getChildAt(i)
-@@ -224,7 +334,7 @@ public final class BrowserProfileFingerprintDialog {
+@@ -224,7 +335,7 @@ public final class BrowserProfileFingerprintDialog {
          }
      }
  

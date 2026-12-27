@@ -94,6 +94,24 @@ public final class DeviceSettingsTest {
         assert !latest.config.enabled && latest.editable;
         assert BrowserProfileFingerprintStore.save("A", latest, draft) == SaveResult.SAVED;
         assert BrowserProfileFingerprintStore.save("A", old, off) == SaveResult.CONFLICT;
+        memory.put("profile_fp_B", legacy);
+        var active = BrowserProfileFingerprintStore.snapshot("A");
+        var disabled = new BrowserProfileFingerprintConfig(false, draft.presetId, seed);
+        assert BrowserProfileFingerprintStore.save("A", active, disabled) == SaveResult.SAVED;
+        var reopened = BrowserProfileFingerprintStore.snapshot("A");
+        assert reopened.hasSettings && !reopened.config.enabled;
+        assert seed.equals(reopened.config.seedHex) && "jp_s24".equals(reopened.config.presetId);
+        assert BrowserProfileFingerprintStore.save("A", active, null) == SaveResult.CONFLICT;
+        fail = true;
+        assert BrowserProfileFingerprintStore.save("A", reopened, null) == SaveResult.WRITE_FAILED;
+        assert disabled.toJson().equals(memory.get(KEY));
+        fail = false;
+        assert BrowserProfileFingerprintStore.save("A", reopened, null) == SaveResult.SAVED;
+        assert !BrowserProfileFingerprintStore.snapshot("A").hasSettings;
+        assert !memory.containsKey(KEY) && legacy.equals(memory.remove("profile_fp_B"));
+        assert BrowserProfileFingerprintStore.save("A", reopened, draft) == SaveResult.CONFLICT;
+        assert BrowserProfileFingerprintStore.save(
+                "A", BrowserProfileFingerprintStore.snapshot("A"), draft) == SaveResult.SAVED;
         fail = true;
         assert !BrowserProfileFingerprintStore.remove("A");
         fail = false;
