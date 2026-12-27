@@ -1,0 +1,60 @@
+"""Exercise patch 0004 with Chromium 159.0.8154.112 and no real profiles.
+
+Run python tests/profile-cleanup-0049.py PATH_TO_nuke_profile_directory_utils.cc
+Use --strict to fail on known safety violations too. This characterizes the
+original startup block. Update its extraction if a later patch replaces it.
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+# https://raw.githubusercontent.com/chromium/chromium/159.0.8154.112/chrome/browser/profiles/nuke_profile_directory_utils.cc
+DIGEST = "a30ef5c23dc653b430eae66e35e3ced6528a4158dea331809285513088cd115c"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--strict", action="store_true")
+    args = parser.parse_args()
+    native = args.source.read_text(encoding="utf-8")
+    if hashlib.sha256(native.encode()).hexdigest() != DIGEST:
+        parser.error("Expected unmodified Chromium 159.0.8154.112 source")
+    retry = native[native.index("namespace {"):native.index("void MarkProfileDirectoryForDeletion")]
+    patch = next((ROOT / "patches").glob("0004-*.patch")).read_text(encoding="utf-8")
+    block = patch.split("+  // Clean up any profile directories", 1)[1].splitlines()[1:]
+    end = block.index(" #endif")
+    if not end or any(not line.startswith("+") for line in block[:end]):
+        parser.error("Unexpected Android startup hunk")
+    startup = "\n".join(line[1:] for line in block[:end]) + "\n"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["git", "apply", ROOT / "patches/0049-profile-cleanup-tests.patch"],
+                       cwd=tmp, check=True)
+        folder = Path(tmp) / "chrome/test/titanium"
+        (folder / "retry.inc").write_text(retry, encoding="utf-8")
+        (folder / "startup.inc").write_text(startup, encoding="utf-8")
+        binary = folder / "test.exe"
+        subprocess.run([os.environ.get("CXX", "g++"), "-std=c++20", "-Wall", "-Wextra",
+                        "profile_cleanup_test.cc", "-o", binary], cwd=folder, check=True)
+        failed = False
+        for case in ("success", "callback_after_failure", "cancel", "profile_failure",
+                     "cache_failure", "restart", "reused_or_live", "retry_after_reuse"):
+            known = case not in ("success", "callback_after_failure", "cancel")
+            code = subprocess.run([binary, case], cwd=folder).returncode
+            if known and code == 1 and not args.strict:
+                print("XFAIL", case)
+            elif code or (known and not args.strict):
+                print("FAIL" if code else "XPASS", case, code)
+                failed = True
+            else:
+                print("PASS", case)
+        return int(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

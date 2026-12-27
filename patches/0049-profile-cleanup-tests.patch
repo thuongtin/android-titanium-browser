@@ -1,0 +1,184 @@
+From 002aba4223cc070d73ca588f4ecdfc008fa941da Mon Sep 17 00:00:00 2001
+From: Titanium Dev <dev@titanium.local>
+Date: Sun, 27 Dec 2026 01:07:02 -0800
+Subject: [PATCH] Characterize Android pending profile cleanup with isolated
+ native tests
+
+---
+ chrome/test/titanium/profile_cleanup_test.cc | 167 +++++++++++++++++++
+ 1 file changed, 167 insertions(+)
+ create mode 100644 chrome/test/titanium/profile_cleanup_test.cc
+
+diff --git a/chrome/test/titanium/profile_cleanup_test.cc b/chrome/test/titanium/profile_cleanup_test.cc
+new file mode 100644
+index 0000000..d8d7414
+--- /dev/null
++++ b/chrome/test/titanium/profile_cleanup_test.cc
+@@ -0,0 +1,167 @@
++// Standalone characterization test for Titanium Android startup.
++// tests/profile-cleanup-0049.py supplies both production fragments.
++// All paths are opaque strings. No filesystem or browser instance is used.
++#include <cassert>
++#include <functional>
++#include <map>
++#include <queue>
++#include <string>
++#include <utility>
++#include <vector>
++
++#define FROM_HERE 0
++#define CHECK(condition, ...) assert(condition)
++#define CHECK_LT(a, b, ...) assert((a) < (b))
++#define CHECK_LE(a, b, ...) assert((a) <= (b))
++
++namespace base {
++using OnceClosure = std::function<void()>;
++using TimeDelta = int;
++int Seconds(int n) { return n; }
++struct FilePath {
++  std::string name;
++  FilePath AppendASCII(const std::string& leaf) const { return {name + "/" + leaf}; }
++  bool operator<(const FilePath& other) const { return name < other.name; }
++};
++struct Value {
++  std::string name;
++  const std::string* GetIfString() const { return &name; }
++};
++using ListValue = std::vector<Value>;
++template <typename T>
++struct NoDestructor {
++  T value;
++  T& operator*() { return value; }
++};
++template <typename... Args>
++OnceClosure BindOnce(Args... args) { return std::bind(args...); }
++template <typename T>
++void UmaHistogramEnumeration(const char*, T) {}
++enum TaskPriority { BEST_EFFORT };
++enum TaskShutdownBehavior { SKIP_ON_SHUTDOWN };
++int MayBlock() { return 0; }
++std::queue<OnceClosure> tasks;
++struct ThreadPool {
++  static void PostDelayedTask(int, std::initializer_list<int>, OnceClosure task,
++                              TimeDelta delay) {
++    assert(delay == 1);
++    tasks.push(std::move(task));
++  }
++};
++std::map<std::string, int> failures;
++std::vector<std::string> attempts;
++bool DeletePathRecursively(const FilePath& path) {
++  attempts.push_back(path.name);
++  return failures[path.name]-- <= 0;
++}
++}  // namespace base
++
++namespace chrome {
++constexpr char kInitialProfile[] = "Default";
++void GetUserCacheDirectory(const base::FilePath& path, base::FilePath* cache) {
++  cache->name = "cache/" + path.name;
++}
++}  // namespace chrome
++namespace content {
++struct Runner {
++  void PostTask(int, base::OnceClosure task) { base::tasks.push(std::move(task)); }
++};
++Runner* GetUIThreadTaskRunner(int) {
++  static Runner runner;
++  return &runner;
++}
++}  // namespace content
++namespace ProfileMetrics {
++constexpr int DELETE_PROFILE_ABORTED = 0;
++void LogProfileDeleteUser(int) {}
++}  // namespace ProfileMetrics
++namespace prefs {
++constexpr int kProfilesDeleted = 0;
++}  // namespace prefs
++struct PrefService {
++  base::ListValue pending;
++  const base::ListValue& GetList(int) { return pending; }
++  void ClearPref(int) { pending.clear(); }
++};
++struct Process {
++  PrefService state;
++  PrefService* local_state() { return &state; }
++  Process* profile_manager() { return this; }
++  base::FilePath user_data_dir() { return {"data"}; }
++} process;
++Process* g_browser_process = &process;
++
++#include "retry.inc"
++void Startup() {
++#include "startup.inc"
++}
++
++void Drain() {
++  while (!base::tasks.empty()) {
++    auto task = std::move(base::tasks.front());
++    base::tasks.pop();
++    task();
++  }
++}
++
++// Each scenario runs in a fresh process. Return 1 for a violated safety
++// invariant so the runner can distinguish known failures from crashes.
++int main(int argc, char** argv) {
++  assert(argc == 2);
++  const std::string scenario = argv[1];
++  const base::FilePath path{"data/Profile 1"};
++  auto& pending = process.state.pending;
++  auto& attempts = base::attempts;
++  if (scenario == "cancel") {
++    assert(ScheduleProfileDirectoryForDeletion(path));
++    CancelProfileDeletion(path);
++    NukeDeletedProfilesFromDisk();
++    Startup();
++    return !attempts.empty() || !pending.empty();
++  }
++  if (scenario == "callback_after_failure") {
++    int callbacks = 0;
++    base::failures[path.name] = 3;
++    NukeProfileFromDisk(path, [&] { ++callbacks; });
++    Drain();
++    assert(attempts.size() == 6 && callbacks == 1);
++    return 0;
++  }
++  pending.push_back({"Profile 1"});
++  if (scenario == "success") {
++    Startup();
++    Drain();
++    return !pending.empty() || attempts.size() != 2;
++  }
++  if (scenario == "reused_or_live") {
++    // A replacement has the same basename. Startup has no identity token.
++    Startup();
++    Drain();
++    return !attempts.empty();
++  }
++  if (scenario == "retry_after_reuse") {
++    base::failures[path.name] = 1;
++    Startup();
++    assert(attempts.size() == 2);
++    // Simulate assigning this same path to another profile before retry.
++    attempts.clear();
++    Drain();
++    return !attempts.empty();
++  }
++  if (scenario == "restart") {
++    base::failures[path.name] = 1;
++    Startup();
++    assert(!base::tasks.empty());
++    base::tasks = {};  // SKIP_ON_SHUTDOWN. Preserve only the pref list.
++    attempts.clear();
++    Startup();
++    Drain();
++    return attempts.size() != 2 || !pending.empty();
++  }
++  assert(scenario == "profile_failure" || scenario == "cache_failure");
++  base::failures[scenario == "profile_failure" ? path.name : "cache/" + path.name] = 3;
++  Startup();
++  Drain();
++  assert(attempts.size() == 6);
++  return pending.size() != 1 || pending.front().name != "Profile 1";
++}
