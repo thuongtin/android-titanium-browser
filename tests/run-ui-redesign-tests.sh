@@ -97,6 +97,14 @@ assert src(probe).count("https://connectivitycheck.gstatic.com/generate_204") ==
 assert src(proxy).count("ProfileProbe.check(") == 1
 assert "SingBoxCoreManager.testConfig(" not in src(proxy)
 
+# The settings screen edits profiles outside the Activity-owned sheet.
+activity_patch = open(next(p for p in patches if "0042-quick-switch" in p), encoding="utf-8").read()
+resume = activity_patch.split("super.onResumeWithNative();", 1)[1].split("@@", 1)[0]
+assert "refreshProfileControls();" in resume
+refresh = activity_patch.split("private void refreshProfileControls()", 1)[1].split("}", 1)[0]
+assert "mProfileRail.refresh();" in refresh and "refreshBottomBarProfileSwitcher();" in refresh
+checks += 2
+
 # Secrets must never reach logcat from the profile UI.
 for rel in sorted(owned):
     if rel.endswith(".java"):

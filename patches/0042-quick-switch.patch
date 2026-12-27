@@ -40,29 +40,41 @@ index 49e4c0d..2f74b65 100644
              app:tint="?attr/colorOnSurfaceVariant" />
      </LinearLayout>
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
-index a019c0f..399f1e4 100644
+index a019c0f..55f3aaf 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
-@@ -678,4 +678,9 @@ public class ChromeTabbedActivity extends ChromeActivity
+@@ -678,4 +678,10 @@ public class ChromeTabbedActivity extends ChromeActivity
      private TabbedModeTabModelOrchestrator mTabModelOrchestrator;
      private boolean mIsSwitchingBrowserProfile;
 +    private @Nullable BrowserProfileManagerSheet mProfileSheet;
 +    private BrowserProfileManagerSheet.@Nullable Rail mProfileRail;
-+    private final Callback<Boolean> mRailFullscreen = fullscreen -> {
-+        if(mProfileRail!=null)mProfileRail.setFullscreen(fullscreen);
-+    };
++    private final Callback<Boolean> mRailFullscreen =
++            fullscreen -> {
++                if (mProfileRail != null) mProfileRail.setFullscreen(fullscreen);
++            };
      private @Nullable PrefChangeRegistrar mPrefChangeRegistrar;
      private TabModelSelectorBase mTabModelSelector;
-@@ -1718,4 +1723,8 @@ public class ChromeTabbedActivity extends ChromeActivity
+@@ -1718,4 +1724,12 @@ public class ChromeTabbedActivity extends ChromeActivity
  
              super.finishNativeInitialization();
-+            if(isTablet() && mContentContainer!=null && mContentContainer.getChildCount()>0){
-+                mProfileRail=new BrowserProfileManagerSheet.Rail(mContentContainer,this::openBrowserProfileManager);
-+                getFullscreenManager().getPersistentFullscreenModeSupplier().addSyncObserverAndCallIfNonNull(mRailFullscreen);
++            if (isTablet() && mContentContainer != null && mContentContainer.getChildCount() > 0) {
++                mProfileRail =
++                        new BrowserProfileManagerSheet.Rail(
++                                mContentContainer, this::openBrowserProfileManager);
++                getFullscreenManager()
++                        .getPersistentFullscreenModeSupplier()
++                        .addSyncObserverAndCallIfNonNull(mRailFullscreen);
 +            }
  
              TabbedStartupCoordinator.onNativeInitialized(originalProfile);
-@@ -4087,4 +4096,18 @@ public class ChromeTabbedActivity extends ChromeActivity
+@@ -1806,4 +1820,6 @@ public class ChromeTabbedActivity extends ChromeActivity
+ 
+         super.onResumeWithNative();
++        // Settings has a separate profile sheet and can edit the list while this activity is paused.
++        if (ProfileManager.isInitialized()) refreshProfileControls();
+         handlePendingProfileSwitchIntent(getIntent());
+ 
+@@ -4087,4 +4103,18 @@ public class ChromeTabbedActivity extends ChromeActivity
                          if (!navigation.hasCommitted()) return;
  
 +                        if (tab == getActivityTab() && !tab.isIncognito() && hasWindowFocus()
@@ -81,47 +93,58 @@ index a019c0f..399f1e4 100644
 +                        }
                          // Show the sync error message even if the navigation happened on incognito.
                          Profile profile = getOriginalProfile();
-@@ -5664,4 +5687,5 @@ public class ChromeTabbedActivity extends ChromeActivity
+@@ -5664,4 +5694,5 @@ public class ChromeTabbedActivity extends ChromeActivity
      @SuppressWarnings("NullAway")
      public void onDestroyInternal() {
 +        if (mProfileSheet != null) mProfileSheet.dismiss();
  
          if (mPrefChangeRegistrar != null) {
-@@ -5735,4 +5759,8 @@ public class ChromeTabbedActivity extends ChromeActivity
+@@ -5735,4 +5766,10 @@ public class ChromeTabbedActivity extends ChromeActivity
          }
  
-+        if(mProfileRail!=null){
-+            getFullscreenManager().getPersistentFullscreenModeSupplier().removeObserver(mRailFullscreen);
-+            mProfileRail=null;
++        if (mProfileRail != null) {
++            getFullscreenManager()
++                    .getPersistentFullscreenModeSupplier()
++                    .removeObserver(mRailFullscreen);
++            mProfileRail = null;
 +        }
          if (isTablet()) ChromeAccessibilityUtil.get().removeObserver(mCompositorViewHolder);
          ChromeAccessibilityUtil.get().removeObserver(mLayoutManager);
-@@ -6354,6 +6382,11 @@ public class ChromeTabbedActivity extends ChromeActivity
+@@ -6354,6 +6391,18 @@ public class ChromeTabbedActivity extends ChromeActivity
      @Override
      public void openBrowserProfileManager() {
 +        showProfileManager(null);
++    }
++
++    private void refreshProfileControls() {
++        if (mProfileRail != null) mProfileRail.refresh();
++        ToolbarManager toolbar = getToolbarManager();
++        if (toolbar != null) toolbar.refreshBottomBarProfileSwitcher();
 +    }
 +
 +    private void showProfileManager(@Nullable Runnable retry) {
          if (isFinishing() || isDestroyed() || !ProfileManager.isInitialized()) return;
 -        new BrowserProfileManagerSheet(
 +        if (mProfileSheet != null && mProfileSheet.isShowing()) return;
-+        mProfileSheet = new BrowserProfileManagerSheet(
++        mProfileSheet =
++                new BrowserProfileManagerSheet(
                          this,
                          new BrowserProfileManagerSheet.Delegate() {
-@@ -6365,4 +6398,5 @@ public class ChromeTabbedActivity extends ChromeActivity
+@@ -6365,11 +6414,13 @@ public class ChromeTabbedActivity extends ChromeActivity
                              @Override
                              public void onProfilesChanged() {
-+                                if(mProfileRail!=null)mProfileRail.refresh();
-                                 ToolbarManager tm = getToolbarManager();
-                                 if (tm != null) {
-@@ -6370,6 +6404,9 @@ public class ChromeTabbedActivity extends ChromeActivity
-                                 }
+-                                ToolbarManager tm = getToolbarManager();
+-                                if (tm != null) {
+-                                    tm.refreshBottomBarProfileSwitcher();
+-                                }
++                                refreshProfileControls();
                              }
 -                        })
 -                .show();
-+                        },mProfileRail!=null && mProfileRail.isShown(),()->{
-+                            if(mProfileRail!=null)mProfileRail.toggle();
++                        },
++                        mProfileRail != null && mProfileRail.isShown(),
++                        () -> {
++                            if (mProfileRail != null) mProfileRail.toggle();
 +                        });
 +        if (retry == null) mProfileSheet.show();
 +        else mProfileSheet.showBlocked(retry);

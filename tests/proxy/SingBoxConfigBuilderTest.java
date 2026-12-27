@@ -750,12 +750,32 @@ public final class SingBoxConfigBuilderTest {
         }
     }
 
+    private static void testEquivalentCoreRefreshesSlotIdentity() {
+        libbox.Libbox.resetForTest();
+        BrowserProfileProxyConfig old = BrowserProfileProxyConfig.singBox("socks://127.0.0.1:9900#old");
+        BrowserProfileProxyConfig updated = BrowserProfileProxyConfig.singBox("socks://127.0.0.1:9900#new");
+        try {
+            check(SingBoxCoreManager.syncAllProfiles(Map.of("Work", old)), "start original slot");
+            int port = SingBoxCoreManager.runningPort("Work", old);
+            check(port > 0, "original slot must be running");
+            libbox.Libbox.sFailStartKeepRunning = true;
+            check(SingBoxCoreManager.syncAllProfiles(Map.of("Work", updated)),
+                    "fragment-only edit should reuse the running core");
+            checkEq(port, SingBoxCoreManager.runningPort("Work", updated), "refresh slot metadata");
+            checkEq(-1, SingBoxCoreManager.runningPort("Work", old), "invalidate stale metadata");
+        } finally {
+            SingBoxCoreManager.syncAllProfiles(new LinkedHashMap<>());
+            libbox.Libbox.resetForTest();
+        }
+    }
+
     public static void main(String[] args) {
         testUriSchemesAndJson();
         testPortAllocationAndMultiProfileCoreConfig();
         testCoreManagerFaultIsolation();
         testUnsupportedAbiFailsClosed();
         testStartFailureRemainsFailClosed();
+        testEquivalentCoreRefreshesSlotIdentity();
         System.out.println("ALL_SINGBOX_JVM_TESTS_PASSED (" + sPassed + " assertions)");
     }
 }
