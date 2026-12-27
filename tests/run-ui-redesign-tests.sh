@@ -228,6 +228,35 @@ mkdir -p "$PKG_DIR" "$ANN_DIR" "$TMP_DIR/classes"
 SRC_PKG="$WORK_SRC/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles"
 cp "$SRC_PKG/BrowserProfileUiFormat.java" "$SRC_PKG/BrowserProfileFingerprintConfig.java" "$PKG_DIR/"
 cp "$REPO_ROOT/tests/proxy/BrowserProfileUiFormatTest.java" "$PKG_DIR/"
+cp "$SRC_PKG/BrowserProfileFingerprintStore.java" "$REPO_ROOT/tests/device/DeviceSettingsTest.java" "$PKG_DIR/"
+# Android's platform JSON implementation, without SDK stub methods. Allow an offline mirror.
+ANDROID_JAR="${DEVICE_TEST_ANDROID_JAR:-$TMP_DIR/android-all.jar}"
+if [[ -z "${DEVICE_TEST_ANDROID_JAR:-}" ]]; then
+  curl -fsSL --retry 3 -o "$ANDROID_JAR" \
+    https://repo.maven.apache.org/maven2/org/robolectric/android-all/4.4_r1-robolectric-1/android-all-4.4_r1-robolectric-1.jar
+fi
+python3 - "$ANDROID_JAR" <<'PY'
+import hashlib, pathlib, sys
+if hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != "d41d3ffa6c89398c9e8c3c3659de405994151c040b4a898fc4c885c226732e28":
+    sys.exit("Unexpected Android test jar checksum")
+PY
+cat > "$PKG_DIR/ContextUtils.java" <<'JAVA'
+package org.chromium.base;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.SharedPreferences;
+public final class ContextUtils {
+    public static SharedPreferences prefs;
+    public static Context getApplicationContext() {
+        return new ContextWrapper(null) {
+            @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+                assert name.equals("titanium_browser_profiles");
+                return prefs;
+            }
+        };
+    }
+}
+JAVA
 cat > "$ANN_DIR/NullMarked.java" <<'JAVA'
 package org.chromium.build.annotations;
 import java.lang.annotation.*;
@@ -241,8 +270,9 @@ import java.lang.annotation.*;
 @Target({ElementType.TYPE_USE, ElementType.PARAMETER, ElementType.FIELD, ElementType.METHOD})
 public @interface Nullable {}
 JAVA
-"$JAVAC" -Xlint:all -Werror -d "$TMP_DIR/classes" "$ANN_DIR"/*.java "$PKG_DIR"/*.java
-"$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.BrowserProfileUiFormatTest
+"$JAVAC" -Xlint:all -Werror -cp "$ANDROID_JAR" -d "$TMP_DIR/classes" "$ANN_DIR"/*.java "$PKG_DIR"/*.java
+"$JAVA" -cp "$TMP_DIR/classes:$ANDROID_JAR" org.chromium.chrome.browser.profiles.BrowserProfileUiFormatTest
+"$JAVA" -ea -cp "$TMP_DIR/classes:$ANDROID_JAR" org.chromium.chrome.browser.profiles.DeviceSettingsTest
 
 echo "=== UI-3. Exercise profile switch completion with a fake Activity ==="
 python3 - "$REPO_ROOT" "$TMP_DIR/SwitchTest.java" <<'PY'
