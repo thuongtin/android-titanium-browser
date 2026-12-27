@@ -170,6 +170,15 @@ for token in ("swatchRow.addView(swatch, touchPx, touchPx)", "dp(context, 48)",
               "switchNowCheck.setOnCheckedChangeListener(", "isDuplicateName("):
     need(editor, token)
 
+# Long names from native storage must survive loading before input limits resume.
+source = src(editor)
+for token in ("nameInput.setHorizontallyScrolling(false)", "nameInput.setMaxLines(3)",
+              "nameInput.setSelection(nameInput.length())", "trimmed.length() > MAX_NAME_LENGTH"):
+    need(editor, token)
+assert source.index("nameInput.setFilters(new android.text.InputFilter[0])") < source.index(
+    "nameInput.setText(editing.displayName)") < source.index("nameInput.setFilters(filters)")
+checks += 1
+
 # Redesign patches: series header style, no U+2014, no literal braces inside new grd messages.
 redesign = [p for p in patches if int(os.path.basename(p)[:4]) >= 25]
 for p in redesign:

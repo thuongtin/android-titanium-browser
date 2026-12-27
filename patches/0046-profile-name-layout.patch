@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sat, 26 Dec 2026 21:52:00 -0800
+Subject: [PATCH] Wrap long profile names and preserve existing values beyond the input limit
+
+---
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+@@ -58,6 +58,9 @@
+         ViewGroup swatchRow = content.findViewById(R.id.profile_color_swatch_row);
+         CheckBox switchNowCheck = content.findViewById(R.id.profile_switch_now_checkbox);
+ 
++        // Wrap long names without enabling newline input or losing the IME Done action.
++        nameInput.setHorizontallyScrolling(false);
++        nameInput.setMaxLines(3);
+         boolean isEdit = editing != null;
+         int initialColorIndex =
+                 editing == null
+@@ -77,8 +80,13 @@
+                         BrowserProfileUi.dp(context, 24),
+                         BrowserProfileUi.dp(context, 12));
+         if (isEdit) {
++            // Native profile names can predate the editor limit. Preserve the entire name
++            // until the user shortens it and keep validation in charge of saving.
++            android.text.InputFilter[] filters = nameInput.getFilters();
++            nameInput.setFilters(new android.text.InputFilter[0]);
+             nameInput.setText(editing.displayName);
+-            nameInput.setSelection(editing.displayName.length());
++            nameInput.setFilters(filters);
++            nameInput.setSelection(nameInput.length());
+             switchNowCheck.setVisibility(View.GONE);
+         }
+ 
