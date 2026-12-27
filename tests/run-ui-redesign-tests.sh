@@ -97,13 +97,36 @@ assert src(probe).count("https://connectivitycheck.gstatic.com/generate_204") ==
 assert src(proxy).count("ProfileProbe.check(") == 1
 assert "SingBoxCoreManager.testConfig(" not in src(proxy)
 
-# The settings screen edits profiles outside the Activity-owned sheet.
-activity_patch = open(next(p for p in patches if "0042-quick-switch" in p), encoding="utf-8").read()
-resume = activity_patch.split("super.onResumeWithNative();", 1)[1].split("@@", 1)[0]
-assert "refreshProfileControls();" in resume
-refresh = activity_patch.split("private void refreshProfileControls()", 1)[1].split("}", 1)[0]
-assert "mProfileRail.refresh();" in refresh and "refreshBottomBarProfileSwitcher();" in refresh
-checks += 2
+# Track the net additions to upstream files across the series, including later removals.
+def additions(filename):
+    from collections import Counter
+    lines = Counter()
+    for patch in patches:
+        for chunk in split_diffs(open(patch, encoding="utf-8").read()):
+            if diff_path(chunk).endswith("/" + filename):
+                for line in chunk.splitlines():
+                    if line.startswith(("+", "-")) and not line.startswith(("+++", "---")):
+                        lines[line[1:].strip()] += 1 if line[0] == "+" else -1
+    return "\n".join(lines.elements())
+
+activity = additions("ChromeTabbedActivity.java")
+for token in ("mProfileRail", "mRailFullscreen", "BrowserProfileManagerSheet.Rail",
+              "mContentContainer", "leftMargin", "FloatingActionButton"):
+    assert token not in activity, token
+for token in ("class Rail", "titanium_profile_rail", "ToggleRail", "profile_quick_hide",
+              "profile_quick_show", "leftMargin", "FloatingActionButton"):
+    assert token not in src(sheet), token
+assert "if (ProfileManager.isInitialized()) refreshProfileControls();" in activity
+assert "toolbar.refreshBottomBarProfileSwitcher();" in activity
+assert "if (retry == null) mProfileSheet.show();" in activity
+assert "mProfileSheet.showBlocked(retry);" in activity
+assert ".showManager();" in additions("MainSettings.java")
+assert additions("TabbedAppMenuPropertiesDelegate.java").replace(" ", "").count(
+    "modelList.add(0,buildBrowserProfilesItem());") == 2
+quick = src(sheet).split("public void show() {", 1)[1].split("}", 1)[0]
+assert "showList();" in quick and "manage(" not in quick
+assert src(sheet).count("boolean split =") == 1
+checks += 21
 
 # Secrets must never reach logcat from the profile UI.
 for rel in sorted(owned):
