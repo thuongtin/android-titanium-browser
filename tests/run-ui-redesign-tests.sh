@@ -68,12 +68,65 @@ for token in ("SingBoxCoreManager.isCoreAvailable()", "singBoxRadio.setVisibilit
               "BrowserProfileProxyConfig.parsePort(", "\"TitaniumProxyTest\""):
     need(proxy, token)
 need(J + "BrowserProfileManagerSheet.java", "if (info.isDefault || info.isActive) return;")
-need(J + "BrowserProfileManagerSheet.java", "moreButton.setContentDescription(")
+need(J + "BrowserProfileManagerSheet.java", "item.setContentDescription(")
 need(J + "BrowserProfileFingerprintDialog.java", "browser_profile_fp_regenerate_confirm_title")
 need(J + "BrowserProfileUi.java", "dialog.setCanceledOnTouchOutside(false);")
 need(L + "browser_profile_proxy_dialog.xml", 'app:endIconMode="password_toggle"')
 need(L + "browser_profile_proxy_dialog.xml", 'android:inputType="textPassword"')
 need(L + "browser_profile_fingerprint_dialog.xml", 'android:scaleX="1"')
+
+# One editor surface, accessible controls, and explicit diagnostics only.
+sheet = J + "BrowserProfileManagerSheet.java"
+for token in ("showBlocked(", "latest.isDefault", "latest.isActive", "holder.removeAllViews()",
+              "TabStateDirectory.deleteProfileTabStateDirectory", "MultiInstancePersistentStore.deleteProfileStore"):
+    need(sheet, token)
+for rel in [sheet, proxy, J + "BrowserProfileEditorDialog.java", J + "BrowserProfileFingerprintDialog.java"]:
+    assert "dialogBuilder(" not in src(rel) and "new AlertDialog" not in src(rel)
+need(J + "BrowserProfileFingerprintDialog.java", "BrowserProfileFingerprintConfig.getPresets()")
+need(J + "BrowserProfileEditorDialog.java", "BrowserProfileUi.colorName(")
+need(L + "browser_profile_proxy_dialog.xml", 'android:columnCount="2"')
+for token in ("if (page.dirty)", "ProfileProbe.check(dir, candidate)", "revision != v.revision",
+              "field.setSaveEnabled(false)", "profile_quick_port", "profile_quick_syntax"):
+    need(proxy, token)
+probe = J + "ProfileProbe.java"
+for token in ("BrowserProfileProxyStore.matchesSaved", "SingBoxCoreManager.runningPort",
+              'setEndpointIdentificationAlgorithm("HTTPS")', "status(tls) == 204"):
+    need(probe, token)
+assert "openConnection(" not in src(probe)
+assert src(probe).count("https://connectivitycheck.gstatic.com/generate_204") == 1
+assert src(proxy).count("ProfileProbe.check(") == 1
+assert "SingBoxCoreManager.testConfig(" not in src(proxy)
+
+# Track the net additions to upstream files across the series, including later removals.
+def additions(filename):
+    from collections import Counter
+    lines = Counter()
+    for patch in patches:
+        for chunk in split_diffs(open(patch, encoding="utf-8").read()):
+            if diff_path(chunk).endswith("/" + filename):
+                for line in chunk.splitlines():
+                    if line.startswith(("+", "-")) and not line.startswith(("+++", "---")):
+                        lines[line[1:].strip()] += 1 if line[0] == "+" else -1
+    return "\n".join(lines.elements())
+
+activity = additions("ChromeTabbedActivity.java")
+for token in ("mProfileRail", "mRailFullscreen", "BrowserProfileManagerSheet.Rail",
+              "mContentContainer", "leftMargin", "FloatingActionButton"):
+    assert token not in activity, token
+for token in ("class Rail", "titanium_profile_rail", "ToggleRail", "profile_quick_hide",
+              "profile_quick_show", "leftMargin", "FloatingActionButton"):
+    assert token not in src(sheet), token
+assert "if (ProfileManager.isInitialized()) refreshProfileControls();" in activity
+assert "toolbar.refreshBottomBarProfileSwitcher();" in activity
+assert "if (retry == null) mProfileSheet.show();" in activity
+assert "mProfileSheet.showBlocked(retry);" in activity
+assert ".showManager();" in additions("MainSettings.java")
+assert additions("TabbedAppMenuPropertiesDelegate.java").replace(" ", "").count(
+    "modelList.add(0,buildBrowserProfilesItem());") == 2
+quick = src(sheet).split("public void show() {", 1)[1].split("}", 1)[0]
+assert "showList();" in quick and "manage(" not in quick
+assert src(sheet).count("boolean split =") == 1
+checks += 21
 
 # Secrets must never reach logcat from the profile UI.
 for rel in sorted(owned):
@@ -118,12 +171,36 @@ for rel in sorted(owned):
                 assert c.get(ANDROID + "singleLine") == "true", f"{rel}: {cid} must be singleLine"
                 assert c.get(APP + "ensureMinTouchTargetSize") == "true", f"{rel}: {cid} touch"
                 assert "Material3.Chip" in c.get("style", ""), f"{rel}: {cid} M3 chip style"
-row = ET.fromstring(src(L + "browser_profile_list_item.xml")).find(
-    ".//*[@" + ANDROID + "id='@+id/profile_item_chip_row']")
-checks += 2
-assert row is not None and row.tag.endswith(".chip.ChipGroup"), "profile chip row must be a ChipGroup"
-assert {c.get(ANDROID + "id") for c in row} == {
-    "@+id/profile_item_proxy_chip", "@+id/profile_item_fp_chip"}, "profile chip row children"
+# A row has one focus target. Only the switcher switches on a row tap.
+row = ET.fromstring(src(L + "browser_profile_list_item.xml"))
+assert row.get(ANDROID + "minHeight") == "72dp"
+assert row.get(ANDROID + "focusable") == "true"
+assert not any(el.tag.endswith(("Chip", "Button")) for el in row.iter())
+name = row.find(".//*[@" + ANDROID + "id='@+id/profile_item_name']")
+assert name is not None and name.get(ANDROID + "maxLines") == "2"
+assert name.get(ANDROID + "ellipsize") == "end"
+checks += 5
+for token in ("if (quick) switchProfile(info);", "else manage(info.dirName);",
+              "screenWidthDp >= 760", "fontScale <= 1.35f", "manage(null)",
+              "setAccessibilityPaneTitle(", "getOnBackPressedDispatcher()",
+              "SOFT_INPUT_ADJUST_RESIZE", "if (selected == 1) BrowserProfileProxyDialog.mask(page)",
+              "SingBoxCoreManager.runningPort(", "R.string.profile_quick_blocked",
+              "create.setMinHeight(dp(48))", "R.drawable.arrow_back_24px"):
+    need(sheet, token)
+editor = J + "BrowserProfileEditorDialog.java"
+for token in ("swatchRow.addView(swatch, touchPx, touchPx)", "dp(context, 48)",
+              "swatch.setContentDescription(", "BrowserProfileUi.bindAvatar(",
+              "switchNowCheck.setOnCheckedChangeListener(", "isDuplicateName("):
+    need(editor, token)
+
+# Long names from native storage must survive loading before input limits resume.
+source = src(editor)
+for token in ("nameInput.setHorizontallyScrolling(false)", "nameInput.setMaxLines(3)",
+              "nameInput.setSelection(nameInput.length())", "trimmed.length() > MAX_NAME_LENGTH"):
+    need(editor, token)
+assert source.index("nameInput.setFilters(new android.text.InputFilter[0])") < source.index(
+    "nameInput.setText(editing.displayName)") < source.index("nameInput.setFilters(filters)")
+checks += 1
 
 # Redesign patches: series header style, no U+2014, no literal braces inside new grd messages.
 redesign = [p for p in patches if int(os.path.basename(p)[:4]) >= 25]
@@ -229,3 +306,51 @@ class SwitchTest {
 """)
 PY
 "$JAVA" -ea "$TMP_DIR/SwitchTest.java"
+
+echo "=== UI-4. Run the manager selection logic on compact and expanded windows ==="
+python3 - "$WORK_SRC/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java" "$TMP_DIR/NavigationTest.java" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+selection = source.split("private void manage(", 1)[1].split("boolean split =", 1)[1]
+selection = selection.split("Runnable back =", 1)[0]
+selection = selection.replace("mContext.getResources().getConfiguration().", "")
+Path(sys.argv[2]).write_text("""
+import java.util.*;
+class NavigationTest {
+    static class BrowserProfileInfo {
+        String dirName, displayName;
+        boolean isActive;
+        BrowserProfileInfo(int index) {
+            dirName = "P" + index;
+            displayName = "Hồ sơ làm việc ".repeat(3).substring(0, 40);
+            isActive = index == 47;
+        }
+    }
+    static List<BrowserProfileInfo> profiles = new ArrayList<>();
+    static String open(int screenWidthDp, float fontScale, String directory) {
+        boolean split = """ + selection + """
+        return (split ? "split" : detailOnly ? "detail" : "list")
+                + "/" + (selection == null ? "" : selection.dirName);
+    }
+    public static void main(String[] args) {
+        assert open(376, 1, null).equals("list/");
+        assert open(900, 1, null).equals("split/");
+        for (int n = 0; n < 100; n++) profiles.add(new BrowserProfileInfo(n));
+        for (String language : List.of("vi", "en")) {
+            Locale.setDefault(Locale.forLanguageTag(language));
+            assert open(376, 1, null).equals("list/");
+            assert open(376, 2, "P99").equals("detail/P99");
+            assert open(759, 1, "P0").equals("detail/P0");
+            assert open(760, 1.35f, null).equals("split/P47");
+            assert open(900, 1, "P99").equals("split/P99");
+            assert open(900, 2, null).equals("list/");
+            assert open(900, 2, "P47").equals("detail/P47");
+            assert open(376, 1, "deleted").equals("list/");
+        }
+    }
+}
+""")
+PY
+"$JAVA" -ea "$TMP_DIR/NavigationTest.java"

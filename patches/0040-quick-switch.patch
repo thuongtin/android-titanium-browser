@@ -1,0 +1,713 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sat, 26 Dec 2026 21:52:00 -0800
+Subject: [PATCH] Provide responsive proxy controls and private validation errors
+
+---
+diff --git a/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml b/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
+index 285fecf..5484da6 100644
+--- a/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
++++ b/chrome/android/java/res/layout/browser_profile_proxy_dialog.xml
+@@ -14,5 +14,5 @@ found in the LICENSE file.
+         android:layout_height="wrap_content"
+         android:orientation="vertical"
+-        android:paddingHorizontal="24dp"
++        android:paddingHorizontal="16dp"
+         android:paddingBottom="4dp">
+ 
+@@ -28,31 +28,42 @@ found in the LICENSE file.
+             android:text="@string/browser_profile_proxy_mode_label" />
+ 
+-        <com.google.android.material.button.MaterialButtonToggleGroup
++        <GridLayout
+             android:id="@+id/profile_proxy_mode_group"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            app:selectionRequired="true"
+-            app:singleSelection="true">
++            android:columnCount="2">
+ 
+-            <Button
++            <com.google.android.material.button.MaterialButton
+                 android:id="@+id/profile_proxy_mode_direct"
+                 style="@style/BrowserProfileSegment"
++                android:layout_columnWeight="1"
++                android:maxLines="5"
++                android:checkable="true"
+                 android:text="@string/browser_profile_proxy_mode_direct" />
+ 
+-            <Button
++            <com.google.android.material.button.MaterialButton
+                 android:id="@+id/profile_proxy_mode_socks5"
+                 style="@style/BrowserProfileSegment"
++                android:layout_columnWeight="1"
++                android:maxLines="5"
++                android:checkable="true"
+                 android:text="@string/browser_profile_proxy_mode_socks5" />
+ 
+-            <Button
++            <com.google.android.material.button.MaterialButton
+                 android:id="@+id/profile_proxy_mode_http"
+                 style="@style/BrowserProfileSegment"
++                android:layout_columnWeight="1"
++                android:maxLines="5"
++                android:checkable="true"
+                 android:text="@string/browser_profile_proxy_mode_http" />
+ 
+-            <Button
++            <com.google.android.material.button.MaterialButton
+                 android:id="@+id/profile_proxy_mode_singbox"
+                 style="@style/BrowserProfileSegment"
++                android:layout_columnWeight="1"
++                android:maxLines="5"
++                android:checkable="true"
+                 android:text="@string/browser_profile_proxy_mode_singbox" />
+-        </com.google.android.material.button.MaterialButtonToggleGroup>
++        </GridLayout>
+ 
+         <TextView
+@@ -122,4 +133,5 @@ found in the LICENSE file.
+ 
+             <com.google.android.material.textfield.TextInputLayout
++                app:endIconMode="password_toggle"
+                 android:id="@+id/profile_proxy_user_layout"
+                 android:layout_width="match_parent"
+@@ -133,5 +145,5 @@ found in the LICENSE file.
+                     android:imeOptions="actionNext"
+                     android:importantForAutofill="no"
+-                    android:inputType="textNoSuggestions"
++                    android:inputType="textPassword"
+                     android:maxLines="1" />
+             </com.google.android.material.textfield.TextInputLayout>
+@@ -195,12 +207,14 @@ found in the LICENSE file.
+                     app:singleSelection="true">
+ 
+-                    <Button
++                    <com.google.android.material.button.MaterialButton
+                         android:id="@+id/profile_proxy_singbox_kind_link"
+-                        style="@style/BrowserProfileSegment.Wrap"
++                        style="@style/BrowserProfileSegment"
++                        android:maxLines="5"
+                         android:text="@string/browser_profile_proxy_singbox_link_tab" />
+ 
+-                    <Button
++                    <com.google.android.material.button.MaterialButton
+                         android:id="@+id/profile_proxy_singbox_kind_json"
+-                        style="@style/BrowserProfileSegment.Wrap"
++                        style="@style/BrowserProfileSegment"
++                        android:maxLines="5"
+                         android:text="@string/browser_profile_proxy_singbox_json_tab" />
+                 </com.google.android.material.button.MaterialButtonToggleGroup>
+@@ -213,5 +227,6 @@ found in the LICENSE file.
+                     app:errorEnabled="true"
+                     app:helperText="@string/browser_profile_proxy_singbox_hint"
+-                    app:helperTextEnabled="true">
++                    app:helperTextEnabled="true"
++                    app:endIconMode="password_toggle">
+ 
+                     <com.google.android.material.textfield.TextInputEditText
+@@ -220,5 +235,5 @@ found in the LICENSE file.
+                         android:layout_height="wrap_content"
+                         android:importantForAutofill="no"
+-                        android:inputType="textUri|textNoSuggestions|textMultiLine"
++                        android:inputType="textPassword|textNoSuggestions|textMultiLine"
+                         android:maxLines="3" />
+                 </com.google.android.material.textfield.TextInputLayout>
+@@ -232,5 +247,6 @@ found in the LICENSE file.
+                     app:errorEnabled="true"
+                     app:helperText="@string/browser_profile_proxy_singbox_json_helper"
+-                    app:helperTextEnabled="true">
++                    app:helperTextEnabled="true"
++                    app:endIconMode="password_toggle">
+ 
+                     <com.google.android.material.textfield.TextInputEditText
+@@ -241,5 +257,5 @@ found in the LICENSE file.
+                         android:gravity="top|start"
+                         android:importantForAutofill="no"
+-                        android:inputType="textMultiLine|textNoSuggestions"
++                        android:inputType="textPassword|textMultiLine|textNoSuggestions"
+                         android:maxLines="10"
+                         android:minLines="4"
+@@ -340,4 +356,21 @@ found in the LICENSE file.
+             android:orientation="vertical">
+ 
++            <LinearLayout
++                android:id="@+id/profile_proxy_leak_note"
++                style="@style/BrowserProfileNoteRow"
++                android:layout_marginTop="12dp">
++
++                <ImageView
++                    style="@style/BrowserProfileNoteIcon"
++                    android:src="@drawable/ic_profile_shield_20dp"
++                    app:tint="?attr/colorPrimary" />
++
++                <TextView
++                    android:layout_width="0dp"
++                    android:layout_height="wrap_content"
++                    android:layout_weight="1"
++                    android:text="@string/browser_profile_proxy_leak_guard_note"
++                    android:textAppearance="@style/TextAppearance.TextSmall.Secondary" />
++            </LinearLayout>
+             <LinearLayout
+                 android:layout_width="match_parent"
+@@ -398,21 +431,5 @@ found in the LICENSE file.
+             </LinearLayout>
+ 
+-            <LinearLayout
+-                android:id="@+id/profile_proxy_leak_note"
+-                style="@style/BrowserProfileNoteRow"
+-                android:layout_marginTop="12dp">
+ 
+-                <ImageView
+-                    style="@style/BrowserProfileNoteIcon"
+-                    android:src="@drawable/ic_profile_shield_20dp"
+-                    app:tint="?attr/colorPrimary" />
+-
+-                <TextView
+-                    android:layout_width="0dp"
+-                    android:layout_height="wrap_content"
+-                    android:layout_weight="1"
+-                    android:text="@string/browser_profile_proxy_leak_guard_note"
+-                    android:textAppearance="@style/TextAppearance.TextSmall.Secondary" />
+-            </LinearLayout>
+         </LinearLayout>
+     </LinearLayout>
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
+index 95ba4dc..4b58edb 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java
+@@ -14,9 +14,9 @@ import android.view.LayoutInflater;
+ import android.view.View;
+ import android.widget.Button;
++import android.widget.GridLayout;
+ import android.widget.ImageView;
++import android.widget.LinearLayout;
+ import android.widget.TextView;
+ 
+-import androidx.appcompat.app.AlertDialog;
+-
+ import com.google.android.material.button.MaterialButton;
+ import com.google.android.material.button.MaterialButtonToggleGroup;
+@@ -35,5 +35,4 @@ import org.chromium.chrome.R;
+ @NullMarked
+ public final class BrowserProfileProxyDialog {
+-    private static final int TEST_TIMEOUT_MS = 5_000;
+ 
+     /** Callback invoked when the user saves a valid per-profile proxy configuration. */
+@@ -46,5 +45,21 @@ public final class BrowserProfileProxyDialog {
+         final Context context;
+         final View content;
+-        final MaterialButtonToggleGroup modeGroup;
++        final GridLayout modeGroup;
++        int selectedId;
++        int revision;
++        boolean busy;
++        final TextView disclosure;
++
++        void select(int id) {
++            selectedId = id;
++            for (int i = 0; i < modeGroup.getChildCount(); i++) {
++                MaterialButton option = (MaterialButton) modeGroup.getChildAt(i);
++                option.setCheckable(true);
++                option.setChecked(option.getId() == id);
++                option.setSelected(option.isChecked());
++                option.setText((option.isChecked() ? "✓  " : "") + option.getTag());
++            }
++        }
++
+         final TextView modeDescription;
+         final View fieldsContainer;
+@@ -82,4 +97,12 @@ public final class BrowserProfileProxyDialog {
+             this.content = content;
+             modeGroup = content.findViewById(R.id.profile_proxy_mode_group);
++            boolean wide = context.getResources().getConfiguration().screenWidthDp >= 720;
++            modeGroup.setColumnCount(wide ? 4 : 2);
++            for (int i = 0; i < modeGroup.getChildCount(); i++) {
++                MaterialButton option = (MaterialButton) modeGroup.getChildAt(i);
++                option.setTag(option.getText());
++                option.setSingleLine(false);
++                option.setMaxLines(6);
++            }
+             modeDescription = content.findViewById(R.id.profile_proxy_mode_description);
+             fieldsContainer = content.findViewById(R.id.profile_proxy_fields_container);
+@@ -108,4 +131,7 @@ public final class BrowserProfileProxyDialog {
+             toggleCoreButton = content.findViewById(R.id.profile_proxy_singbox_toggle_core);
+             testButton = content.findViewById(R.id.profile_proxy_test_button);
++            disclosure = BrowserProfileUi.note(context, "");
++            LinearLayout actions = (LinearLayout) actionsContainer;
++            actions.addView(disclosure, 2);
+             testProgress = content.findViewById(R.id.profile_proxy_test_progress);
+             testResultRow = content.findViewById(R.id.profile_proxy_test_result_row);
+@@ -128,4 +154,5 @@ public final class BrowserProfileProxyDialog {
+ 
+         void clearTestResult() {
++            revision++;
+             testResultRow.setVisibility(View.GONE);
+             testStatus.setText("");
+@@ -145,7 +172,5 @@ public final class BrowserProfileProxyDialog {
+             testStatus.setTextColor(color);
+             testStatus.setText(BrowserProfileUi.testHeadline(context, code, latencyMs, detail));
+-            String extra = BrowserProfileUi.testDetail(context, code, detail);
+-            testDetail.setText(extra != null ? extra : "");
+-            testDetail.setVisibility(extra != null ? View.VISIBLE : View.GONE);
++            testDetail.setVisibility(View.GONE);
+             testResultRow.setVisibility(View.VISIBLE);
+         }
+@@ -154,5 +179,6 @@ public final class BrowserProfileProxyDialog {
+     private BrowserProfileProxyDialog() {}
+ 
+-    public static void show(Context context, BrowserProfileInfo profile, Listener listener) {
++    static BrowserProfileUi.Page page(
++            Context context, BrowserProfileInfo profile, Listener listener) {
+         BrowserProfileProxyConfig current = ProfileManager.getBrowserProfileProxy(profile.dirName);
+ 
+@@ -170,11 +196,11 @@ public final class BrowserProfileProxyDialog {
+ 
+         if (current.type == BrowserProfileProxyConfig.TYPE_SOCKS5) {
+-            v.modeGroup.check(R.id.profile_proxy_mode_socks5);
++            v.select(R.id.profile_proxy_mode_socks5);
+         } else if (current.type == BrowserProfileProxyConfig.TYPE_HTTP) {
+-            v.modeGroup.check(R.id.profile_proxy_mode_http);
++            v.select(R.id.profile_proxy_mode_http);
+         } else if (current.type == BrowserProfileProxyConfig.TYPE_SINGBOX) {
+-            v.modeGroup.check(R.id.profile_proxy_mode_singbox);
++            v.select(R.id.profile_proxy_mode_singbox);
+         } else {
+-            v.modeGroup.check(R.id.profile_proxy_mode_direct);
++            v.select(R.id.profile_proxy_mode_direct);
+         }
+         // ABI guard: hide sing-box on devices without the embedded core, unless the profile is
+@@ -207,105 +233,161 @@ public final class BrowserProfileProxyDialog {
+         refreshCoreStatus.run();
+ 
+-        AlertDialog dialog =
+-                BrowserProfileUi.dialogBuilder(context)
+-                        .setTitle(R.string.browser_profile_proxy_dialog_title)
+-                        .setView(content)
+-                        .setNegativeButton(R.string.cancel, null)
+-                        .setPositiveButton(R.string.save, null)
+-                        .create();
+-
+-        dialog.setOnShowListener(
+-                d -> {
+-                    Button saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+-                    Runnable validate = () -> validate(v, saveButton, singBoxAvailable);
+-
+-                    TextWatcher watcher =
+-                            new TextWatcher() {
+-                                @Override
+-                                public void beforeTextChanged(
+-                                        CharSequence s, int start, int count, int after) {}
+-
+-                                @Override
+-                                public void onTextChanged(
+-                                        CharSequence s, int start, int before, int count) {}
+-
+-                                @Override
+-                                public void afterTextChanged(Editable s) {
+-                                    v.clearTestResult();
+-                                    validate.run();
+-                                }
+-                            };
+-
+-                    v.hostInput.addTextChangedListener(watcher);
+-                    v.portInput.addTextChangedListener(watcher);
+-                    v.userInput.addTextChangedListener(watcher);
+-                    v.passInput.addTextChangedListener(watcher);
+-                    v.linkInput.addTextChangedListener(watcher);
+-                    v.jsonInput.addTextChangedListener(watcher);
+-                    v.modeGroup.addOnButtonCheckedListener(
+-                            (group, checkedId, isChecked) -> {
+-                                if (!isChecked) return;
+-                                v.clearTestResult();
+-                                validate.run();
+-                            });
+-                    v.kindGroup.addOnButtonCheckedListener(
+-                            (group, checkedId, isChecked) -> {
+-                                if (!isChecked) return;
++        BrowserProfileUi.Page page = new BrowserProfileUi.Page(context, content, R.string.save);
++        Button saveButton = page.save;
++        subtitleView.setVisibility(View.GONE);
++        mask(content);
++        v.userInput.setInputType(
++                android.text.InputType.TYPE_CLASS_TEXT
++                        | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
++        v.userInput.setTransformationMethod(
++                android.text.method.PasswordTransformationMethod.getInstance());
++        v.testButton.setText(R.string.profile_quick_check);
++        v.testStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
++        if (context.getResources().getConfiguration().fontScale > 1.3f) {
++            v.kindGroup.setOrientation(LinearLayout.VERTICAL);
++            for (int i = 0; i < v.kindGroup.getChildCount(); i++) {
++                v.kindGroup.getChildAt(i).setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
++            }
++        }
++        for (TextInputEditText field :
++                new TextInputEditText[] {v.linkInput, v.jsonInput, v.passInput, v.userInput}) {
++            field.setSaveEnabled(false);
++            field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
++            field.setImeOptions(
++                    field.getImeOptions()
++                            | android.view.inputmethod.EditorInfo
++                                    .IME_FLAG_NO_PERSONALIZED_LEARNING);
++        }
++        Runnable validate =
++                () -> {
++                    validate(v, saveButton, singBoxAvailable);
++                    BrowserProfileProxyConfig candidate = buildCandidate(v);
++                    page.dirty = !current.equals(candidate);
++                    saveButton.setEnabled(
++                            page.dirty && saveButton.isEnabled() && candidate.isValid() && !v.busy);
++                    v.testButton.setEnabled(
++                            !v.busy
++                                    && (candidate.type == BrowserProfileProxyConfig.TYPE_DIRECT
++                                            || v.testButton.isEnabled())
++                                    && candidate.isValid());
++                    v.disclosure.setText(
++                            page.dirty
++                                    ? R.string.profile_quick_local
++                                    : candidate.isEnabled()
++                                            ? R.string.profile_quick_proxied
++                                            : R.string.profile_quick_direct);
++                };
++        TextWatcher watcher =
++                new TextWatcher() {
++                    @Override
++                    public void beforeTextChanged(
++                            CharSequence s, int start, int count, int after) {}
++
++                    @Override
++                    public void onTextChanged(CharSequence s, int start, int before, int count) {}
++
++                    @Override
++                    public void afterTextChanged(Editable s) {
++                        v.clearTestResult();
++                        validate.run();
++                    }
++                };
++
++        v.hostInput.addTextChangedListener(watcher);
++        v.portInput.addTextChangedListener(watcher);
++        v.userInput.addTextChangedListener(watcher);
++        v.passInput.addTextChangedListener(watcher);
++        v.linkInput.addTextChangedListener(watcher);
++        v.jsonInput.addTextChangedListener(watcher);
++        for (int i = 0; i < v.modeGroup.getChildCount(); i++) {
++            v.modeGroup
++                    .getChildAt(i)
++                    .setOnClickListener(
++                            btn -> {
++                                v.select(btn.getId());
+                                 v.clearTestResult();
+                                 validate.run();
+                             });
++        }
++        v.kindGroup.addOnButtonCheckedListener(
++                (group, checkedId, isChecked) -> {
++                    if (!isChecked) return;
++                    v.clearTestResult();
++                    validate.run();
++                });
+ 
+-                    v.toggleCoreButton.setOnClickListener(
+-                            btn -> {
+-                                if (SingBoxCoreManager.isCoreRunning()) {
+-                                    SingBoxCoreManager.stopForKillSwitch();
+-                                } else {
+-                                    SingBoxCoreManager.startFromKillSwitch();
+-                                }
+-                                refreshCoreStatus.run();
+-                            });
+-
+-                    v.testButton.setOnClickListener(
+-                            btn -> {
+-                                BrowserProfileProxyConfig candidate = buildCandidate(v);
+-                                if (!candidate.isEnabled()) {
+-                                    validate.run();
+-                                    return;
+-                                }
+-                                runTest(v, dialog, candidate);
+-                            });
++        v.toggleCoreButton.setOnClickListener(
++                btn -> {
++                    if (SingBoxCoreManager.isCoreRunning()) {
++                        SingBoxCoreManager.stopForKillSwitch();
++                    } else {
++                        SingBoxCoreManager.startFromKillSwitch();
++                    }
++                    v.clearTestResult();
++                    refreshCoreStatus.run();
++                    validate.run();
++                });
+ 
+-                    saveButton.setOnClickListener(
+-                            btn -> {
+-                                BrowserProfileProxyConfig candidate = buildCandidate(v);
+-                                if (!candidate.isValid()) {
+-                                    validate.run();
+-                                    return;
+-                                }
+-                                if (candidate.isSingBox()) {
+-                                    String err =
+-                                            SingBoxCoreManager.validateSingleConfig(
+-                                                    candidate.singBoxConfig);
+-                                    if (err != null) {
+-                                        v.singBoxLayout()
+-                                                .setError(
+-                                                        BrowserProfileUi.testHeadline(
+-                                                                context,
+-                                                                BrowserProfileUiFormat
+-                                                                        .classifyError(err),
+-                                                                0,
+-                                                                err));
+-                                        return;
+-                                    }
+-                                }
+-                                dialog.dismiss();
+-                                listener.onSaved(candidate);
+-                            });
++        v.testButton.setOnClickListener(
++                btn -> {
++                    BrowserProfileProxyConfig candidate = buildCandidate(v);
++                    if (!candidate.isValid() || v.busy) return;
++                    if (page.dirty) {
++                        boolean ok =
++                                !candidate.isSingBox()
++                                        || SingBoxCoreManager.validateSingleConfig(
++                                                        candidate.singBoxConfig)
++                                                == null;
++                        v.showTestResult(
++                                ok
++                                        ? BrowserProfileUiFormat.RESULT_CONFIG_VALID
++                                        : BrowserProfileUiFormat.ERROR_INVALID_CONFIG,
++                                0,
++                                null);
++                        return;
++                    }
++                    runTest(v, profile.dirName, candidate, validate);
++                });
+ 
+-                    validate.run();
++        saveButton.setOnClickListener(
++                btn -> {
++                    BrowserProfileProxyConfig candidate = buildCandidate(v);
++                    if (!candidate.isValid()) {
++                        validate.run();
++                        return;
++                    }
++                    if (candidate.isSingBox()) {
++                        String err =
++                                SingBoxCoreManager.validateSingleConfig(candidate.singBoxConfig);
++                        if (err != null) {
++                            v.singBoxLayout()
++                                    .setError(context.getString(R.string.profile_quick_invalid));
++                            return;
++                        }
++                    }
++                    saveButton.setEnabled(false);
++                    listener.onSaved(candidate);
+                 });
+ 
+-        dialog.show();
+-        BrowserProfileUi.applyDialogWidth(dialog);
++        validate.run();
++        BrowserProfileUi.columns(
++                page.body,
++                page.body.indexOfChild(v.fieldsContainer),
++                page.body.indexOfChild(v.actionsContainer));
++        return page;
++    }
++
++    static void mask(View page) {
++        for (int id :
++                new int[] {
++                    R.id.profile_proxy_user_input,
++                    R.id.profile_proxy_pass_input,
++                    R.id.profile_proxy_singbox_link_input,
++                    R.id.profile_proxy_singbox_json_input
++                }) {
++            TextView field = page.findViewById(id);
++            field.setTransformationMethod(
++                    android.text.method.PasswordTransformationMethod.getInstance());
++        }
+     }
+ 
+@@ -318,5 +400,5 @@ public final class BrowserProfileProxyDialog {
+         v.fieldsContainer.setVisibility((!isDirect && !isSingBox) ? View.VISIBLE : View.GONE);
+         v.singBoxContainer.setVisibility(isSingBox ? View.VISIBLE : View.GONE);
+-        v.actionsContainer.setVisibility(isDirect ? View.GONE : View.VISIBLE);
++        v.actionsContainer.setVisibility(View.VISIBLE);
+         v.leakNote.setVisibility(isDirect ? View.GONE : View.VISIBLE);
+ 
+@@ -347,12 +429,8 @@ public final class BrowserProfileProxyDialog {
+             SingBoxConfigBuilder.ParsedOutbound parsed =
+                     SingBoxConfigBuilder.parseOutbound(raw, "preview");
+-            boolean valid = parsed != null;
++            String problem = diagnose(context, raw, json, parsed);
++            boolean valid = parsed != null && problem.isEmpty();
+             (json ? v.linkLayout : v.jsonLayout).setError(null);
+-            v.singBoxLayout()
+-                    .setError(
+-                            raw.isEmpty() || valid
+-                                    ? null
+-                                    : context.getString(
+-                                            R.string.browser_profile_proxy_singbox_error));
++            v.singBoxLayout().setError(raw.isEmpty() || valid ? null : problem);
+             if (parsed != null) {
+                 v.parsedText.setText(
+@@ -429,6 +507,5 @@ public final class BrowserProfileProxyDialog {
+             String headline =
+                     context.getString(R.string.browser_profile_proxy_singbox_start_failed, ver);
+-            String detail = BrowserProfileUiFormat.shortDetail(lastErr);
+-            v.coreStatus.setText(detail.isEmpty() ? headline : headline + "\n" + detail);
++            v.coreStatus.setText(headline);
+         } else {
+             setCoreDot(v, R.attr.colorOutline);
+@@ -447,31 +524,119 @@ public final class BrowserProfileProxyDialog {
+     }
+ 
++    private static String diagnose(
++            Context c,
++            String raw,
++            boolean json,
++            SingBoxConfigBuilder.@Nullable ParsedOutbound parsed) {
++        if (!json) {
++            return parsed == null || raw.startsWith("{")
++                    ? c.getString(R.string.profile_quick_scheme)
++                    : "";
++        }
++        if (!raw.startsWith("{")) return c.getString(R.string.profile_quick_invalid);
++        try (android.util.JsonReader reader =
++                new android.util.JsonReader(new java.io.StringReader(raw))) {
++            reader.setLenient(false);
++            reader.beginObject();
++            String type = "";
++            boolean hasPort = false;
++            while (reader.hasNext()) {
++                String key = reader.nextName();
++                if (key.equals("type") && reader.peek() == android.util.JsonToken.STRING)
++                    type = reader.nextString();
++                else if (key.equals("server_port")
++                        && reader.peek() == android.util.JsonToken.NUMBER) {
++                    String port = reader.nextString();
++                    hasPort =
++                            port.matches("[0-9]{1,5}")
++                                    && Integer.parseInt(port) > 0
++                                    && Integer.parseInt(port) <= 65535;
++                } else reader.skipValue();
++            }
++            reader.endObject();
++            if (reader.peek() != android.util.JsonToken.END_DOCUMENT)
++                return c.getString(R.string.profile_quick_invalid);
++            if (SingBoxConfigBuilder.isSupportedOutboundType(type)
++                    && !type.matches("direct|block|selector|urltest")
++                    && !hasPort) return c.getString(R.string.profile_quick_port);
++        } catch (java.io.IOException | IllegalStateException e) {
++            // Extract only coordinates. Parser messages may include user credentials.
++            java.util.regex.Matcher coordinates =
++                    java.util.regex.Pattern.compile("line ([0-9]+) column ([0-9]+)")
++                            .matcher(String.valueOf(e.getMessage()));
++            if (coordinates.find())
++                return c.getString(R.string.profile_quick_syntax)
++                        + " "
++                        + coordinates.group(1)
++                        + ", "
++                        + c.getString(R.string.profile_quick_column)
++                        + " "
++                        + coordinates.group(2);
++            return c.getString(R.string.profile_quick_invalid);
++        }
++        return parsed == null ? c.getString(R.string.profile_quick_invalid) : "";
++    }
++
+     private static void runTest(
+-            Views v, AlertDialog dialog, BrowserProfileProxyConfig candidate) {
+-        v.testButton.setEnabled(false);
++            Views v, String dir, BrowserProfileProxyConfig candidate, Runnable validate) {
++        v.busy = true;
++        v.clearTestResult();
++        int revision = v.revision;
++        validate.run();
+         v.testButton.setText(R.string.browser_profile_proxy_test_running);
+         v.testProgress.setVisibility(View.VISIBLE);
+-        v.clearTestResult();
+         Thread worker =
+                 new Thread(
+                         () -> {
+-                            LocalSocks5AuthBridge.TestResult res =
+-                                    candidate.isSingBox()
+-                                            ? SingBoxCoreManager.testConfig(
+-                                                    candidate, TEST_TIMEOUT_MS)
+-                                            : LocalSocks5AuthBridge.testConnection(
+-                                                    candidate, TEST_TIMEOUT_MS);
+-                            v.content.post(
+-                                    () -> {
+-                                        if (!dialog.isShowing()) return;
+-                                        v.testProgress.setVisibility(View.GONE);
+-                                        v.testButton.setText(
+-                                                R.string.browser_profile_proxy_test_button);
+-                                        v.testButton.setEnabled(true);
+-                                        int code =
+-                                                BrowserProfileUiFormat.classifyTestResult(
+-                                                        res.ok, res.errorDetail);
+-                                        v.showTestResult(code, res.latencyMs, res.errorDetail);
+-                                    });
++                            long start = System.nanoTime();
++                            ProfileProbe.Result result = ProfileProbe.check(dir, candidate);
++                            long elapsed = (System.nanoTime() - start) / 1000000L;
++                            new android.os.Handler(android.os.Looper.getMainLooper())
++                                    .post(
++                                            () -> {
++                                                v.busy = false;
++                                                v.testProgress.setVisibility(View.GONE);
++                                                v.testButton.setText(R.string.profile_quick_check);
++                                                validate.run();
++                                                if (revision != v.revision
++                                                        || !BrowserProfileProxyStore.matchesSaved(
++                                                                dir, candidate)) return;
++                                                if (result == ProfileProbe.Result.OK) {
++                                                    v.showTestResult(
++                                                            BrowserProfileUiFormat.RESULT_CONNECTED,
++                                                            elapsed,
++                                                            null);
++                                                    return;
++                                                }
++                                                v.showTestResult(
++                                                        BrowserProfileUiFormat.ERROR_INVALID_CONFIG,
++                                                        0,
++                                                        null);
++                                                int label;
++                                                switch (result) {
++                                                    case CHANGED:
++                                                        label = R.string.profile_quick_changed;
++                                                        break;
++                                                    case NO_ROUTE:
++                                                        label = R.string.profile_quick_route;
++                                                        break;
++                                                    case AUTH:
++                                                        label =
++                                                                R.string
++                                                                        .browser_profile_proxy_test_auth;
++                                                        break;
++                                                    case TIMEOUT:
++                                                        label =
++                                                                R.string
++                                                                        .browser_profile_proxy_test_timeout;
++                                                        break;
++                                                    case UNEXPECTED:
++                                                        label = R.string.profile_quick_unexpected;
++                                                        break;
++                                                    default:
++                                                        label = R.string.profile_quick_failed;
++                                                }
++                                                v.testStatus.setText(label);
++                                            });
+                         },
+                         "TitaniumProxyTest");
+@@ -481,5 +646,5 @@ public final class BrowserProfileProxyDialog {
+ 
+     private static int getSelectedType(Views v) {
+-        int id = v.modeGroup.getCheckedButtonId();
++        int id = v.selectedId;
+         if (id == R.id.profile_proxy_mode_socks5) return BrowserProfileProxyConfig.TYPE_SOCKS5;
+         if (id == R.id.profile_proxy_mode_http) return BrowserProfileProxyConfig.TYPE_HTTP;

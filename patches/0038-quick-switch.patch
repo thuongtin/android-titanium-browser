@@ -1,0 +1,162 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sat, 26 Dec 2026 21:52:00 -0800
+Subject: [PATCH] Localize quick profile controls in English and Vietnamese
+
+---
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index ea53325..35e2b76 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -8427,4 +8427,112 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+         Couldn’t update profile
+       </message>
++      <message name="IDS_PROFILE_QUICK_GENERAL" desc="Android browser profile manager, general">
++        General
++      </message>
++      <message name="IDS_PROFILE_QUICK_NETWORK" desc="Android browser profile manager, network">
++        Network
++      </message>
++      <message name="IDS_PROFILE_QUICK_DATA" desc="Android browser profile manager, data">
++        Data
++      </message>
++      <message name="IDS_PROFILE_QUICK_BACK" desc="Android browser profile manager, back">
++        Back
++      </message>
++      <message name="IDS_PROFILE_QUICK_SWITCH" desc="Android browser profile manager, switch">
++        Switch profiles
++      </message>
++      <message name="IDS_PROFILE_QUICK_EDIT" desc="Android browser profile manager, edit">
++        Edit
++      </message>
++      <message name="IDS_PROFILE_QUICK_DELETE_LOCKED" desc="Android browser profile manager, delete_locked">
++        You cannot delete the active or default profile.
++      </message>
++      <message name="IDS_PROFILE_QUICK_DELETE_NOW" desc="Android browser profile manager, delete_now">
++        Delete permanently
++      </message>
++      <message name="IDS_PROFILE_QUICK_ISOLATED" desc="Android browser profile manager, isolated">
++        Each profile has separate tabs, cookies and history.
++      </message>
++      <message name="IDS_PROFILE_QUICK_NEW" desc="Android browser profile manager, new">
++        Starts with a direct connection and your real device settings.
++      </message>
++      <message name="IDS_PROFILE_QUICK_ENTER" desc="Android browser profile manager, enter">
++        Enter a name to create this profile.
++      </message>
++      <message name="IDS_PROFILE_QUICK_EXPAND" desc="Android browser profile manager, expand">
++        Show details
++      </message>
++      <message name="IDS_PROFILE_QUICK_COLLAPSE" desc="Android browser profile manager, collapse">
++        Hide details
++      </message>
++      <message name="IDS_PROFILE_QUICK_PRESETS" desc="Android browser profile manager, presets">
++        Select a preset
++      </message>
++      <message name="IDS_PROFILE_QUICK_HIDE" desc="Android browser profile manager, hide">
++        Hide profile rail
++      </message>
++      <message name="IDS_PROFILE_QUICK_SHOW" desc="Android browser profile manager, show">
++        Show profile rail
++      </message>
++      <message name="IDS_PROFILE_QUICK_BLOCKED" desc="Android browser profile manager, blocked">
++        Network blocked for this profile
++      </message>
++      <message name="IDS_PROFILE_QUICK_STOPPED" desc="Android browser profile manager, stopped">
++        The saved sing-box route is unavailable. Traffic will not switch to a direct connection.
++      </message>
++      <message name="IDS_PROFILE_QUICK_LOCAL" desc="Android browser profile manager, local">
++        Only checks the edited settings on this device. Save to test the route.
++      </message>
++      <message name="IDS_PROFILE_QUICK_DIRECT" desc="Android browser profile manager, direct">
++        Sends an HTTPS request directly to Google when tapped.
++      </message>
++      <message name="IDS_PROFILE_QUICK_PROXIED" desc="Android browser profile manager, proxied">
++        Sends an HTTPS request to Google through this saved proxy only when tapped.
++      </message>
++      <message name="IDS_PROFILE_QUICK_ROUTE" desc="Android browser profile manager, route">
++        Cannot verify a safe route. Use a numeric proxy address and check the running core.
++      </message>
++      <message name="IDS_PROFILE_QUICK_CHANGED" desc="Android browser profile manager, changed">
++        Saved settings changed. Reopen this profile.
++      </message>
++      <message name="IDS_PROFILE_QUICK_UNEXPECTED" desc="Android browser profile manager, unexpected">
++        Google did not return HTTP 204. No redirect followed.
++      </message>
++      <message name="IDS_PROFILE_QUICK_FAILED" desc="Android browser profile manager, failed">
++        HTTPS check failed. No other route was tried.
++      </message>
++      <message name="IDS_PROFILE_QUICK_INVALID" desc="Android browser profile manager, invalid">
++        Check the outbound type, server, credentials and port.
++      </message>
++      <message name="IDS_PROFILE_QUICK_SCHEME" desc="Android browser profile manager, scheme">
++        Unsupported or incomplete link. Use vless://, vmess://, trojan://, ss://, hy2://, tuic://, socks:// or http://.
++      </message>
++      <message name="IDS_PROFILE_QUICK_PORT" desc="Android browser profile manager, port">
++        Missing or invalid server_port. Enter an integer from 1 to 65535.
++      </message>
++      <message name="IDS_PROFILE_QUICK_SYNTAX" desc="Android browser profile manager, syntax">
++        Invalid JSON at line
++      </message>
++      <message name="IDS_PROFILE_QUICK_COLUMN" desc="Android browser profile manager, column">
++        column
++      </message>
++      <message name="IDS_PROFILE_QUICK_CHECK" desc="Android browser profile manager, check">
++        Check
++      </message>
++      <message name="IDS_PROFILE_QUICK_DISCARD" desc="Android browser profile manager, discard">
++        Discard unsaved changes?
++      </message>
++      <message name="IDS_PROFILE_QUICK_DISCARD_YES" desc="Android browser profile manager, discard_yes">
++        Discard
++      </message>
++      <message name="IDS_PROFILE_QUICK_PROXY_ERROR" desc="Profile network page, proxy_error">
++        The proxy could not load this page. No direct fallback was used.
++      </message>
++      <message name="IDS_PROFILE_QUICK_RETRY" desc="Profile network page, retry">
++        Try again
++      </message>
++      <message name="IDS_PROFILE_QUICK_FP" desc="Profile network page, fp">
++        Fingerprint
++      </message>
+       <message name="IDS_BROWSER_PROFILE_ERROR_SWITCH_FAILED" desc="Shown when the selected browser profile cannot be loaded.">
+         Couldn't switch profiles. Try again.
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+index 56c22d9..dcf240c 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+@@ -2332,3 +2332,33 @@ Ví dụ: một số trang web có thể phản hồi yêu cầu này bằng cá
+ <translation id="3654980960391973513">Tạo mới</translation>
+ <translation id="136234067896626006">Không thể chuyển hồ sơ. Hãy thử lại.</translation>
++<translation id="7982789257301363584">Mạng</translation>
++<translation id="8504640708321980506">Dữ liệu</translation>
++<translation id="1635542496948266458">Chuyển hồ sơ</translation>
++<translation id="8986135283678479983">Không thể xoá hồ sơ đang dùng hoặc mặc định.</translation>
++<translation id="1131559338301190698">Xoá vĩnh viễn</translation>
++<translation id="3500524401352140696">Mỗi hồ sơ có thẻ, cookie và lịch sử riêng.</translation>
++<translation id="3196733045175042052">Ban đầu dùng kết nối trực tiếp và thông tin thiết bị thật.</translation>
++<translation id="5354251473179628974">Nhập tên để tạo hồ sơ.</translation>
++<translation id="3586931643579894722">Thu gọn</translation>
++<translation id="5685356756392023029">Chọn mẫu thiết bị</translation>
++<translation id="1235352994739279929">Ẩn dải hồ sơ</translation>
++<translation id="8678437862938574854">Hiện dải hồ sơ</translation>
++<translation id="7265603212134682440">Đã chặn mạng cho hồ sơ này</translation>
++<translation id="3164158647938202584">Tuyến sing-box đã lưu không khả dụng. Lưu lượng không chuyển sang kết nối trực tiếp.</translation>
++<translation id="1414225773123828264">Chỉ kiểm tra cấu hình đang sửa trên máy. Lưu để thử đường truyền.</translation>
++<translation id="2123784679639007638">Khi bấm, gửi yêu cầu HTTPS trực tiếp tới Google.</translation>
++<translation id="7613441989455596624">Khi bấm, gửi yêu cầu HTTPS tới Google chỉ qua proxy đã lưu này.</translation>
++<translation id="679736559610752830">Không xác minh được tuyến an toàn. Hãy dùng địa chỉ IP cho máy chủ proxy và kiểm tra lõi đang chạy.</translation>
++<translation id="2142258051683191102">Cấu hình đã lưu đã thay đổi. Hãy mở lại hồ sơ.</translation>
++<translation id="6896904177137864099">Google không trả về HTTP 204. Đã dừng, không chuyển hướng.</translation>
++<translation id="493149586697651552">Kiểm tra HTTPS thất bại. Không thử tuyến khác.</translation>
++<translation id="1573430257167800385">Kiểm tra loại outbound, máy chủ, thông tin xác thực và cổng.</translation>
++<translation id="8934354746185687269">Liên kết không hỗ trợ hoặc chưa đủ. Dùng vless://, vmess://, trojan://, ss://, hy2://, tuic://, socks:// hoặc http://.</translation>
++<translation id="3282978538805295195">Thiếu hoặc sai server_port. Nhập số nguyên từ 1 đến 65535.</translation>
++<translation id="683677847015853945">Lỗi cú pháp JSON ở dòng</translation>
++<translation id="1944766146093552933">cột</translation>
++<translation id="435708787888299407">Kiểm tra</translation>
++<translation id="4422468723681375859">Bỏ các thay đổi chưa lưu?</translation>
++<translation id="3162036696747861437">Proxy không tải được trang này. Không chuyển sang kết nối trực tiếp.</translation>
++<translation id="6011193465932186973">Fingerprint</translation>
+ </translationbundle>
+\ No newline at end of file

@@ -1,0 +1,298 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sat, 26 Dec 2026 21:52:00 -0800
+Subject: [PATCH] Keep profile switching out of the browser viewport
+
+---
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+index 55f3aaf..c3c8c23 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+@@ -678,11 +678,6 @@ public class ChromeTabbedActivity extends ChromeActivity
+     private TabbedModeTabModelOrchestrator mTabModelOrchestrator;
+     private boolean mIsSwitchingBrowserProfile;
+     private @Nullable BrowserProfileManagerSheet mProfileSheet;
+-    private BrowserProfileManagerSheet.@Nullable Rail mProfileRail;
+-    private final Callback<Boolean> mRailFullscreen =
+-            fullscreen -> {
+-                if (mProfileRail != null) mProfileRail.setFullscreen(fullscreen);
+-            };
+     private @Nullable PrefChangeRegistrar mPrefChangeRegistrar;
+     private TabModelSelectorBase mTabModelSelector;
+     private @Nullable TabModelSelectorObserver mTabModelSelectorObserver;
+@@ -1723,14 +1718,6 @@ public class ChromeTabbedActivity extends ChromeActivity
+             }
+ 
+             super.finishNativeInitialization();
+-            if (isTablet() && mContentContainer != null && mContentContainer.getChildCount() > 0) {
+-                mProfileRail =
+-                        new BrowserProfileManagerSheet.Rail(
+-                                mContentContainer, this::openBrowserProfileManager);
+-                getFullscreenManager()
+-                        .getPersistentFullscreenModeSupplier()
+-                        .addSyncObserverAndCallIfNonNull(mRailFullscreen);
+-            }
+ 
+             TabbedStartupCoordinator.onNativeInitialized(originalProfile);
+ 
+@@ -5765,12 +5752,6 @@ public class ChromeTabbedActivity extends ChromeActivity
+             tabObscuringHandler.removeObserver(mCompositorViewHolder);
+         }
+ 
+-        if (mProfileRail != null) {
+-            getFullscreenManager()
+-                    .getPersistentFullscreenModeSupplier()
+-                    .removeObserver(mRailFullscreen);
+-            mProfileRail = null;
+-        }
+         if (isTablet()) ChromeAccessibilityUtil.get().removeObserver(mCompositorViewHolder);
+         ChromeAccessibilityUtil.get().removeObserver(mLayoutManager);
+ 
+@@ -6394,7 +6375,6 @@ public class ChromeTabbedActivity extends ChromeActivity
+     }
+ 
+     private void refreshProfileControls() {
+-        if (mProfileRail != null) mProfileRail.refresh();
+         ToolbarManager toolbar = getToolbarManager();
+         if (toolbar != null) toolbar.refreshBottomBarProfileSwitcher();
+     }
+@@ -6415,10 +6395,6 @@ public class ChromeTabbedActivity extends ChromeActivity
+                             public void onProfilesChanged() {
+                                 refreshProfileControls();
+                             }
+-                        },
+-                        mProfileRail != null && mProfileRail.isShown(),
+-                        () -> {
+-                            if (mProfileRail != null) mProfileRail.toggle();
+                         });
+         if (retry == null) mProfileSheet.show();
+         else mProfileSheet.showBlocked(retry);
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
+index ec0a120..f7fd3f6 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
+@@ -11,7 +11,6 @@ import android.graphics.drawable.ColorDrawable;
+ import android.view.Gravity;
+ import android.view.LayoutInflater;
+ import android.view.View;
+-import android.view.ViewGroup;
+ import android.view.Window;
+ import android.view.WindowManager;
+ import android.widget.Button;
+@@ -48,9 +47,6 @@ public class BrowserProfileManagerSheet {
+     private Runnable mBack = this::dismiss;
+     private final View mSheet;
+     private final boolean mWide;
+-    private boolean mCanToggleRail = true;
+-    private final Runnable mToggleRail;
+-    private final boolean mRailVisible;
+ 
+     private final Context mContext;
+     private final Delegate mDelegate;
+@@ -59,14 +55,6 @@ public class BrowserProfileManagerSheet {
+     private final LinearLayout mListContainer;
+ 
+     public BrowserProfileManagerSheet(Context context, Delegate delegate) {
+-        this(context, delegate, false, () -> {});
+-        mCanToggleRail = false;
+-    }
+-
+-    public BrowserProfileManagerSheet(
+-            Context context, Delegate delegate, boolean railVisible, Runnable toggleRail) {
+-        mRailVisible = railVisible;
+-        mToggleRail = toggleRail;
+         mWide = context.getResources().getConfiguration().screenWidthDp >= 600;
+         mContext = context;
+         mDelegate = delegate;
+@@ -290,10 +278,6 @@ public class BrowserProfileManagerSheet {
+     }
+ 
+     public void show() {
+-        if (!mCanToggleRail) {
+-            showManager();
+-            return;
+-        }
+         mDialog.show();
+         showList();
+     }
+@@ -347,20 +331,6 @@ public class BrowserProfileManagerSheet {
+                                             0,
+                                             Math.max(0, item.getTop() - scroll.getHeight() / 2)));
+             }
+-            if (mWide && mCanToggleRail) {
+-                MaterialButton toggle =
+-                        action(
+-                                mRailVisible
+-                                        ? R.string.profile_quick_hide
+-                                        : R.string.profile_quick_show,
+-                                R.drawable.ic_browser_profiles_24dp);
+-                toggle.setOnClickListener(
+-                        v -> {
+-                            dismiss();
+-                            mToggleRail.run();
+-                        });
+-                list.addView(toggle, -1, -2);
+-            }
+             MaterialButton create = new MaterialButton(mContext);
+             create.setMinHeight(dp(48));
+             create.setSingleLine(false);
+@@ -634,116 +604,4 @@ public class BrowserProfileManagerSheet {
+     private void toast(int message) {
+         Toast.makeText(mContext, message, Toast.LENGTH_LONG).show();
+     }
+-
+-    /** A sibling of the browser root. Its width is reserved before the compositor is measured. */
+-    public static final class Rail {
+-        private final ScrollView rail;
+-        private final LinearLayout items;
+-        private final View browser;
+-        private final int originalMargin;
+-        private final Runnable open;
+-        private boolean hidden;
+-        private boolean fullscreen;
+-
+-        public Rail(ViewGroup parent, Runnable openManager) {
+-            Context c = parent.getContext();
+-            browser = parent.getChildAt(0);
+-            originalMargin = ((ViewGroup.MarginLayoutParams) browser.getLayoutParams()).leftMargin;
+-            open = openManager;
+-            hidden = prefs().getBoolean("hidden", false);
+-            rail = new ScrollView(c);
+-            items = new LinearLayout(c);
+-            items.setOrientation(LinearLayout.VERTICAL);
+-            rail.addView(items);
+-            rail.setBackgroundColor(
+-                    BrowserProfileUi.color(c, R.attr.colorSurfaceContainerLow, Color.WHITE));
+-            rail.setOnApplyWindowInsetsListener(
+-                    (v, insets) -> {
+-                        v.setPadding(
+-                                0,
+-                                insets.getSystemWindowInsetTop(),
+-                                0,
+-                                insets.getSystemWindowInsetBottom());
+-                        return insets;
+-                    });
+-            parent.addView(
+-                    rail,
+-                    0,
+-                    new FrameLayout.LayoutParams(BrowserProfileUi.dp(c, 80), -1, Gravity.LEFT));
+-            refresh();
+-        }
+-
+-        private android.content.SharedPreferences prefs() {
+-            return browser.getContext()
+-                    .getSharedPreferences("titanium_profile_rail", Context.MODE_PRIVATE);
+-        }
+-
+-        public boolean isShown() {
+-            return !hidden;
+-        }
+-
+-        public void toggle() {
+-            hidden = !hidden;
+-            prefs().edit().putBoolean("hidden", hidden).apply();
+-            setFullscreen(fullscreen);
+-        }
+-
+-        public void setFullscreen(boolean active) {
+-            fullscreen = active;
+-            boolean visible = !hidden && !fullscreen;
+-            ViewGroup.MarginLayoutParams lp =
+-                    (ViewGroup.MarginLayoutParams) browser.getLayoutParams();
+-            lp.leftMargin = originalMargin + (visible ? rail.getLayoutParams().width : 0);
+-            browser.setLayoutParams(lp);
+-            rail.setVisibility(visible ? View.VISIBLE : View.GONE);
+-        }
+-
+-        public void refresh() {
+-            Context c = rail.getContext();
+-            items.removeAllViews();
+-            items.setGravity(Gravity.CENTER_HORIZONTAL);
+-            items.addView(
+-                    icon(c, R.drawable.arrow_back_24px, R.string.profile_quick_hide, this::toggle));
+-            for (BrowserProfileInfo profile : ProfileManager.getBrowserProfiles()) {
+-                LinearLayout row = new LinearLayout(c);
+-                row.setOrientation(LinearLayout.VERTICAL);
+-                row.setGravity(Gravity.CENTER);
+-                int pad = BrowserProfileUi.dp(c, 8);
+-                row.setPadding(pad, pad, pad, pad);
+-                TextView avatar = new TextView(c);
+-                BrowserProfileUi.bindAvatar(avatar, profile.displayName, profile.colorIndex);
+-                avatar.setGravity(Gravity.CENTER);
+-                avatar.setTextColor(Color.WHITE);
+-                int size = BrowserProfileUi.dp(c, 36);
+-                row.addView(avatar, size, size);
+-                TextView label = new TextView(c);
+-                label.setMaxLines(2);
+-                label.setTextSize(12);
+-                label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+-                label.setText(profile.displayName);
+-                label.setGravity(Gravity.CENTER);
+-                row.addView(label);
+-                row.setSelected(profile.isActive);
+-                if (profile.isActive)
+-                    row.setBackgroundColor(
+-                            BrowserProfileUi.color(c, R.attr.colorSecondaryContainer, Color.GRAY));
+-                row.setContentDescription(
+-                        profile.displayName
+-                                + " · "
+-                                + BrowserProfileUi.statusText(c, profile)
+-                                + " · "
+-                                + c.getString(R.string.profile_quick_switch));
+-                row.setOnClickListener(v -> open.run());
+-                row.setFocusable(true);
+-                items.addView(row);
+-            }
+-            items.addView(
+-                    icon(
+-                            c,
+-                            R.drawable.ic_browser_profiles_24dp,
+-                            R.string.profile_quick_switch,
+-                            open));
+-            setFullscreen(fullscreen);
+-        }
+-    }
+ }
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java b/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java
+index 0f01473..ded5c2e 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java
+@@ -820,7 +820,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
+                                             updateBrowserProfilesPreference();
+                                         }
+                                     })
+-                            .show();
++                            .showManager();
+                     return true;
+                 });
+     }
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index 35e2b76..e3ac55a 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -8468,12 +8468,6 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+       <message name="IDS_PROFILE_QUICK_PRESETS" desc="Android browser profile manager, presets">
+         Select a preset
+       </message>
+-      <message name="IDS_PROFILE_QUICK_HIDE" desc="Android browser profile manager, hide">
+-        Hide profile rail
+-      </message>
+-      <message name="IDS_PROFILE_QUICK_SHOW" desc="Android browser profile manager, show">
+-        Show profile rail
+-      </message>
+       <message name="IDS_PROFILE_QUICK_BLOCKED" desc="Android browser profile manager, blocked">
+         Network blocked for this profile
+       </message>
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+index dcf240c..6730b0b 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+@@ -2341,8 +2341,6 @@ Ví dụ: một số trang web có thể phản hồi yêu cầu này bằng cá
+ <translation id="5354251473179628974">Nhập tên để tạo hồ sơ.</translation>
+ <translation id="3586931643579894722">Thu gọn</translation>
+ <translation id="5685356756392023029">Chọn mẫu thiết bị</translation>
+-<translation id="1235352994739279929">Ẩn dải hồ sơ</translation>
+-<translation id="8678437862938574854">Hiện dải hồ sơ</translation>
+ <translation id="7265603212134682440">Đã chặn mạng cho hồ sơ này</translation>
+ <translation id="3164158647938202584">Tuyến sing-box đã lưu không khả dụng. Lưu lượng không chuyển sang kết nối trực tiếp.</translation>
+ <translation id="1414225773123828264">Chỉ kiểm tra cấu hình đang sửa trên máy. Lưu để thử đường truyền.</translation>
