@@ -1,5 +1,5 @@
-From 97bc8237d7c153a246e1481d95190e520576c879 Mon Sep 17 00:00:00 2001
-From: Titanium Dev <dev@titanium.local>
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
 Date: Sun, 27 Dec 2026 01:07:02 -0800
 Subject: [PATCH] Test Android cleanup and model generation-specific recovery
  in isolation

@@ -13,7 +13,14 @@ chưa sửa. Runner kiểm tra SHA-256, trích đoạn khởi động của 0004
 
 Chế độ strict phải báo lỗi khi còn bất kỳ vi phạm nào. Bỏ --strict để đối
 chiếu với năm lỗi đã biết của 0004. Việc chạy lại sau thay đổi mã Android
-cần trích mã sau khi áp dụng đầy đủ các patch.
+cần trích mã sau khi áp dụng đầy đủ các patch bằng cách thêm
+`--browser-main PATH_TO_REPLAY/chrome/browser/chrome_browser_main.cc`.
+
+Xóa cài đặt mô phỏng trong editor chỉ tác động đến khóa của hồ sơ đang mở.
+Xóa cả hồ sơ còn phụ thuộc vào kết quả JNI. Khi JNI chấp nhận yêu cầu, Java
+dọn khóa cài đặt trước khi có bằng chứng hoàn tất dọn đĩa. Nếu dọn đĩa lỗi,
+không thể bảo đảm khôi phục khóa cùng thư mục còn sót lại. Không tự động
+khôi phục hoặc xóa lại thư mục dựa trên tên.
 
 ## Điều kiện để nối mô hình vào Android
 
