@@ -640,17 +640,13 @@ NODE
 echo "=== 3. JVM unit tests extracted directly from patches/0011, 0012, 0017, 0018, 0023 ==="
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
-
-# Apply patches 0011, 0012, 0017, 0018 in a temporary git tree so tests run against exact patched sources
 WORK_SRC="$TMP_DIR/work"
 mkdir -p "$WORK_SRC"
 git -C "$WORK_SRC" init -q
-# Extract the 3 pure-Java files by reconstructing via git apply on filtered patches
 python3 - "$REPO_ROOT" "$TMP_DIR" <<'PY'
 import os, subprocess, sys
 repo, out_dir = sys.argv[1], sys.argv[2]
 work = os.path.join(out_dir, "work")
-
 def filter_patch(patch_path, keep_suffixes):
     lines = open(patch_path, encoding="utf-8").read().splitlines(keepends=True)
     out = []
@@ -661,13 +657,13 @@ def filter_patch(patch_path, keep_suffixes):
         if keep:
             out.append(line)
     return "".join(out)
-
 patches = [
     ("0011-Add-per-profile-proxy-config-model-and-Android-Share.patch", ["BrowserProfileProxyConfig.java"]),
     ("0012-Add-in-process-loopback-SOCKS5-RFC-1929-auth-bridge-.patch", ["LocalSocks5AuthBridge.java"]),
     ("0017-Add-sing-box-URI-JSON-parser-and-per-profile-multi-i.patch", ["SingBoxConfigBuilder.java"]),
     ("0018-Add-single-core-SingBoxCoreManager-and-per-profile-l.patch", ["BrowserProfileProxyConfig.java", "SingBoxCoreManager.java"]),
     ("0023-Add-per-profile-fingerprint-Java-config-presets-stor.patch", ["BrowserProfileFingerprintConfig.java"]),
+    ("0037-quick-switch.patch", ["ProfileProbe.java", "SingBoxCoreManager.java"]),
 ]
 for pname, keep_files in patches:
     diff_txt = filter_patch(os.path.join(repo, "patches", pname), keep_files)
@@ -675,7 +671,6 @@ for pname, keep_files in patches:
     p = subprocess.run(["git", "-C", work, "apply", "--whitespace=nowarn", "-"], input=diff_txt, text=True)
     assert p.returncode == 0, f"git apply failed for {pname}"
 PY
-
 PKG_DIR="$TMP_DIR/src/org/chromium/chrome/browser/profiles"
 mkdir -p "$PKG_DIR"
 cp "$WORK_SRC/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java" "$PKG_DIR/"
@@ -684,6 +679,8 @@ cp "$WORK_SRC/chrome/browser/profiles/android/java/src/org/chromium/chrome/brows
 cp "$WORK_SRC/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/SingBoxCoreManager.java" "$PKG_DIR/"
 cp "$WORK_SRC/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java" "$PKG_DIR/"
 
+cp "$WORK_SRC/chrome/android/java/src/org/chromium/chrome/browser/profiles/ProfileProbe.java" "$PKG_DIR/"
+cp "$REPO_ROOT/tests/proxy/ProfileProbeTest.java" "$PKG_DIR/"
 # Minimal Libbox test double + BrowserProfileProxyStore stub for standalone JVM testing
 LIBBOX_DIR="$TMP_DIR/src/libbox"
 mkdir -p "$LIBBOX_DIR"
@@ -737,6 +734,10 @@ cat > "$PKG_DIR/BrowserProfileProxyStore.java" <<'JAVA'
 package org.chromium.chrome.browser.profiles;
 import java.util.*;
 public final class BrowserProfileProxyStore {
+    static BrowserProfileProxyConfig saved;
+    static boolean matchesSaved(String dir, BrowserProfileProxyConfig cfg) {
+        return dir.equals("Work") && cfg.equals(saved);
+    }
     public static Map<String, BrowserProfileProxyConfig> getAll() { return Collections.emptyMap(); }
 }
 JAVA
@@ -768,6 +769,8 @@ mkdir -p "$TMP_DIR/classes"
   "$ANN_DIR/Nullable.java" \
   "$LIBBOX_DIR/Libbox.java" \
   "$PKG_DIR/BrowserProfileProxyConfig.java" \
+  "$PKG_DIR/ProfileProbe.java" \
+  "$PKG_DIR/ProfileProbeTest.java" \
   "$PKG_DIR/BrowserProfileProxyStore.java" \
   "$PKG_DIR/LocalSocks5AuthBridge.java" \
   "$PKG_DIR/SingBoxConfigBuilder.java" \
@@ -782,6 +785,13 @@ mkdir -p "$TMP_DIR/classes"
 "$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.SingBoxConfigBuilderTest
 "$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.BrowserProfileFingerprintTest
 "$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.MultiInstanceStoreQueueTest
+
+if [[ "${PROFILE_NETNS_TEST:-0}" == 1 ]]; then
+  unshare -Urn bash -eu -c '
+    ip link set lo up
+    python3 "$1" "$2" -ea -Djava.net.preferIPv4Stack=true -cp "$3" org.chromium.chrome.browser.profiles.ProfileProbeTest
+  ' _ "$REPO_ROOT/tests/observe-profile-probe.py" "$JAVA" "$TMP_DIR/classes"
+fi
 
 echo "=== 4. Profile UI redesign guards and UI helper tests (patches 0025+) ==="
 bash "$REPO_ROOT/tests/run-ui-redesign-tests.sh"

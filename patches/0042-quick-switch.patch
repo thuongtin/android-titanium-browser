@@ -1,0 +1,319 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sat, 26 Dec 2026 21:52:00 -0800
+Subject: [PATCH] Integrate the tablet rail, bottom pill and proxy error recovery
+
+---
+diff --git a/chrome/android/java/res/layout/browser_profile_list_item.xml b/chrome/android/java/res/layout/browser_profile_list_item.xml
+index 49e4c0d..2f74b65 100644
+--- a/chrome/android/java/res/layout/browser_profile_list_item.xml
++++ b/chrome/android/java/res/layout/browser_profile_list_item.xml
+@@ -52,5 +52,5 @@ found in the LICENSE file.
+                 android:ellipsize="end"
+                 android:importantForAccessibility="no"
+-                android:maxLines="1"
++                android:maxLines="3"
+                 android:textAppearance="@style/TextAppearance.TextLarge.Primary" />
+ 
+@@ -61,5 +61,5 @@ found in the LICENSE file.
+                 android:ellipsize="end"
+                 android:importantForAccessibility="no"
+-                android:maxLines="1"
++                android:maxLines="3"
+                 android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
+         </LinearLayout>
+@@ -75,11 +75,12 @@ found in the LICENSE file.
+             app:tint="?attr/colorPrimary" />
+ 
+-        <ImageButton
++        <Button
+             android:id="@+id/profile_item_more"
+-            android:layout_width="48dp"
+-            android:layout_height="48dp"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:minHeight="48dp"
+             android:background="?attr/selectableItemBackgroundBorderless"
+             android:scaleType="center"
+-            android:src="@drawable/ic_profile_more_24dp"
++            android:text="@string/profile_quick_edit"
+             app:tint="?attr/colorOnSurfaceVariant" />
+     </LinearLayout>
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+index a019c0f..399f1e4 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+@@ -678,4 +678,9 @@ public class ChromeTabbedActivity extends ChromeActivity
+     private TabbedModeTabModelOrchestrator mTabModelOrchestrator;
+     private boolean mIsSwitchingBrowserProfile;
++    private @Nullable BrowserProfileManagerSheet mProfileSheet;
++    private BrowserProfileManagerSheet.@Nullable Rail mProfileRail;
++    private final Callback<Boolean> mRailFullscreen = fullscreen -> {
++        if(mProfileRail!=null)mProfileRail.setFullscreen(fullscreen);
++    };
+     private @Nullable PrefChangeRegistrar mPrefChangeRegistrar;
+     private TabModelSelectorBase mTabModelSelector;
+@@ -1718,4 +1723,8 @@ public class ChromeTabbedActivity extends ChromeActivity
+ 
+             super.finishNativeInitialization();
++            if(isTablet() && mContentContainer!=null && mContentContainer.getChildCount()>0){
++                mProfileRail=new BrowserProfileManagerSheet.Rail(mContentContainer,this::openBrowserProfileManager);
++                getFullscreenManager().getPersistentFullscreenModeSupplier().addSyncObserverAndCallIfNonNull(mRailFullscreen);
++            }
+ 
+             TabbedStartupCoordinator.onNativeInitialized(originalProfile);
+@@ -4087,4 +4096,18 @@ public class ChromeTabbedActivity extends ChromeActivity
+                         if (!navigation.hasCommitted()) return;
+ 
++                        if (tab == getActivityTab() && !tab.isIncognito() && hasWindowFocus()
++                                && !getFullscreenManager().getPersistentFullscreenMode()) {
++                            switch (navigation.errorCode()) {
++                                case org.chromium.net.NetError.ERR_PROXY_CONNECTION_FAILED:
++                                case org.chromium.net.NetError.ERR_TUNNEL_CONNECTION_FAILED:
++                                case org.chromium.net.NetError.ERR_SOCKS_CONNECTION_FAILED:
++                                case org.chromium.net.NetError.ERR_PROXY_AUTH_UNSUPPORTED:
++                                    showProfileManager(() -> {
++                                        if (tab == getActivityTab() && !tab.isDestroyed()) tab.reload();
++                                    });
++                                    break;
++                                default: break;
++                            }
++                        }
+                         // Show the sync error message even if the navigation happened on incognito.
+                         Profile profile = getOriginalProfile();
+@@ -5664,4 +5687,5 @@ public class ChromeTabbedActivity extends ChromeActivity
+     @SuppressWarnings("NullAway")
+     public void onDestroyInternal() {
++        if (mProfileSheet != null) mProfileSheet.dismiss();
+ 
+         if (mPrefChangeRegistrar != null) {
+@@ -5735,4 +5759,8 @@ public class ChromeTabbedActivity extends ChromeActivity
+         }
+ 
++        if(mProfileRail!=null){
++            getFullscreenManager().getPersistentFullscreenModeSupplier().removeObserver(mRailFullscreen);
++            mProfileRail=null;
++        }
+         if (isTablet()) ChromeAccessibilityUtil.get().removeObserver(mCompositorViewHolder);
+         ChromeAccessibilityUtil.get().removeObserver(mLayoutManager);
+@@ -6354,6 +6382,11 @@ public class ChromeTabbedActivity extends ChromeActivity
+     @Override
+     public void openBrowserProfileManager() {
++        showProfileManager(null);
++    }
++
++    private void showProfileManager(@Nullable Runnable retry) {
+         if (isFinishing() || isDestroyed() || !ProfileManager.isInitialized()) return;
+-        new BrowserProfileManagerSheet(
++        if (mProfileSheet != null && mProfileSheet.isShowing()) return;
++        mProfileSheet = new BrowserProfileManagerSheet(
+                         this,
+                         new BrowserProfileManagerSheet.Delegate() {
+@@ -6365,4 +6398,5 @@ public class ChromeTabbedActivity extends ChromeActivity
+                             @Override
+                             public void onProfilesChanged() {
++                                if(mProfileRail!=null)mProfileRail.refresh();
+                                 ToolbarManager tm = getToolbarManager();
+                                 if (tm != null) {
+@@ -6370,6 +6404,9 @@ public class ChromeTabbedActivity extends ChromeActivity
+                                 }
+                             }
+-                        })
+-                .show();
++                        },mProfileRail!=null && mProfileRail.isShown(),()->{
++                            if(mProfileRail!=null)mProfileRail.toggle();
++                        });
++        if (retry == null) mProfileSheet.show();
++        else mProfileSheet.showBlocked(retry);
+     }
+ 
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java
+index e8d3b9d..567ef07 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java
+@@ -558,5 +558,5 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
+ 
+         // Profiles
+-        modelList.add(buildBrowserProfilesItem());
++        modelList.add(0,buildBrowserProfilesItem());
+ 
+         // Settings
+@@ -763,5 +763,5 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
+ 
+         // Settings
+-        modelList.add(buildBrowserProfilesItem());
++        modelList.add(0,buildBrowserProfilesItem());
+         modelList.add(buildSettingsItem());
+ 
+diff --git a/chrome/browser/ui/android/bottombar/java/res/layout/bottom_bar_layout.xml b/chrome/browser/ui/android/bottombar/java/res/layout/bottom_bar_layout.xml
+index 1a5c478..b618dce 100644
+--- a/chrome/browser/ui/android/bottombar/java/res/layout/bottom_bar_layout.xml
++++ b/chrome/browser/ui/android/bottombar/java/res/layout/bottom_bar_layout.xml
+@@ -31,17 +31,10 @@ found in the LICENSE file.
+         android:paddingEnd="4dp">
+ 
+-        <ImageButton
+-            android:id="@+id/profile_prev_button"
+-            android:layout_width="@dimen/bottom_bar_profile_arrow_width"
+-            android:layout_height="match_parent"
+-            android:background="?attr/selectableItemBackgroundBorderless"
+-            android:contentDescription="@string/browser_profile_previous"
+-            android:scaleType="centerInside"
+-            android:src="@drawable/ic_profile_chevron_left_24dp" />
++
+ 
+         <LinearLayout
+             android:id="@+id/profile_chip_button"
+             android:layout_width="wrap_content"
+-            android:layout_height="@dimen/bottom_bar_profile_chip_height"
++            android:layout_height="48dp"
+             android:minWidth="48dp"
+             android:orientation="horizontal"
+@@ -72,5 +65,5 @@ found in the LICENSE file.
+                 android:importantForAccessibility="no"
+                 android:maxWidth="@dimen/bottom_bar_profile_name_max_width"
+-                android:maxLines="1"
++                android:maxLines="2"
+                 android:ellipsize="end"
+                 android:fontFamily="sans-serif-medium"
+@@ -87,12 +80,5 @@ found in the LICENSE file.
+         </LinearLayout>
+ 
+-        <ImageButton
+-            android:id="@+id/profile_next_button"
+-            android:layout_width="@dimen/bottom_bar_profile_arrow_width"
+-            android:layout_height="match_parent"
+-            android:background="?attr/selectableItemBackgroundBorderless"
+-            android:contentDescription="@string/browser_profile_next"
+-            android:scaleType="centerInside"
+-            android:src="@drawable/ic_profile_chevron_right_24dp" />
++
+     </LinearLayout>
+ 
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
+index 168c3ee..473ee63 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProfileController.java
+@@ -13,9 +13,7 @@ import android.view.Menu;
+ import android.view.MenuItem;
+ import android.view.View;
+-import android.widget.ImageButton;
+ import android.widget.ImageView;
+ import android.widget.PopupMenu;
+ import android.widget.TextView;
+-import android.widget.Toast;
+ 
+ import org.chromium.base.Callback;
+@@ -32,9 +30,5 @@ import java.util.ArrayList;
+ import java.util.List;
+ 
+-/**
+- * Controls the left-corner profile switcher in the bottom bar: a pill with the active profile
+- * avatar and name, a small globe when a proxy is active, and previous/next arrows that only show
+- * when there is more than one profile.
+- */
++/** A single accessible target. Switching profiles always requires an explicit choice. */
+ @NullMarked
+ public class BottomBarProfileController implements ProfileManager.Observer, Destroyable {
+@@ -46,7 +40,4 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+ 
+     private final Context mContext;
+-    private final View mContainer;
+-    private final ImageButton mPrevButton;
+-    private final ImageButton mNextButton;
+     private final View mChipButton;
+     private final TextView mAvatarView;
+@@ -63,7 +54,4 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+             BottomBarView bottomBarView, NullableObservableSupplier<Profile> profileSupplier) {
+         mContext = bottomBarView.getContext();
+-        mContainer = bottomBarView.findViewById(R.id.profile_switcher_container);
+-        mPrevButton = bottomBarView.findViewById(R.id.profile_prev_button);
+-        mNextButton = bottomBarView.findViewById(R.id.profile_next_button);
+         mChipButton = bottomBarView.findViewById(R.id.profile_chip_button);
+         mAvatarView = bottomBarView.findViewById(R.id.profile_chip_avatar);
+@@ -72,9 +60,4 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+         mProfileSupplier = profileSupplier;
+ 
+-        mPrevButton.setOnClickListener(v -> cycleProfile(-1));
+-        mNextButton.setOnClickListener(v -> cycleProfile(1));
+-        mPrevButton.setOnLongClickListener(v -> showFullProfileNameToast());
+-        mNextButton.setOnLongClickListener(v -> showFullProfileNameToast());
+-
+         mChipButton.setOnClickListener(
+                 v -> {
+@@ -96,6 +79,4 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+ 
+     public void applyIconTint(ColorStateList tint) {
+-        mPrevButton.setImageTintList(tint);
+-        mNextButton.setImageTintList(tint);
+         mNameView.setTextColor(tint);
+         mProxyIconView.setImageTintList(tint);
+@@ -120,5 +101,4 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+             String fallbackName = ProfileManager.getActiveProfileDirectoryName();
+             bindChip(fallbackName, 0, null);
+-            updateArrowState(false);
+             return;
+         }
+@@ -149,7 +129,4 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+             bindChip(fallback, 0, null);
+         }
+-
+-        boolean canCycle = profiles.size() > 1 && mDelegate != null;
+-        updateArrowState(canCycle);
+     }
+ 
+@@ -160,8 +137,16 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+         badge.setColor(BrowserProfileInfo.getPaletteColor(colorIndex));
+         mAvatarView.setBackground(badge);
+-        mNameView.setText(displayName);
++        String route =
++                proxyType == null
++                        ? mContext.getString(R.string.browser_profile_proxy_mode_direct)
++                        : proxyType;
++        mNameView.setText(
++                mContext.getResources().getConfiguration().fontScale > 1.3f
++                        ? displayName
++                        : displayName + "\n" + route);
+         mProxyIconView.setVisibility(proxyType != null ? View.VISIBLE : View.GONE);
+         String description =
+                 mContext.getString(R.string.browser_profile_chip_content_description, displayName);
++        if (proxyType == null) description += " " + route;
+         if (proxyType != null) {
+             description +=
+@@ -174,36 +159,4 @@ public class BottomBarProfileController implements ProfileManager.Observer, Dest
+     }
+ 
+-    /** Arrows only make sense with two or more profiles; hide them to save bar width. */
+-    private void updateArrowState(boolean canCycle) {
+-        int visibility = canCycle ? View.VISIBLE : View.GONE;
+-        mPrevButton.setEnabled(canCycle);
+-        mNextButton.setEnabled(canCycle);
+-        mPrevButton.setVisibility(visibility);
+-        mNextButton.setVisibility(visibility);
+-    }
+-
+-    private void cycleProfile(int delta) {
+-        if (mDelegate == null || mProfiles.size() <= 1) return;
+-        int current = mActiveIndex >= 0 ? mActiveIndex : 0;
+-        int count = mProfiles.size();
+-        int targetIndex = ((current + delta) % count + count) % count;
+-        BrowserProfileInfo target = mProfiles.get(targetIndex);
+-        if (target.isActive) return;
+-        mDelegate.switchToBrowserProfile(target.dirName);
+-    }
+-
+-    private boolean showFullProfileNameToast() {
+-        if (mActiveIndex < 0 || mActiveIndex >= mProfiles.size()) return false;
+-        BrowserProfileInfo active = mProfiles.get(mActiveIndex);
+-        String text =
+-                mContext.getString(
+-                        R.string.browser_profile_position_toast,
+-                        active.displayName,
+-                        mActiveIndex + 1,
+-                        mProfiles.size());
+-        Toast.makeText(mContext, text, Toast.LENGTH_SHORT).show();
+-        return true;
+-    }
+-
+     private boolean showQuickSwitchPopup() {
+         refresh();

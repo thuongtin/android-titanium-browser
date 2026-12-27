@@ -1,0 +1,674 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sat, 26 Dec 2026 21:52:00 -0800
+Subject: [PATCH] Show named color controls and collapsible fingerprint settings
+
+---
+diff --git a/chrome/android/java/res/layout/browser_profile_editor_dialog.xml b/chrome/android/java/res/layout/browser_profile_editor_dialog.xml
+index b0caa01..de08e7f 100644
+--- a/chrome/android/java/res/layout/browser_profile_editor_dialog.xml
++++ b/chrome/android/java/res/layout/browser_profile_editor_dialog.xml
+@@ -94,5 +94,5 @@ found in the LICENSE file.
+             android:layout_marginStart="-6dp"
+             android:layout_marginTop="8dp"
+-            android:checked="true"
++            android:checked="false"
+             android:minHeight="48dp"
+             android:text="@string/browser_profile_switch_immediately"
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+index 1faa106..e8783d2 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+@@ -22,6 +22,4 @@ import android.widget.ImageView;
+ import android.widget.TextView;
+ 
+-import androidx.appcompat.app.AlertDialog;
+-
+ import com.google.android.material.textfield.TextInputEditText;
+ import com.google.android.material.textfield.TextInputLayout;
+@@ -46,22 +44,7 @@ public final class BrowserProfileEditorDialog {
+     private BrowserProfileEditorDialog() {}
+ 
+-    public static void showCreate(
+-            Context context, List<BrowserProfileInfo> existingProfiles, Listener listener) {
+-        int suggestedColor = existingProfiles.size() % BrowserProfileInfo.getPaletteSize();
+-        show(context, null, suggestedColor, existingProfiles, listener);
+-    }
+-
+-    public static void showEdit(
+-            Context context,
+-            BrowserProfileInfo target,
+-            List<BrowserProfileInfo> existingProfiles,
+-            Listener listener) {
+-        show(context, target, target.colorIndex, existingProfiles, listener);
+-    }
+-
+-    private static void show(
++    static BrowserProfileUi.Page page(
+             Context context,
+             @Nullable BrowserProfileInfo editing,
+-            int initialColorIndex,
+             List<BrowserProfileInfo> existingProfiles,
+             Listener listener) {
+@@ -77,4 +60,17 @@ public final class BrowserProfileEditorDialog {
+ 
+         boolean isEdit = editing != null;
++        int initialColorIndex =
++                editing == null
++                        ? existingProfiles.size() % BrowserProfileInfo.getPaletteSize()
++                        : editing.colorIndex;
++        BrowserProfileUi.Page page =
++                new BrowserProfileUi.Page(
++                        context,
++                        content,
++                        isEdit ? R.string.save : R.string.browser_profile_create_confirm);
++        if (!isEdit)
++            page.body.addView(
++                    BrowserProfileUi.note(context, context.getString(R.string.profile_quick_new)));
++        Button positive = page.save;
+         if (isEdit) {
+             nameInput.setText(editing.displayName);
+@@ -86,5 +82,5 @@ public final class BrowserProfileEditorDialog {
+         final FrameLayout[] swatchViews = new FrameLayout[BrowserProfileInfo.getPaletteSize()];
+         int touchPx = BrowserProfileUi.dp(context, 48);
+-        int circlePx = BrowserProfileUi.dp(context, 36);
++        int circlePx = BrowserProfileUi.dp(context, 26);
+         int checkPx = BrowserProfileUi.dp(context, 20);
+         int ringColor = BrowserProfileUi.color(context, R.attr.colorOnSurface, Color.BLACK);
+@@ -108,5 +104,5 @@ public final class BrowserProfileEditorDialog {
+                         boolean active = (i == selectedColor[0]);
+                         GradientDrawable ring = new GradientDrawable();
+-                        ring.setShape(GradientDrawable.OVAL);
++                        ring.setCornerRadius(touchPx / 2f);
+                         ring.setColor(Color.TRANSPARENT);
+                         if (active) ring.setStroke(BrowserProfileUi.dp(context, 2), ringColor);
+@@ -124,8 +120,10 @@ public final class BrowserProfileEditorDialog {
+                 };
+ 
++        Runnable[] onColor = {() -> {}};
+         for (int i = 0; i < swatchViews.length; i++) {
+             final int idx = i;
+             FrameLayout swatch = new FrameLayout(context);
+-            swatch.setLayoutParams(new ViewGroup.LayoutParams(touchPx, touchPx));
++            swatch.setMinimumHeight(touchPx);
++            swatch.setPaddingRelative(8, 4, 12, 4);
+             View circle = new View(context);
+             GradientDrawable fill = new GradientDrawable();
+@@ -134,10 +132,19 @@ public final class BrowserProfileEditorDialog {
+             circle.setBackground(fill);
+             swatch.addView(
+-                    circle, new FrameLayout.LayoutParams(circlePx, circlePx, Gravity.CENTER));
++                    circle,
++                    new FrameLayout.LayoutParams(
++                            circlePx, circlePx, Gravity.START | Gravity.CENTER_VERTICAL));
+             ImageView check = new ImageView(context);
+             check.setImageResource(R.drawable.ic_profile_check_20dp);
+             check.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+             check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+-            swatch.addView(check, new FrameLayout.LayoutParams(checkPx, checkPx, Gravity.CENTER));
++            FrameLayout.LayoutParams checkLp =
++                    new FrameLayout.LayoutParams(
++                            checkPx, checkPx, Gravity.START | Gravity.CENTER_VERTICAL);
++            checkLp.setMarginStart((circlePx - checkPx) / 2);
++            swatch.addView(check, checkLp);
++            TextView label = BrowserProfileUi.note(context, BrowserProfileUi.colorName(context, i));
++            label.setPaddingRelative(circlePx + BrowserProfileUi.dp(context, 8), 0, 0, 0);
++            swatch.addView(label, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL));
+             swatch.setClickable(true);
+             swatch.setFocusable(true);
+@@ -145,4 +152,5 @@ public final class BrowserProfileEditorDialog {
+                     v -> {
+                         selectedColor[0] = idx;
++                        onColor[0].run();
+                         refreshSwatches.run();
+                     });
+@@ -152,92 +160,69 @@ public final class BrowserProfileEditorDialog {
+         refreshSwatches.run();
+ 
+-        AlertDialog dialog =
+-                BrowserProfileUi.dialogBuilder(context)
+-                        .setTitle(
+-                                isEdit
+-                                        ? R.string.browser_profile_edit_dialog_title
+-                                        : R.string.browser_profile_create_dialog_title)
+-                        .setView(content)
+-                        .setNegativeButton(R.string.cancel, null)
+-                        .setPositiveButton(
+-                                isEdit
+-                                        ? R.string.save
+-                                        : R.string.browser_profile_create_confirm,
+-                                null)
+-                        .create();
+-
+-        dialog.setOnShowListener(
+-                d -> {
+-                    Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+-                    Runnable validate =
+-                            () -> {
+-                                String raw =
+-                                        nameInput.getText() != null
+-                                                ? nameInput.getText().toString()
+-                                                : "";
+-                                String trimmed = raw.trim();
+-                                updatePreview.run();
+-                                if (TextUtils.isEmpty(trimmed)) {
+-                                    inputLayout.setError(null);
+-                                    positive.setEnabled(false);
+-                                    return;
+-                                }
+-                                if (trimmed.length() > MAX_NAME_LENGTH) {
+-                                    inputLayout.setError(
+-                                            context.getString(
+-                                                    R.string.browser_profile_error_too_long));
+-                                    positive.setEnabled(false);
+-                                    return;
+-                                }
+-                                if (isDuplicateName(trimmed, editing, existingProfiles)) {
+-                                    inputLayout.setError(
+-                                            context.getString(
+-                                                    R.string.browser_profile_error_duplicate));
+-                                    positive.setEnabled(false);
+-                                    return;
+-                                }
+-                                inputLayout.setError(null);
+-                                positive.setEnabled(true);
+-                            };
+-
+-                    nameInput.addTextChangedListener(
+-                            new TextWatcher() {
+-                                @Override
+-                                public void beforeTextChanged(
+-                                        CharSequence s, int start, int count, int after) {}
++        Runnable validate =
++                () -> {
++                    String raw = nameInput.getText() != null ? nameInput.getText().toString() : "";
++                    String trimmed = raw.trim();
++                    updatePreview.run();
++                    page.dirty =
++                            editing == null
++                                    ? !raw.isEmpty() || selectedColor[0] != initialColorIndex
++                                    : !trimmed.equals(editing.displayName)
++                                            || selectedColor[0] != editing.colorIndex;
++                    if (TextUtils.isEmpty(trimmed)) {
++                        inputLayout.setError(context.getString(R.string.profile_quick_enter));
++                        positive.setEnabled(false);
++                        return;
++                    }
++                    if (trimmed.length() > MAX_NAME_LENGTH) {
++                        inputLayout.setError(
++                                context.getString(R.string.browser_profile_error_too_long));
++                        positive.setEnabled(false);
++                        return;
++                    }
++                    if (isDuplicateName(trimmed, editing, existingProfiles)) {
++                        inputLayout.setError(
++                                context.getString(R.string.browser_profile_error_duplicate));
++                        positive.setEnabled(false);
++                        return;
++                    }
++                    inputLayout.setError(null);
++                    positive.setEnabled(page.dirty);
++                };
+ 
+-                                @Override
+-                                public void onTextChanged(
+-                                        CharSequence s, int start, int before, int count) {}
++        onColor[0] = validate;
++        nameInput.addTextChangedListener(
++                new TextWatcher() {
++                    @Override
++                    public void beforeTextChanged(
++                            CharSequence s, int start, int count, int after) {}
+ 
+-                                @Override
+-                                public void afterTextChanged(Editable s) {
+-                                    validate.run();
+-                                }
+-                            });
+-                    validate.run();
++                    @Override
++                    public void onTextChanged(CharSequence s, int start, int before, int count) {}
+ 
+-                    positive.setOnClickListener(
+-                            v -> {
+-                                String trimmed =
+-                                        nameInput.getText() != null
+-                                                ? nameInput.getText().toString().trim()
+-                                                : "";
+-                                if (trimmed.isEmpty()
+-                                        || trimmed.length() > MAX_NAME_LENGTH
+-                                        || isDuplicateName(trimmed, editing, existingProfiles)) {
+-                                    validate.run();
+-                                    return;
+-                                }
+-                                dialog.dismiss();
+-                                listener.onConfirmed(
+-                                        trimmed,
+-                                        selectedColor[0],
+-                                        !isEdit && switchNowCheck.isChecked());
+-                            });
++                    @Override
++                    public void afterTextChanged(Editable s) {
++                        validate.run();
++                    }
+                 });
+-
+-        dialog.show();
+-        BrowserProfileUi.applyDialogWidth(dialog);
++        validate.run();
++
++        positive.setOnClickListener(
++                v -> {
++                    String trimmed =
++                            nameInput.getText() != null
++                                    ? nameInput.getText().toString().trim()
++                                    : "";
++                    if (trimmed.isEmpty()
++                            || trimmed.length() > MAX_NAME_LENGTH
++                            || isDuplicateName(trimmed, editing, existingProfiles)) {
++                        validate.run();
++                        return;
++                    }
++                    positive.setEnabled(false);
++                    listener.onConfirmed(
++                            trimmed, selectedColor[0], !isEdit && switchNowCheck.isChecked());
++                });
++        return page;
+     }
+ 
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java
+index 66b5ba7..aabd472 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java
+@@ -15,7 +15,5 @@ import android.widget.LinearLayout;
+ import android.widget.RadioButton;
+ import android.widget.TextView;
+-import android.widget.Toast;
+ 
+-import androidx.appcompat.app.AlertDialog;
+ import androidx.core.view.ViewCompat;
+ 
+@@ -50,5 +48,5 @@ public final class BrowserProfileFingerprintDialog {
+     }
+ 
+-    public static void show(
++    static BrowserProfileUi.Page page(
+             Context context, BrowserProfileInfo info, OnSaveListener onSaveListener) {
+         LayoutInflater inflater = LayoutInflater.from(context);
+@@ -73,10 +71,34 @@ public final class BrowserProfileFingerprintDialog {
+                                 : BrowserProfileFingerprintConfig.generateSeedHex());
+ 
++        BrowserProfileUi.Page page = new BrowserProfileUi.Page(context, content, R.string.save);
++        Button picker = BrowserProfileUi.button(context, R.string.profile_quick_presets);
++        LinearLayout controls = (LinearLayout) controlsContainer;
++        controls.addView(picker, controls.indexOfChild(presetGroup));
++        presetGroup.setVisibility(View.GONE);
++        picker.setOnClickListener(
++                v -> {
++                    boolean expand = presetGroup.getVisibility() != View.VISIBLE;
++                    presetGroup.setVisibility(expand ? View.VISIBLE : View.GONE);
++                    picker.setSelected(expand);
++                });
++        Button expand = BrowserProfileUi.button(context, R.string.profile_quick_expand);
++        controls.addView(expand, controls.indexOfChild(previewContainer));
++        expand.setOnClickListener(
++                v -> {
++                    expand.setSelected(!expand.isSelected());
++                    expand.setText(
++                            expand.isSelected()
++                                    ? R.string.profile_quick_collapse
++                                    : R.string.profile_quick_expand);
++                    previewRows(previewContainer, expand.isSelected());
++                });
++        String initialSeed = state.seedHex;
+         List<View> optionViews = new ArrayList<>();
+         Runnable[] refreshUi = new Runnable[1];
+         for (BrowserProfileFingerprintConfig.Preset preset :
+                 BrowserProfileFingerprintConfig.getPresets()) {
+-            View option = inflater.inflate(R.layout.browser_profile_fingerprint_option, presetGroup,
+-                    false);
++            View option =
++                    inflater.inflate(
++                            R.layout.browser_profile_fingerprint_option, presetGroup, false);
+             ((TextView) option.findViewById(R.id.fp_option_title))
+                     .setText(BrowserProfileUi.presetDevice(preset));
+@@ -103,4 +125,7 @@ public final class BrowserProfileFingerprintDialog {
+                     v -> {
+                         state.presetId = preset.id;
++                        presetGroup.setVisibility(View.GONE);
++                        picker.setSelected(false);
++                        picker.requestFocus();
+                         refreshUi[0].run();
+                     });
+@@ -122,5 +147,17 @@ public final class BrowserProfileFingerprintDialog {
+                                 .setChecked(checked);
+                     }
++                    picker.setText(
++                            BrowserProfileUi.presetDevice(selected)
++                                    + " · "
++                                    + selected.shortTag
++                                    + "  ▾");
+                     bindPreview(context, inflater, previewContainer, selected);
++                    previewRows(previewContainer, expand.isSelected());
++                    page.dirty =
++                            enabled != current.enabled
++                                    || (enabled
++                                            && (!current.presetId.equals(state.presetId)
++                                                    || !initialSeed.equals(state.seedHex)));
++                    page.save.setEnabled(page.dirty);
+                     BrowserProfileFingerprintConfig preview =
+                             new BrowserProfileFingerprintConfig(
+@@ -136,6 +173,6 @@ public final class BrowserProfileFingerprintDialog {
+         enableSwitch.setOnCheckedChangeListener(
+                 (buttonView, isChecked) -> {
+-                    if (isChecked && !BrowserProfileFingerprintConfig.isValidSeedHex(
+-                            state.seedHex)) {
++                    if (isChecked
++                            && !BrowserProfileFingerprintConfig.isValidSeedHex(state.seedHex)) {
+                         state.seedHex = BrowserProfileFingerprintConfig.generateSeedHex();
+                     }
+@@ -143,44 +180,47 @@ public final class BrowserProfileFingerprintDialog {
+                 });
+ 
++        LinearLayout confirm = new LinearLayout(context);
++        confirm.setOrientation(LinearLayout.VERTICAL);
++        confirm.setVisibility(View.GONE);
++        confirm.addView(
++                BrowserProfileUi.note(
++                        context,
++                        context.getString(R.string.browser_profile_fp_regenerate_confirm_title)
++                                + "\n"
++                                + context.getString(
++                                        R.string.browser_profile_fp_regenerate_confirm_message)));
++        Button cancel = BrowserProfileUi.button(context, R.string.cancel);
++        Button reset =
++                BrowserProfileUi.button(
++                        context, R.string.browser_profile_fp_regenerate_confirm_action);
++        confirm.addView(cancel);
++        confirm.addView(reset);
++        controls.addView(confirm);
+         regenerateButton.setOnClickListener(
++                v -> {
++                    confirm.setVisibility(View.VISIBLE);
++                    confirm.post(() -> cancel.requestFocus());
++                });
++        cancel.setOnClickListener(v -> confirm.setVisibility(View.GONE));
++        reset.setOnClickListener(
++                v -> {
++                    state.seedHex = BrowserProfileFingerprintConfig.generateSeedHex();
++                    confirm.setVisibility(View.GONE);
++                    refreshUi[0].run();
++                });
++        page.save.setOnClickListener(
+                 v ->
+-                        BrowserProfileUi.dialogBuilder(context)
+-                                .setTitle(R.string.browser_profile_fp_regenerate_confirm_title)
+-                                .setMessage(R.string.browser_profile_fp_regenerate_confirm_message)
+-                                .setNegativeButton(R.string.cancel, null)
+-                                .setPositiveButton(
+-                                        R.string.browser_profile_fp_regenerate_confirm_action,
+-                                        (d, w) -> {
+-                                            state.seedHex =
+-                                                    BrowserProfileFingerprintConfig
+-                                                            .generateSeedHex();
+-                                            refreshUi[0].run();
+-                                            Toast.makeText(
+-                                                            context,
+-                                                            R.string.browser_profile_fp_regenerated,
+-                                                            Toast.LENGTH_SHORT)
+-                                                    .show();
+-                                        })
+-                                .show());
+-
+-        String title =
+-                context.getString(R.string.browser_profile_fp_dialog_title, info.displayName);
+-        AlertDialog dialog =
+-                BrowserProfileUi.dialogBuilder(context)
+-                        .setTitle(title)
+-                        .setView(content)
+-                        .setNegativeButton(R.string.cancel, null)
+-                        .setPositiveButton(
+-                                R.string.save,
+-                                (d, which) -> {
+-                                    boolean enabled = enableSwitch.isChecked();
+-                                    BrowserProfileFingerprintConfig saved =
+-                                            new BrowserProfileFingerprintConfig(
+-                                                    enabled, state.presetId, state.seedHex);
+-                                    onSaveListener.onSave(saved);
+-                                })
+-                        .create();
+-        dialog.show();
+-        BrowserProfileUi.applyDialogWidth(dialog);
++                        onSaveListener.onSave(
++                                new BrowserProfileFingerprintConfig(
++                                        enableSwitch.isChecked(), state.presetId, state.seedHex)));
++        BrowserProfileUi.columns(controls, 0, controls.indexOfChild(presetGroup) + 1);
++        return page;
++    }
++
++    private static void previewRows(LinearLayout preview, boolean expanded) {
++        for (int i = 0; i < preview.getChildCount(); i++) {
++            preview.getChildAt(i)
++                    .setVisibility(expanded || i < 3 || i == 4 ? View.VISIBLE : View.GONE);
++        }
+     }
+ 
+@@ -192,13 +232,22 @@ public final class BrowserProfileFingerprintDialog {
+             BrowserProfileFingerprintConfig.Preset preset) {
+         container.removeAllViews();
+-        addPreviewRow(inflater, container,
++        addPreviewRow(
++                inflater,
++                container,
+                 context.getString(R.string.browser_profile_fp_row_language),
+                 preset.acceptLanguages.replace(",", ", "));
+-        addPreviewRow(inflater, container,
+-                context.getString(R.string.browser_profile_fp_row_timezone), preset.timezone);
+-        addPreviewRow(inflater, container,
++        addPreviewRow(
++                inflater,
++                container,
++                context.getString(R.string.browser_profile_fp_row_timezone),
++                preset.timezone);
++        addPreviewRow(
++                inflater,
++                container,
+                 context.getString(R.string.browser_profile_fp_row_device),
+                 BrowserProfileUi.presetDevice(preset));
+-        addPreviewRow(inflater, container,
++        addPreviewRow(
++                inflater,
++                container,
+                 context.getString(R.string.browser_profile_fp_row_hardware),
+                 context.getString(
+@@ -206,20 +255,31 @@ public final class BrowserProfileFingerprintDialog {
+                         preset.hardwareConcurrency,
+                         BrowserProfileUiFormat.formatMemoryGb(preset.deviceMemory)));
+-        addPreviewRow(inflater, container,
++        addPreviewRow(
++                inflater,
++                container,
+                 context.getString(R.string.browser_profile_fp_row_screen),
+                 preset.screenWidth + "×" + preset.screenHeight);
+-        addPreviewRow(inflater, container,
+-                context.getString(R.string.browser_profile_fp_row_gpu), preset.webglRenderer);
+-        addPreviewRow(inflater, container,
++        addPreviewRow(
++                inflater,
++                container,
++                context.getString(R.string.browser_profile_fp_row_gpu),
++                preset.webglRenderer);
++        addPreviewRow(
++                inflater,
++                container,
+                 context.getString(R.string.browser_profile_fp_row_client_hints),
+                 preset.model + " · Android " + preset.platformVersion);
+-        addPreviewRow(inflater, container,
+-                context.getString(R.string.browser_profile_fp_row_user_agent), preset.userAgent);
++        addPreviewRow(
++                inflater,
++                container,
++                context.getString(R.string.browser_profile_fp_row_user_agent),
++                preset.userAgent);
+     }
+ 
+     private static void addPreviewRow(
+             LayoutInflater inflater, ViewGroup container, String label, String value) {
+-        View row = inflater.inflate(R.layout.browser_profile_fingerprint_preview_row, container,
+-                false);
++        View row =
++                inflater.inflate(
++                        R.layout.browser_profile_fingerprint_preview_row, container, false);
+         ((TextView) row.findViewById(R.id.fp_preview_label)).setText(label);
+         ((TextView) row.findViewById(R.id.fp_preview_value)).setText(value);
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
+index 72bcb60..07f859c 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
+@@ -5,16 +5,17 @@
+ package org.chromium.chrome.browser.profiles;
+ 
+-import android.app.Dialog;
+ import android.content.Context;
+ import android.content.res.Configuration;
+ import android.graphics.drawable.GradientDrawable;
+-import android.view.ViewGroup;
+-import android.view.Window;
++import android.view.View;
++import android.widget.Button;
++import android.widget.LinearLayout;
++import android.widget.ScrollView;
+ import android.widget.TextView;
+ 
+ import androidx.annotation.AttrRes;
+ import androidx.annotation.ColorInt;
+-import androidx.appcompat.app.AlertDialog;
+ 
++import com.google.android.material.button.MaterialButton;
+ import com.google.android.material.color.MaterialColors;
+ 
+@@ -26,8 +27,4 @@ import org.chromium.chrome.R;
+ @NullMarked
+ final class BrowserProfileUi {
+-    private static final String TAG = "BrowserProfileUi";
+-    private static final int DIALOG_MAX_WIDTH_DP = 560;
+-    private static final int DIALOG_SIDE_MARGIN_DP = 24;
+-
+     private static final int[] COLOR_NAMES = {
+         R.string.browser_profile_color_blue,
+@@ -43,4 +40,67 @@ final class BrowserProfileUi {
+     private BrowserProfileUi() {}
+ 
++    static MaterialButton button(Context c, int label) {
++        MaterialButton button = new MaterialButton(c, null, R.attr.materialButtonOutlinedStyle);
++        button.setText(label);
++        button.setMinHeight(dp(c, 48));
++        button.setMinimumHeight(dp(c, 48));
++        button.setAllCaps(false);
++        button.setSingleLine(false);
++        button.setMaxLines(8);
++        button.setPaddingRelative(dp(c, 12), dp(c, 6), dp(c, 12), dp(c, 6));
++        return button;
++    }
++
++    static TextView note(Context c, String message) {
++        TextView text = new TextView(c);
++        text.setText(message);
++        text.setTextSize(15);
++        int pad = dp(c, 12);
++        text.setPadding(pad, pad, pad, pad);
++        return text;
++    }
++
++    static final class Page extends LinearLayout {
++        final Button save;
++        final LinearLayout body;
++        boolean dirty;
++
++        Page(Context c, View content, int action) {
++            super(c);
++            setOrientation(VERTICAL);
++            body = (LinearLayout) ((ScrollView) content).getChildAt(0);
++            addView(content, new LayoutParams(-1, 0, 1));
++            save = button(c, action);
++            LayoutParams lp = new LayoutParams(-2, -2);
++            lp.gravity = android.view.Gravity.END;
++            lp.setMarginEnd(dp(c, 16));
++            addView(save, lp);
++        }
++    }
++
++    /** Keep both columns in the same scroll view so a short IME viewport stays navigable. */
++    static void columns(LinearLayout body, int first, int split) {
++        Context context = body.getContext();
++        Configuration config = context.getResources().getConfiguration();
++        if (config.screenWidthDp < 760 || config.fontScale > 1.35f) return;
++        LinearLayout row = new LinearLayout(context);
++        LinearLayout left = new LinearLayout(context);
++        LinearLayout right = new LinearLayout(context);
++        left.setOrientation(LinearLayout.VERTICAL);
++        right.setOrientation(LinearLayout.VERTICAL);
++        int gap = dp(context, 12);
++        left.setPadding(0, 0, gap, 0);
++        right.setPadding(gap, 0, 0, 0);
++        row.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
++        row.addView(right, new LinearLayout.LayoutParams(0, -2, 1));
++        int index = first;
++        while (body.getChildCount() > first) {
++            View item = body.getChildAt(first);
++            body.removeViewAt(first);
++            (index++ < split ? left : right).addView(item);
++        }
++        body.addView(row, new LinearLayout.LayoutParams(-1, -2));
++    }
++
+     static int dp(Context context, float value) {
+         return Math.round(value * context.getResources().getDisplayMetrics().density);
+@@ -51,24 +111,6 @@ final class BrowserProfileUi {
+     }
+ 
+-    static AlertDialog.Builder dialogBuilder(Context context) {
+-        return new AlertDialog.Builder(context, R.style.ThemeOverlay_BrowserUI_AlertDialog);
+-    }
+-
+-    /**
+-     * Keeps a dialog at a stable width, min(screen - 48dp, 560dp), so it does not jump when error
+-     * or result text appears, and ignores taps on the scrim.
+-     */
+-    static void applyDialogWidth(Dialog dialog) {
+-        // Editing dialogs resize when the user switches modes; an accidental tap on the scrim
+-        // must not discard unsaved input.
++    static void protectEditor(android.app.Dialog dialog) {
+         dialog.setCanceledOnTouchOutside(false);
+-        Window window = dialog.getWindow();
+-        if (window == null) return;
+-        Context context = dialog.getContext();
+-        Configuration config = context.getResources().getConfiguration();
+-        int widthDp =
+-                Math.min(config.screenWidthDp - 2 * DIALOG_SIDE_MARGIN_DP, DIALOG_MAX_WIDTH_DP);
+-        if (widthDp <= 0) return;
+-        window.setLayout(dp(context, widthDp), ViewGroup.LayoutParams.WRAP_CONTENT);
+     }
+ 
+@@ -156,20 +198,6 @@ final class BrowserProfileUi {
+                 return context.getString(R.string.browser_profile_proxy_test_protocol);
+             default:
+-                return context.getString(
+-                        R.string.browser_profile_proxy_test_failed,
+-                        BrowserProfileUiFormat.shortDetail(detail));
+-        }
+-    }
+-
+-    /** Optional technical detail line, or null when the headline already says everything. */
+-    static @Nullable String testDetail(Context context, int code, @Nullable String detail) {
+-        if (BrowserProfileUiFormat.isSuccess(code)
+-                || code == BrowserProfileUiFormat.ERROR_GENERIC
+-                || code == BrowserProfileUiFormat.ERROR_CORE_UNAVAILABLE) {
+-            return null;
++                return context.getString(R.string.browser_profile_proxy_test_failed, "");
+         }
+-        String shortDetail = BrowserProfileUiFormat.shortDetail(detail);
+-        if (shortDetail.isEmpty()) return null;
+-        return context.getString(R.string.browser_profile_proxy_test_detail, shortDetail);
+     }
+ }

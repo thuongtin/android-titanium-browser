@@ -75,6 +75,28 @@ need(L + "browser_profile_proxy_dialog.xml", 'app:endIconMode="password_toggle"'
 need(L + "browser_profile_proxy_dialog.xml", 'android:inputType="textPassword"')
 need(L + "browser_profile_fingerprint_dialog.xml", 'android:scaleX="1"')
 
+# One editor surface, accessible controls, and explicit diagnostics only.
+sheet = J + "BrowserProfileManagerSheet.java"
+for token in ("showBlocked(", "latest.isDefault", "latest.isActive", "holder.removeAllViews()",
+              "TabStateDirectory.deleteProfileTabStateDirectory", "MultiInstancePersistentStore.deleteProfileStore"):
+    need(sheet, token)
+for rel in [sheet, proxy, J + "BrowserProfileEditorDialog.java", J + "BrowserProfileFingerprintDialog.java"]:
+    assert "dialogBuilder(" not in src(rel) and "new AlertDialog" not in src(rel)
+need(J + "BrowserProfileFingerprintDialog.java", "BrowserProfileFingerprintConfig.getPresets()")
+need(J + "BrowserProfileEditorDialog.java", "BrowserProfileUi.colorName(")
+need(L + "browser_profile_proxy_dialog.xml", 'android:columnCount="2"')
+for token in ("if (page.dirty)", "ProfileProbe.check(dir, candidate)", "revision != v.revision",
+              "field.setSaveEnabled(false)", "profile_quick_port", "profile_quick_syntax"):
+    need(proxy, token)
+probe = J + "ProfileProbe.java"
+for token in ("BrowserProfileProxyStore.matchesSaved", "SingBoxCoreManager.runningPort",
+              'setEndpointIdentificationAlgorithm("HTTPS")', "status(tls) == 204"):
+    need(probe, token)
+assert "openConnection(" not in src(probe)
+assert src(probe).count("https://connectivitycheck.gstatic.com/generate_204") == 1
+assert src(proxy).count("ProfileProbe.check(") == 1
+assert "SingBoxCoreManager.testConfig(" not in src(proxy)
+
 # Secrets must never reach logcat from the profile UI.
 for rel in sorted(owned):
     if rel.endswith(".java"):
