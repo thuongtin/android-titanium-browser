@@ -1,13 +1,15 @@
-From 002aba4223cc070d73ca588f4ecdfc008fa941da Mon Sep 17 00:00:00 2001
+From 97bc8237d7c153a246e1481d95190e520576c879 Mon Sep 17 00:00:00 2001
 From: Titanium Dev <dev@titanium.local>
 Date: Sun, 27 Dec 2026 01:07:02 -0800
-Subject: [PATCH] Characterize Android pending profile cleanup with isolated
- native tests
+Subject: [PATCH] Test Android cleanup and model generation-specific recovery
+ in isolation
 
 ---
- chrome/test/titanium/profile_cleanup_test.cc | 167 +++++++++++++++++++
- 1 file changed, 167 insertions(+)
+ chrome/test/titanium/profile_cleanup_test.cc  | 167 +++++++++++++++
+ .../test/titanium/profile_generation_test.cc  | 193 ++++++++++++++++++
+ 2 files changed, 360 insertions(+)
  create mode 100644 chrome/test/titanium/profile_cleanup_test.cc
+ create mode 100644 chrome/test/titanium/profile_generation_test.cc
 
 diff --git a/chrome/test/titanium/profile_cleanup_test.cc b/chrome/test/titanium/profile_cleanup_test.cc
 new file mode 100644
@@ -181,4 +183,203 @@ index 0000000..d8d7414
 +  Drain();
 +  assert(attempts.size() == 6);
 +  return pending.size() != 1 || pending.front().name != "Profile 1";
++}
+diff --git a/chrome/test/titanium/profile_generation_test.cc b/chrome/test/titanium/profile_generation_test.cc
+new file mode 100644
+index 0000000..7ac3601
+--- /dev/null
++++ b/chrome/test/titanium/profile_generation_test.cc
+@@ -0,0 +1,193 @@
++// Test-only protocol. This file has no GN target and no filesystem access.
++// A real adapter would need an atomic, durable ownership transfer for each
++// root, coordinated with *all* profile loaders, creators and cache writers.
++#include <array>
++#include <cassert>
++#include <cstdint>
++#include <limits>
++#include <map>
++#include <set>
++#include <string>
++#include <utility>
++
++namespace {
++using Generation = uint64_t;
++enum class Root { kProfile, kCache, kThumbnails };
++constexpr std::array roots{Root::kProfile, Root::kCache, Root::kThumbnails};
++enum class Phase { kAttached, kDetached, kConfirmed };
++struct Record {
++  std::string name;
++  std::map<Root, Phase> phases;
++};
++
++// Copies model the last committed state after losing all process-local work.
++// Each mutation below is a single transaction in the model. An ordinary
++// check followed by path-based deletion cannot implement this contract.
++struct Store {
++  Generation last = 0;
++  std::map<std::pair<std::string, Root>, Generation> owners;
++  std::map<Generation, Record> pending;
++  std::set<std::pair<Generation, Root>> quarantine;
++  std::set<std::string> registered_or_busy;
++
++  Generation Create(const std::string& name) {
++    assert(last != std::numeric_limits<Generation>::max());
++    const auto id = ++last;
++    for (auto root : roots)
++      owners[{name, root}] = id;
++    registered_or_busy.insert(name);
++    return id;
++  }
++
++  // Commit only after the user confirms. Cancellation before this point
++  // leaves no durable job. Never infer an ID from a legacy basename.
++  bool Commit(const std::string& name, Generation id) {
++    if (!id || name == "Default" || pending.contains(id) ||
++        !registered_or_busy.contains(name))
++      return false;
++    Record record{name, {}};
++    for (auto root : roots) {
++      auto it = owners.find({name, root});
++      if (it == owners.end() || it->second != id)
++        return false;
++      record.phases.emplace(root, Phase::kAttached);
++    }
++    pending.emplace(id, std::move(record));
++    return true;
++  }
++
++  bool Detach(Generation id, Root root) {
++    auto& job = pending.at(id);
++    auto it = owners.find({job.name, root});
++    if (registered_or_busy.contains(job.name) || it == owners.end() ||
++        it->second != id || quarantine.contains({id, root}))
++      return false;
++    quarantine.emplace(id, root);
++    owners.erase(it);
++    job.phases.at(root) = Phase::kDetached;
++    return true;
++  }
++};
++
++struct Worker {
++  Store& store;
++  std::set<Root> blocked;
++  std::set<std::pair<Generation, Root>> attempted;
++
++  void Run(Generation id, bool stop_after_detach = false) {
++    auto it = store.pending.find(id);
++    if (!id || it == store.pending.end())
++      return;
++    for (auto& [root, phase] : it->second.phases) {
++      if (phase == Phase::kConfirmed)
++        continue;
++      if (phase == Phase::kAttached && !store.Detach(id, root))
++        continue;
++      if (stop_after_detach)
++        return;
++      // Only detached objects can be reclaimed. A missing object without
++      // a durable receipt is ambiguous, including after a crash.
++      if (!store.quarantine.contains({id, root}))
++        continue;
++      attempted.emplace(id, root);
++      if (blocked.contains(root))
++        continue;
++      store.quarantine.erase({id, root});
++      phase = Phase::kConfirmed;
++    }
++    for (auto root : roots) {
++      if (it->second.phases.at(root) != Phase::kConfirmed)
++        return;
++    }
++    store.pending.erase(it);
++  }
++};
++
++const std::string name = "Profile 1";
++
++void CheckRestart(Root blocked) {
++  Store disk;
++  auto id = disk.Create(name);
++  assert(disk.Commit(name, id));
++  Worker live{disk, {}, {}};
++  live.Run(id);
++  assert(live.attempted.empty() && disk.pending.contains(id));
++  disk.registered_or_busy.clear();
++  Worker first{disk, {blocked}, {}};
++  for (int retry = 0; retry < 3; ++retry)
++    first.Run(id);
++  assert(disk.pending.contains(id) && disk.quarantine.size() == 1);
++  assert(disk.quarantine.contains({id, blocked}));
++  Store restarted = disk;
++  Worker next{restarted, {}, {}};
++  next.Run(id);
++  assert(next.attempted.size() == 1 && next.attempted.contains({id, blocked}));
++  assert(restarted.pending.empty() && restarted.quarantine.empty());
++}
++
++void CheckReuse() {
++  Store disk;
++  auto old = disk.Create(name);
++  assert(disk.Commit(name, old));
++  disk.registered_or_busy.clear();
++  Worker{disk, {}, {}}.Run(old, true);
++  assert(disk.quarantine.size() == 1);
++  Store restarted = disk;
++  auto replacement = restarted.Create(name);
++  assert(replacement != old);
++  assert(restarted.Commit(name, replacement));
++  restarted.registered_or_busy.clear();
++  Worker retry{restarted, {}, {}};
++  retry.Run(old);
++  assert(retry.attempted.size() == 1);
++  assert(retry.attempted.contains({old, Root::kProfile}));
++  for (auto root : roots)
++    assert(restarted.owners.at({name, root}) == replacement);
++  // Neither the stale job with unresolved roots nor the new job was lost.
++  assert(restarted.pending.size() == 2);
++  retry.Run(replacement);
++  assert(restarted.pending.size() == 1 && restarted.pending.contains(old));
++}
++
++void CheckRetry() {
++  Store disk;
++  auto old = disk.Create(name);
++  assert(disk.Commit(name, old));
++  disk.registered_or_busy.clear();
++  Worker{disk, {Root::kProfile}, {}}.Run(old);
++  auto replacement = disk.Create(name);
++  Worker retry{disk, {}, {}};
++  retry.Run(old);
++  retry.Run(old);
++  assert(disk.pending.empty() && retry.attempted.size() == 1);
++  assert(retry.attempted.contains({old, Root::kProfile}));
++  for (auto root : roots)
++    assert(disk.owners.at({name, root}) == replacement);
++}
++
++void CheckAmbiguity() {
++  Store disk;
++  auto old = disk.Create(name);
++  Worker worker{disk, {}, {}};
++  worker.Run(old);  // Cancelled before commit.
++  assert(worker.attempted.empty() && disk.pending.empty());
++  assert(!disk.Commit(name, 0));
++  assert(!disk.Commit("Default", disk.Create("Default")));
++  assert(disk.Commit(name, old));
++  disk.registered_or_busy.clear();
++  worker.Run(old, true);
++  disk.quarantine.clear();                     // No receipt.
++  disk.owners.erase({name, Root::kCache});     // Unknown owner.
++  disk.owners[{name, Root::kThumbnails}] = 0;  // Shared or legacy.
++  worker.Run(old);
++  assert(worker.attempted.empty() && disk.pending.contains(old));
++}
++}  // namespace
++
++int main() {
++  for (auto root : roots)
++    CheckRestart(root);
++  CheckReuse();
++  CheckRetry();
++  CheckAmbiguity();
 +}

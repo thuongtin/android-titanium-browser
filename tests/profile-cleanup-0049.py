@@ -3,6 +3,7 @@
 Run python tests/profile-cleanup-0049.py PATH_TO_nuke_profile_directory_utils.cc
 Use --strict to fail on known safety violations too. This characterizes the
 original startup block. Update its extraction if a later patch replaces it.
+The independent protocol model never overrides the production result.
 """
 import argparse
 import hashlib
@@ -41,6 +42,12 @@ def main():
         binary = folder / "test.exe"
         subprocess.run([os.environ.get("CXX", "g++"), "-std=c++20", "-Wall", "-Wextra",
                         "profile_cleanup_test.cc", "-o", binary], cwd=folder, check=True)
+        model = folder / "model.exe"
+        subprocess.run([os.environ.get("CXX", "g++"), "-std=c++20", "-Wall", "-Wextra",
+                        "profile_generation_test.cc", "-o", model], cwd=folder, check=True)
+        subprocess.run([model], cwd=folder, check=True)
+        print("PASS isolated generation model (no Android storage adapter)")
+        print("Production fragments from 0004 and Chromium")
         failed = False
         for case in ("success", "callback_after_failure", "cancel", "profile_failure",
                      "cache_failure", "restart", "reused_or_live", "retry_after_reuse"):
