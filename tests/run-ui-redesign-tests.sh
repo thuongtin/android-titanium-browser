@@ -166,3 +166,66 @@ public @interface Nullable {}
 JAVA
 "$JAVAC" -Xlint:all -Werror -d "$TMP_DIR/classes" "$ANN_DIR"/*.java "$PKG_DIR"/*.java
 "$JAVA" -cp "$TMP_DIR/classes" org.chromium.chrome.browser.profiles.BrowserProfileUiFormatTest
+
+echo "=== UI-3. Exercise profile switch completion with a fake Activity ==="
+python3 - "$REPO_ROOT" "$TMP_DIR/SwitchTest.java" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+root, output = map(Path, sys.argv[1:])
+
+activity = Path("chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java")
+patches = root / "patches"
+source = next(patches.glob("0009-*.patch")).read_text().split("+++ b/" + str(activity), 1)[1]
+source = source.split("diff --git", 1)[0]
+target = output.parent / activity
+target.parent.mkdir(parents=True)
+target.write_text("".join(line[1:] for line in source.splitlines(True) if line.startswith("+")))
+subprocess.run(["git", "apply", "--include=" + str(activity), next(patches.glob("0036-*.patch"))],
+               cwd=output.parent, check=True)
+callback = target.read_text().split("(Boolean success) -> {", 1)[1].split("});", 1)[0]
+output.write_text("""
+class SwitchTest {
+    boolean mIsSwitchingBrowserProfile = true;
+    boolean finishing, destroyed;
+    boolean isFinishing() { return finishing; }
+    boolean isDestroyed() { return destroyed; }
+    static int messages, switches, reloads, recreates;
+    static class R { static class string { static int browser_profile_error_switch_failed; } }
+    static class Toast {
+        static int LENGTH_LONG;
+        static Toast makeText(SwitchTest activity, int id, int duration) { return new Toast(); }
+        void show() { messages++; }
+    }
+    static class TabStateDirectory {
+        static void setActiveProfileDirectoryName(String name) { switches++; }
+    }
+    static class MultiInstancePersistentStore {
+        static void reloadForProfileChange() { reloads++; }
+    }
+    void recreate() { recreates++; }
+    void complete(Boolean success) {
+        String dirName = "Work";
+""" + callback.split("overridePendingTransition", 1)[0] + """
+    }
+    public static void main(String[] args) {
+        SwitchTest activity = new SwitchTest();
+        activity.complete(false);
+        assert !activity.mIsSwitchingBrowserProfile && messages == 1;
+        activity.complete(null);
+        assert messages == 2;
+        activity.finishing = true;
+        activity.complete(false);
+        activity.finishing = false;
+        activity.destroyed = true;
+        activity.complete(false);
+        assert messages == 2 && switches == 0 && reloads == 0 && recreates == 0;
+        activity.destroyed = false;
+        activity.complete(true);
+        assert messages == 2 && switches == 1 && reloads == 1 && recreates == 1;
+    }
+}
+""")
+PY
+"$JAVA" -ea "$TMP_DIR/SwitchTest.java"

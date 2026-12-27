@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Sat, 26 Dec 2026 20:53:47 -0800
+Subject: [PATCH] Show feedback when switching browser profiles fails
+
+---
+ .../org/chromium/chrome/browser/ChromeTabbedActivity.java | 8 +++++++-
+ .../browser/ui/android/strings/android_chrome_strings.grd | 3 +++
+ .../strings/translations/android_chrome_strings_vi.xtb    | 1 +
+ 3 files changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+index a4ce6d1..0c95241 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+@@ -6335,7 +6335,13 @@ public class ChromeTabbedActivity extends ChromeActivity
+                 dirName,
+                 (Boolean success) -> {
+                     mIsSwitchingBrowserProfile = false;
+-                    if (!Boolean.TRUE.equals(success) || isFinishing() || isDestroyed()) {
++                    if (isFinishing() || isDestroyed()) return;
++                    if (!Boolean.TRUE.equals(success)) {
++                        Toast.makeText(
++                                        this,
++                                        R.string.browser_profile_error_switch_failed,
++                                        Toast.LENGTH_LONG)
++                                .show();
+                         return;
+                     }
+                     TabStateDirectory.setActiveProfileDirectoryName(dirName);
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index 7e3fb7c..ea53325 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -8426,6 +8426,9 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+       <message name="IDS_BROWSER_PROFILE_ERROR_UPDATE_FAILED" desc="Toast shown when profile update fails.">
+         Couldn’t update profile
+       </message>
++      <message name="IDS_BROWSER_PROFILE_ERROR_SWITCH_FAILED" desc="Shown when the selected browser profile cannot be loaded.">
++        Couldn't switch profiles. Try again.
++      </message>
+       <message name="IDS_BROWSER_PROFILE_ERROR_DELETE_FAILED" desc="Toast shown when profile deletion fails.">
+         Couldn’t delete profile
+       </message>
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+index ac6c2ff..56c22d9 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+@@ -2330,4 +2330,5 @@ Ví dụ: một số trang web có thể phản hồi yêu cầu này bằng cá
+ <translation id="582376702993168417">Tạo seed mới?</translation>
+ <translation id="2985925164504023917">Các trang đã nhận ra hồ sơ này sẽ thấy một thiết bị khác. Thay đổi có hiệu lực khi bạn lưu.</translation>
+ <translation id="3654980960391973513">Tạo mới</translation>
++<translation id="136234067896626006">Không thể chuyển hồ sơ. Hãy thử lại.</translation>
+ </translationbundle>
+\ No newline at end of file
+-- 
+2.53.0
+
