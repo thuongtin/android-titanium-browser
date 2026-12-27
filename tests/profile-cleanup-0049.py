@@ -21,6 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--strict", action="store_true")
+    parser.add_argument("--browser-main", type=Path, help="Replayed chrome_browser_main.cc")
     args = parser.parse_args()
     native = args.source.read_text(encoding="utf-8")
     if hashlib.sha256(native.encode()).hexdigest() != DIGEST:
@@ -32,6 +33,15 @@ def main():
     if not end or any(not line.startswith("+") for line in block[:end]):
         parser.error("Unexpected Android startup hunk")
     startup = "\n".join(line[1:] for line in block[:end]) + "\n"
+    if args.browser_main:
+        main_source = args.browser_main.read_text(encoding="utf-8")
+        marker = "  // Clean up any profile directories"
+        if main_source.count(marker) != 1:
+            parser.error("Review the updated startup cleanup path before running this test")
+        body = main_source.split(marker, 1)[1].split("\n", 1)[1]
+        startup = body[:body.index("\n#endif")] + "\n"
+        if "NukeProfileFromDisk" not in startup:
+            parser.error("Expected the Android profile cleanup block")
 
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["git", "apply", ROOT / "patches/0049-profile-cleanup-tests.patch"],
@@ -47,7 +57,7 @@ def main():
                         "profile_generation_test.cc", "-o", model], cwd=folder, check=True)
         subprocess.run([model], cwd=folder, check=True)
         print("PASS isolated generation model (no Android storage adapter)")
-        print("Production fragments from 0004 and Chromium")
+        print("Production fragments from", args.browser_main or "0004", "and Chromium")
         failed = False
         for case in ("success", "callback_after_failure", "cancel", "profile_failure",
                      "cache_failure", "restart", "reused_or_live", "retry_after_reuse"):
