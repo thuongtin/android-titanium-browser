@@ -164,7 +164,7 @@ build_sidecar() {
 
 build_microg() {
     fetch_microg
-    for lib in $MICROG_LIBS; do (cd ../microg; jar xf $lib.aar classes.jar proguard.txt; jar xf classes.jar; cat proguard.txt >> ../src/foss/microg-proguard.txt; rm -f classes.jar proguard.txt) 2>/dev/null; done
+    for lib in $MICROG_LIBS; do (cd ../microg; jar xf $lib.aar classes.jar proguard.txt; jar xf classes.jar; [ ! -f proguard.txt ] || cat proguard.txt >> ../src/foss/microg-proguard.txt; rm -f classes.jar proguard.txt) 2>/dev/null; done
     find ../microg -type f ! -name '*.class' -delete; jar cfM foss/microg.jar -C ../microg .
     sed -i 's/^-keepattributes InnerClasses$/&,EnclosingMethod/' foss/microg-proguard.txt
 }

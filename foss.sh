@@ -1,4 +1,5 @@
 #!/bin/bash
+set -e
 source common.sh
 source foss/common.sh
 
