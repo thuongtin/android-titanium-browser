@@ -5,7 +5,7 @@ Subject: [PATCH] Refuse to save emulation settings that match another enabled pr
 
 ---
 diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
-index cd5f5a5..936fe26 100644
+index cd5f5a5..639ac00 100644
 --- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
 +++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
 @@ -14,6 +14,7 @@ import org.chromium.build.annotations.Nullable;
@@ -44,7 +44,7 @@ index cd5f5a5..936fe26 100644
      public static final class Snapshot {
          public final BrowserProfileFingerprintConfig config;
          public final boolean editable;
-@@ -77,6 +93,85 @@ public final class BrowserProfileFingerprintStore {
+@@ -77,24 +93,116 @@ public final class BrowserProfileFingerprintStore {
          }
      }
  
@@ -130,7 +130,16 @@ index cd5f5a5..936fe26 100644
      static synchronized SaveResult save(
              String dirName, Snapshot expected, @Nullable BrowserProfileFingerprintConfig draft) {
          SharedPreferences prefs = getPrefs();
-@@ -89,12 +184,22 @@ public final class BrowserProfileFingerprintStore {
+         if (prefs == null || dirName == null || dirName.isEmpty()) return SaveResult.WRITE_FAILED;
+         Snapshot current = snapshot(dirName);
+-        if (!expected.editable || !current.editable) return SaveResult.UNSUPPORTED;
++        // An unreadable record can only be cleared, never replaced by a guess.
++        if (draft != null && (!expected.editable || !current.editable)) {
++            return SaveResult.UNSUPPORTED;
++        }
+         if (!dirName.equals(expected.mDirectory)
+                 || current.mRevision != expected.mRevision
+                 || !Objects.equals(current.mRaw, expected.mRaw)) {
              return SaveResult.CONFLICT;
          }
  

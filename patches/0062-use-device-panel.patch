@@ -196,7 +196,7 @@ index f10f346..035edbb 100644
                              trimmed, selectedColor[0], !isEdit && switchNowCheck.isChecked());
                  });
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java
-index 543c865..b07ca2d 100644
+index 543c865..394e76e 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java
 @@ -36,39 +36,8 @@ public final class BrowserProfileFingerprintDialog {
@@ -239,7 +239,7 @@ index 543c865..b07ca2d 100644
      private static void focus(View view) {
          view.post(
                  () -> {
-@@ -135,14 +104,11 @@ public final class BrowserProfileFingerprintDialog {
+@@ -135,15 +104,13 @@ public final class BrowserProfileFingerprintDialog {
          CompoundButton enableSwitch = content.findViewById(R.id.fp_enable_switch);
          LinearLayout controlsContainer = content.findViewById(R.id.fp_controls_container);
          LinearLayout presetGroup = content.findViewById(R.id.fp_preset_group);
@@ -251,10 +251,13 @@ index 543c865..b07ca2d 100644
          Snapshot expected = BrowserProfileFingerprintStore.snapshot(info.dirName);
          BrowserProfileFingerprintConfig current = expected.config;
 -        Draft state = new Draft(current);
-         clearButton.setVisibility(expected.hasSettings ? View.VISIBLE : View.GONE);
+-        clearButton.setVisibility(expected.hasSettings ? View.VISIBLE : View.GONE);
++        clearButton.setVisibility(
++                expected.hasSettings || !expected.editable ? View.VISIBLE : View.GONE);
          BrowserProfileUi.Page page = new BrowserProfileUi.Page(context, content, R.string.save);
          LinearLayout confirmation = content.findViewById(R.id.fp_confirm);
-@@ -153,33 +119,7 @@ public final class BrowserProfileFingerprintDialog {
+         TextView heading = new TextView(context);
+@@ -153,64 +120,30 @@ public final class BrowserProfileFingerprintDialog {
          ViewCompat.setAccessibilityHeading(heading, true);
          confirmation.addView(heading, 0);
          styleSave(page);
@@ -286,11 +289,16 @@ index 543c865..b07ca2d 100644
 -        explanation.setVisibility(View.GONE);
 -        controlsContainer.addView(explanation, controlsContainer.indexOfChild(regenerateButton));
          enableSwitch.setChecked(current.enabled);
-         if (!expected.editable) {
-             status.setText(R.string.emulation_unsupported);
-@@ -192,25 +132,27 @@ public final class BrowserProfileFingerprintDialog {
-         }
- 
+-        if (!expected.editable) {
+-            status.setText(R.string.emulation_unsupported);
+-            status.setTextColor(MaterialColors.getColor(status, R.attr.colorError));
+-            enableSwitch.setEnabled(false);
+-            page.save.setEnabled(false);
+-            clearButton.setVisibility(View.GONE);
+-            controlsContainer.setVisibility(View.GONE);
+-            return page;
+-        }
+-
          class Editor {
 -            final BrowserProfilePresetPicker picker =
 -                    new BrowserProfilePresetPicker(presetGroup, this::pick);
@@ -332,7 +340,7 @@ index 543c865..b07ca2d 100644
                      summary =
                              page.dirty
                                      ? context.getString(R.string.emulation_keep)
-@@ -218,60 +160,33 @@ public final class BrowserProfileFingerprintDialog {
+@@ -218,60 +151,43 @@ public final class BrowserProfileFingerprintDialog {
                                              + " "
                                              + context.getString(R.string.emulation_choose);
                  } else {
@@ -364,7 +372,7 @@ index 543c865..b07ca2d 100644
              }
          }
          Editor editor = new Editor();
-         editor.refresh();
+-        editor.refresh();
 -        details.setOnClickListener(
 -                v -> {
 -                    setExpanded(details, !details.isActivated());
@@ -386,6 +394,17 @@ index 543c865..b07ca2d 100644
 -                    if (!checked) state.restore();
 -                    editor.refresh();
 -                });
++        if (expected.editable) {
++            editor.refresh();
++        } else {
++            // Clearing is the only way out, and it unblocks the other profiles as well.
++            status.setText(R.string.emulation_unsupported);
++            status.setTextColor(MaterialColors.getColor(status, R.attr.colorError));
++            enableSwitch.setEnabled(false);
++            page.save.setEnabled(false);
++            presetGroup.setVisibility(View.GONE);
++            controlsContainer.setVisibility(View.GONE);
++        }
 +        enableSwitch.setOnCheckedChangeListener((button, checked) -> editor.toggle(checked));
  
          class Actions {
@@ -403,7 +422,7 @@ index 543c865..b07ca2d 100644
                  SaveResult result =
                          ProfileManager.saveBrowserProfileFingerprint(
                                  info.dirName, expected, clear ? null : candidate);
-@@ -282,6 +197,14 @@ public final class BrowserProfileFingerprintDialog {
+@@ -282,6 +198,14 @@ public final class BrowserProfileFingerprintDialog {
                  if (result == SaveResult.WRITE_FAILED) {
                      editor.refresh();
                      status.setText(R.string.emulation_error);
@@ -418,7 +437,7 @@ index 543c865..b07ca2d 100644
                  } else {
                      // Never silently rebase this draft over a newer or unreadable snapshot.
                      status.setText(
-@@ -291,10 +214,7 @@ public final class BrowserProfileFingerprintDialog {
+@@ -291,10 +215,7 @@ public final class BrowserProfileFingerprintDialog {
                      page.save.setEnabled(false);
                      clearButton.setEnabled(false);
                      enableSwitch.setEnabled(false);
@@ -430,7 +449,7 @@ index 543c865..b07ca2d 100644
                  }
                  status.setTextColor(MaterialColors.getColor(status, R.attr.colorError));
                  focus(status);
-@@ -356,15 +276,15 @@ public final class BrowserProfileFingerprintDialog {
+@@ -356,15 +277,15 @@ public final class BrowserProfileFingerprintDialog {
                              if (clear) {
                                  save(true);
                              } else {
@@ -449,7 +468,7 @@ index 543c865..b07ca2d 100644
          clearButton.setOnClickListener(v -> actions.confirm(clearButton, true));
          page.save.setOnClickListener(v -> actions.save(false));
          return page;
-@@ -430,7 +350,12 @@ public final class BrowserProfileFingerprintDialog {
+@@ -430,7 +351,12 @@ public final class BrowserProfileFingerprintDialog {
                  inflater,
                  container,
                  context.getString(R.string.browser_profile_fp_row_screen),
@@ -463,7 +482,7 @@ index 543c865..b07ca2d 100644
      }
  
      static void bindTechnical(
-@@ -439,11 +364,14 @@ public final class BrowserProfileFingerprintDialog {
+@@ -439,11 +365,14 @@ public final class BrowserProfileFingerprintDialog {
              ViewGroup container,
              BrowserProfileFingerprintConfig.Preset preset) {
          container.removeAllViews();

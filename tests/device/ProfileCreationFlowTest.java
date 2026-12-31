@@ -123,10 +123,10 @@ public class ProfileCreationFlowTest implements BrowserProfileManagerSheet.Deleg
         fail(value);
     }
 
-    /** Opens the emulation editor of Studio from the profile list. */
-    Button editor(BrowserProfileManagerSheet sheet) {
+    /** Opens the emulation editor of a profile from the profile list. */
+    Button editor(BrowserProfileManagerSheet sheet, String name) {
         sheet.showManager();
-        find(root(), a.getString(R.string.browser_profile_more_options, "Studio")).performClick();
+        find(root(), a.getString(R.string.browser_profile_more_options, name)).performClick();
         find(root(), a.getString(R.string.emulation_title)).performClick();
         return button(root(), R.string.save);
     }
@@ -405,10 +405,22 @@ public class ProfileCreationFlowTest implements BrowserProfileManagerSheet.Deleg
         button(root(), R.string.save).performClick();
         var made = BrowserProfileFingerprintStore.get("New3");
         assertEquals("sweet_1", made.getPreset().deviceId);
-        Button save = editor(sheet);
+        Button save = editor(sheet, "Studio");
+        // Turning off and on restores the saved locale, and a new setup must keep that one.
+        String locale = a.getString(R.string.browser_profile_fp_row_language) + ", ";
+        String language = find(root(), locale).getContentDescription().toString();
+        choose(
+                R.string.browser_profile_fp_row_language,
+                BrowserProfileDeviceFields.languageName(a, "ja-JP"));
+        assertNull(find(root(), language));
+        CompoundButton toggle = root().findViewById(R.id.fp_enable_switch);
+        toggle.setChecked(false);
+        toggle.setChecked(true);
+        button(root(), R.string.emulation_random).performClick();
+        assertNotNull(find(root(), language));
         ((CompoundButton) root().findViewById(R.id.fp_enable_switch)).setChecked(false);
         save.performClick();
-        save = editor(sheet);
+        save = editor(sheet, "Studio");
         ((CompoundButton) root().findViewById(R.id.fp_enable_switch)).setChecked(true);
         assertTrue(save.isEnabled());
         // Another window takes the same values, with another seed, while this draft is open.
@@ -433,13 +445,23 @@ public class ProfileCreationFlowTest implements BrowserProfileManagerSheet.Deleg
         assertTrue(find(root(), owner).getContentDescription().toString().contains(warning));
         warning = a.getString(R.string.emulation_same_as, owner);
         assertTrue(find(root(), "Studio").getContentDescription().toString().contains(warning));
-        save = editor(sheet);
+        save = editor(sheet, "Studio");
         assertFalse(save.isEnabled());
         assertNotNull(text(root(), a.getString(R.string.emulation_duplicate, owner)));
         assertEquals(twin, prefs.getString("profile_fp_B", null));
         assertEquals(made.toJson(), prefs.getString("profile_fp_New3", null));
-        prefs.edit().remove("profile_fp_B").commit();
-        editor(sheet);
+        // An unreadable record blocks other profiles until its owner clears it.
+        prefs.edit().putString("profile_fp_B", "{broken").commit();
+        editor(sheet, "Studio");
+        assertNotNull(text(root(), a.getString(R.string.emulation_unverified, owner)));
+        save = editor(sheet, owner);
+        assertFalse(save.isEnabled());
+        assertFalse(root().findViewById(R.id.fp_preset_group).isShown());
+        snap("unreadable");
+        root().findViewById(R.id.fp_clear).performClick();
+        root().findViewById(R.id.fp_accept).performClick();
+        assertFalse(prefs.contains("profile_fp_B"));
+        editor(sheet, "Studio");
         ((CompoundButton) root().findViewById(R.id.fp_enable_switch)).setChecked(false);
         button(root(), R.string.save).performClick();
         assertFalse(applied);
@@ -451,7 +473,7 @@ public class ProfileCreationFlowTest implements BrowserProfileManagerSheet.Deleg
         root().findViewById(R.id.fp_accept).performClick();
         assertFalse(prefs.contains("profile_fp_New3"));
         assertEquals("keep", prefs.getString("profile_fp_New1", null));
-        assertEquals(6, changes);
+        assertEquals(7, changes);
         sheet.dismiss();
     }
 }

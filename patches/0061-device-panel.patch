@@ -20,10 +20,10 @@ index 39955d6..8360552 100644
  
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDevicePanel.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDevicePanel.java
 new file mode 100755
-index 0000000..8d04353
+index 0000000..1d28699
 --- /dev/null
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDevicePanel.java
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,325 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -233,6 +233,10 @@ index 0000000..8d04353
 +
 +    /** Turning off restores the saved settings. Turning on uses them, or a new setup if none. */
 +    void setEnabled(boolean enabled, BrowserProfileFingerprintConfig saved) {
++        if (!saved.seedHex.isEmpty()) {
++            mLanguages = saved.getPreset().acceptLanguages;
++            mZone = saved.getPreset().timezone;
++        }
 +        if (!enabled) change(saved.withEnabled(false));
 +        else if (!saved.seedHex.isEmpty()) change(saved.withEnabled(true));
 +        else replace(null, null);

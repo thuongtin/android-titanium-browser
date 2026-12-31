@@ -142,6 +142,15 @@ public final class ProfileUniquenessTest {
         check(save("E", other) == SaveResult.UNVERIFIED, "unreadable record");
         check(save("B", second.withEnabled(false)) == SaveResult.SAVED, "turning off still works");
         check(memory.get(PREFIX + "X").equals("{broken"), "unreadable record kept");
+        // Clearing that record is allowed, unless it changed since the editor opened.
+        var stale = BrowserProfileFingerprintStore.snapshot("X");
+        memory.put(PREFIX + "X", "{changed");
+        check(BrowserProfileFingerprintStore.save("X", stale, null) == SaveResult.CONFLICT, "stale");
+        check(save("X", other) == SaveResult.UNSUPPORTED, "replaced an unreadable record");
+        check(save("X", null) == SaveResult.SAVED && !memory.containsKey(PREFIX + "X"), "clear");
+        check(save("E", other) == SaveResult.SAVED, "still blocked after clearing");
+        check(BrowserProfileFingerprintStore.remove("E"), "remove");
+        memory.put(PREFIX + "X", "{broken");
         // Leftovers of a deleted profile must not block every new one, but its values stay used.
         BrowserProfileFingerprintStore.setProfileLookup(directory -> !directory.equals("X"));
         check(save("E", other) == SaveResult.SAVED, "blocked by a deleted profile");
