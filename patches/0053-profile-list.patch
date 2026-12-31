@@ -1,0 +1,476 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Thu, 31 Dec 2026 00:45:00 -0800
+Subject: [PATCH] Separate one-tap profile switching from profile actions
+
+---
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
+index 52496be..ef80e4f 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
+@@ -6,6 +6,7 @@ package org.chromium.chrome.browser.profiles;
+
+ import android.content.Context;
+ import android.content.res.ColorStateList;
++import android.content.res.Configuration;
+ import android.graphics.Color;
+ import android.graphics.drawable.ColorDrawable;
+ import android.view.Gravity;
+@@ -46,7 +47,8 @@ public class BrowserProfileManagerSheet {
+
+     private Runnable mBack = this::dismiss;
+     private final View mSheet;
+-    private final boolean mWide;
++    private final ImageView mAdd;
++    private int mScrollY;
+
+     private final Context mContext;
+     private final Delegate mDelegate;
+@@ -55,7 +57,6 @@ public class BrowserProfileManagerSheet {
+     private final LinearLayout mListContainer;
+
+     public BrowserProfileManagerSheet(Context context, Delegate delegate) {
+-        mWide = context.getResources().getConfiguration().screenWidthDp >= 600;
+         mContext = context;
+         mDelegate = delegate;
+         mDialog = new AppCompatDialog(context);
+@@ -67,7 +68,30 @@ public class BrowserProfileManagerSheet {
+                         .inflate(R.layout.browser_profile_manager_sheet, null, false);
+         mSheet = root;
+         mListContainer = root.findViewById(R.id.profile_list_container);
+-        root.findViewById(R.id.profile_manage_button).setOnClickListener(v -> manage(null));
++        LinearLayout sheet = (LinearLayout) root;
++        TextView title = sheet.findViewById(R.id.profile_sheet_title);
++        sheet.removeView(title);
++        LinearLayout header =
++                new LinearLayout(context) {
++                    @Override
++                    protected void onConfigurationChanged(Configuration config) {
++                        super.onConfigurationChanged(config);
++                        configureBottomSheetWindow();
++                    }
++                };
++        title.setPaddingRelative(dp(12), dp(16), dp(8), dp(16));
++        header.setGravity(Gravity.CENTER_VERTICAL);
++        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
++        mAdd =
++                icon(
++                        context,
++                        R.drawable.ic_profile_add_20dp,
++                        R.string.browser_profile_new_button,
++                        () -> details(null, 0));
++        mAdd.setActivated(true);
++        header.addView(mAdd);
++        sheet.addView(header, 0);
++        sheet.setAccessibilityPaneTitle(title.getText());
+         android.graphics.drawable.GradientDrawable surface =
+                 new android.graphics.drawable.GradientDrawable();
+         surface.setColor(BrowserProfileUi.color(context, R.attr.colorSurface, Color.WHITE));
+@@ -89,8 +113,9 @@ public class BrowserProfileManagerSheet {
+         Window window = mDialog.getWindow();
+         if (window == null) return;
+         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+-        window.setLayout(mWide ? dp(400) : -1, -2);
+-        window.setGravity(mWide ? Gravity.START | Gravity.BOTTOM : Gravity.BOTTOM);
++        int width = mContext.getResources().getConfiguration().screenWidthDp;
++        window.setLayout(width >= 600 ? dp(480) : -1, -2);
++        window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+         window.setDimAmount(0.5f);
+     }
+@@ -237,40 +262,105 @@ public class BrowserProfileManagerSheet {
+         if (!info.isActive) mDelegate.onSwitchToProfile(info.dirName);
+     }
+
+-    private View row(
++    private String device(BrowserProfileInfo info, boolean compact) {
++        BrowserProfileFingerprintStore.Snapshot saved =
++                BrowserProfileFingerprintStore.snapshot(info.dirName);
++        if (!saved.editable) return mContext.getString(R.string.emulation_unsupported);
++        if (compact && saved.config.enabled)
++            return BrowserProfileUi.presetShortDevice(saved.config.getPreset());
++        return BrowserProfileUi.fingerprintSummary(mContext, saved.config);
++    }
++
++    private String connection(BrowserProfileInfo info) {
++        BrowserProfileProxyConfig config = ProfileManager.getBrowserProfileProxy(info.dirName);
++        if (!config.isEnabled())
++            return mContext.getString(R.string.browser_profile_proxy_mode_direct);
++        if (config.isSingBox() && SingBoxCoreManager.runningPort(info.dirName, config) < 0)
++            return mContext.getString(R.string.profile_quick_blocked);
++        return config.getTypeLabel();
++    }
++
++    private void openProfile(BrowserProfileInfo info, boolean quick) {
++        if (quick) switchProfile(info);
++        else manage(info.dirName);
++    }
++
++    private void row(
+             LinearLayout parent, BrowserProfileInfo info, boolean quick, boolean selected) {
++        LinearLayout line = new LinearLayout(mContext);
++        line.setGravity(Gravity.CENTER_VERTICAL);
++        line.setBackgroundResource(R.drawable.browser_profile_row_background);
++        line.setActivated(info.isActive);
+         View item =
+                 LayoutInflater.from(mContext)
+-                        .inflate(R.layout.browser_profile_list_item, parent, false);
++                        .inflate(R.layout.browser_profile_list_item, line, false);
++        item.setPaddingRelative(dp(8), dp(8), dp(8), dp(8));
+         TextView avatar = item.findViewById(R.id.profile_item_avatar);
+         TextView name = item.findViewById(R.id.profile_item_name);
+         TextView meta = item.findViewById(R.id.profile_item_meta);
+         BrowserProfileUi.bindAvatar(avatar, info.displayName, info.colorIndex);
+         name.setText(info.displayName);
+-        String summary = network(info);
+-        if (info.isActive || info.isDefault)
+-            summary = BrowserProfileUi.statusText(mContext, info) + " · " + summary;
+-        meta.setText(summary);
++        String device = device(info, true);
++        String route = connection(info);
++        String summary = device + " · " + route;
++        meta.setText(
++                mContext.getResources().getConfiguration().fontScale > 1.35f
++                        ? device + "\n" + route
++                        : summary);
+         item.findViewById(R.id.profile_item_active_check)
+                 .setVisibility(info.isActive ? View.VISIBLE : View.GONE);
+-        item.setActivated(selected);
+-        item.setSelected(selected);
+-        String action =
+-                quick
+-                        ? mContext.getString(R.string.profile_quick_switch)
+-                        : mContext.getString(R.string.profile_quick_expand);
+-        item.setContentDescription(
+-                info.displayName
+-                        + " · "
+-                        + summary
+-                        + (quick && info.isActive ? "" : " · " + action));
+-        item.setOnClickListener(
+-                v -> {
+-                    if (quick) switchProfile(info);
+-                    else manage(info.dirName);
+-                });
+-        parent.addView(item);
+-        return item;
++        item.setSelected(info.isActive);
++        String description = info.displayName + " · " + summary;
++        if (info.isDefault || info.isActive)
++            description += " · " + BrowserProfileUi.statusText(mContext, info);
++        if (quick || !info.isActive) {
++            int action =
++                    info.isActive ? R.string.profile_quick_expand : R.string.profile_quick_switch;
++            description += " · " + mContext.getString(action);
++            item.setOnClickListener(v -> openProfile(info, !info.isActive));
++        } else {
++            item.setFocusable(false);
++            item.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
++        }
++        item.setContentDescription(description);
++        line.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
++        if (!quick) {
++            ImageView more =
++                    icon(
++                            mContext,
++                            R.drawable.ic_profile_more_24dp,
++                            R.string.profile_quick_expand,
++                            () -> openProfile(info, false));
++            more.setContentDescription(
++                    mContext.getString(R.string.browser_profile_more_options, info.displayName));
++            more.setActivated(selected && !info.isActive);
++            more.setSelected(selected);
++            line.addView(more);
++        }
++        parent.addView(line);
++    }
++
++    private void populate(
++            LinearLayout list,
++            List<BrowserProfileInfo> profiles,
++            boolean quick,
++            @Nullable BrowserProfileInfo selected) {
++        for (BrowserProfileInfo info : profiles) {
++            if (info.isActive) row(list, info, quick, info == selected);
++        }
++        for (BrowserProfileInfo info : profiles) {
++            if (!info.isActive) row(list, info, quick, info == selected);
++        }
++        if (profiles.isEmpty()) {
++            TextView empty = label(mContext.getString(R.string.browser_profile_empty_title), 20);
++            empty.setPadding(dp(12), dp(24), dp(12), 0);
++            list.addView(empty);
++        }
++        if (profiles.size() < 2) {
++            list.addView(
++                    BrowserProfileUi.note(
++                            mContext, mContext.getString(R.string.profile_quick_isolated)));
++        }
+     }
+
+     public void dismiss() {
+@@ -290,8 +380,19 @@ public class BrowserProfileManagerSheet {
+     private void showList() {
+         mBack = this::dismiss;
+         mListContainer.removeAllViews();
+-        for (BrowserProfileInfo info : ProfileManager.getBrowserProfiles())
+-            row(mListContainer, info, true, info.isActive);
++        List<BrowserProfileInfo> profiles = ProfileManager.getBrowserProfiles();
++        populate(mListContainer, profiles, true, null);
++        mAdd.setVisibility(profiles.isEmpty() ? View.GONE : View.VISIBLE);
++        Button manage = mSheet.findViewById(R.id.profile_manage_button);
++        manage.setText(
++                profiles.isEmpty()
++                        ? R.string.browser_profile_new_button
++                        : R.string.browser_profile_manage_action);
++        manage.setOnClickListener(
++                v -> {
++                    if (profiles.isEmpty()) details(null, 0);
++                    else manage(null);
++                });
+         mDialog.setCanceledOnTouchOutside(true);
+         mDialog.setContentView(mSheet);
+         configureBottomSheetWindow();
+@@ -311,36 +412,46 @@ public class BrowserProfileManagerSheet {
+         boolean detailOnly = !split && selection != null;
+         Runnable back = detailOnly ? () -> manage(null) : this::dismiss;
+         LinearLayout root = screen(mContext.getString(R.string.browser_profiles_title), back);
+-        LinearLayout panes = new LinearLayout(mContext);
++        // Only rebuild the list/overview on resize. Editor pages own their unsaved drafts.
++        LinearLayout panes =
++                new LinearLayout(mContext) {
++                    @Override
++                    protected void onConfigurationChanged(Configuration config) {
++                        super.onConfigurationChanged(config);
++                        post(
++                                () -> {
++                                    if (isAttachedToWindow()) manage(directory);
++                                });
++                    }
++                };
++        int width = mContext.getResources().getConfiguration().screenWidthDp;
++        int inset = dp(Math.max(0, (width - (split && selection != null ? 960 : 560)) / 2));
++        root.setPadding(inset, 0, inset, 0);
+         root.addView(panes, new LinearLayout.LayoutParams(-1, 0, 1));
+         if (!detailOnly) {
+             LinearLayout left = column();
+-            left.setPadding(dp(12), 0, dp(12), dp(12));
+-            panes.addView(left, split ? dp(328) : -1, -1);
++            left.setPadding(dp(16), dp(8), dp(16), dp(16));
++            panes.addView(left, split && selection != null ? dp(376) : -1, -1);
+             ScrollView scroll = new ScrollView(mContext);
+             LinearLayout list = column();
+             scroll.addView(list);
+             left.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+-            for (BrowserProfileInfo profile : profiles) {
+-                boolean selected = selection != null && selection.dirName.equals(profile.dirName);
+-                View item = row(list, profile, false, selected);
+-                if (selected)
+-                    scroll.post(
+-                            () ->
+-                                    scroll.scrollTo(
+-                                            0,
+-                                            Math.max(0, item.getTop() - scroll.getHeight() / 2)));
+-            }
++            populate(list, profiles, false, selection);
++            scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> mScrollY = y);
++            scroll.post(() -> scroll.scrollTo(0, mScrollY));
+             MaterialButton create = new MaterialButton(mContext);
+             create.setMinHeight(dp(48));
++            create.setMinimumHeight(dp(48));
+             create.setSingleLine(false);
+             create.setAllCaps(false);
+             create.setText(R.string.browser_profile_new_button);
+             create.setIconResource(R.drawable.ic_profile_add_20dp);
+             create.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+             create.setOnClickListener(v -> details(null, 0));
+-            left.addView(create, -1, -2);
+-            if (split) {
++            LinearLayout.LayoutParams footer = new LinearLayout.LayoutParams(-1, -2);
++            footer.topMargin = dp(8);
++            left.addView(create, footer);
++            if (split && selection != null) {
+                 View divider = new View(mContext);
+                 divider.setBackgroundColor(
+                         BrowserProfileUi.color(mContext, R.attr.colorOutlineVariant, Color.GRAY));
+@@ -352,65 +463,104 @@ public class BrowserProfileManagerSheet {
+         present(root, back);
+     }
+
+-    private MaterialButton action(int title, int icon) {
+-        MaterialButton button = BrowserProfileUi.button(mContext, title);
+-        button.setStrokeWidth(0);
+-        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+-        button.setIconResource(icon);
+-        button.setIconPadding(dp(16));
+-        return button;
++    private TextView secondary(String value) {
++        TextView text = label(value, 14);
++        text.setTextColor(
++                BrowserProfileUi.color(
++                        mContext, R.attr.colorOnSurfaceVariant, text.getCurrentTextColor()));
++        return text;
++    }
++
++    private View option(LinearLayout body, int title, int drawable, @Nullable String summary) {
++        LinearLayout option = new LinearLayout(mContext);
++        option.setGravity(Gravity.CENTER_VERTICAL);
++        option.setMinimumHeight(dp(56));
++        option.setPadding(dp(8), dp(8), dp(8), dp(8));
++        option.setBackgroundResource(R.drawable.browser_profile_row_background);
++        option.setFocusable(true);
++        boolean destructive = title == R.string.browser_profile_delete_action;
++        TextView caption = label(mContext.getString(title), 16);
++        int tint =
++                BrowserProfileUi.color(
++                        mContext,
++                        destructive ? R.attr.colorError : R.attr.colorPrimary,
++                        caption.getCurrentTextColor());
++        if (destructive) caption.setTextColor(tint);
++        ImageView symbol = new ImageView(mContext);
++        symbol.setImageResource(drawable);
++        symbol.setImageTintList(ColorStateList.valueOf(tint));
++        symbol.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
++        option.addView(symbol, dp(24), dp(24));
++        LinearLayout text = column();
++        text.setPaddingRelative(dp(16), 0, 0, 0);
++        text.addView(caption);
++        if (summary != null) text.addView(secondary(summary));
++        text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
++        option.setContentDescription(
++                mContext.getString(title) + (summary == null ? "" : " · " + summary));
++        option.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
++        body.addView(option, -1, -2);
++        return option;
++    }
++
++    private void separator(LinearLayout body) {
++        View rule = new View(mContext);
++        rule.setBackgroundColor(
++                BrowserProfileUi.color(mContext, R.attr.colorOutlineVariant, rule.getSolidColor()));
++        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(1));
++        lp.setMargins(0, dp(16), 0, dp(16));
++        body.addView(rule, lp);
+     }
+
+     private View overview(BrowserProfileInfo info) {
+         ScrollView scroll = new ScrollView(mContext);
+         scroll.setAccessibilityPaneTitle(info.displayName);
+         LinearLayout body = column();
+-        int pad = dp(24);
+-        body.setPadding(pad, dp(12), pad, pad);
++        body.setPadding(dp(24), dp(8), dp(24), dp(24));
+         scroll.addView(body);
++        LinearLayout header = new LinearLayout(mContext);
++        header.setGravity(Gravity.CENTER_VERTICAL);
+         TextView avatar = label("", 24);
+         avatar.setGravity(Gravity.CENTER);
+         avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+         BrowserProfileUi.bindAvatar(avatar, info.displayName, info.colorIndex);
+-        body.addView(avatar, dp(56), dp(56));
+-        TextView title = label(info.displayName, 24);
++        header.addView(avatar, dp(48), dp(48));
++        LinearLayout identity = column();
++        identity.setPaddingRelative(dp(16), 0, 0, 0);
++        TextView title = label(info.displayName, 22);
+         title.setAccessibilityHeading(true);
+-        title.setPadding(0, dp(12), 0, dp(4));
+-        body.addView(title);
++        identity.addView(title);
+         if (info.isActive || info.isDefault)
+-            body.addView(label(BrowserProfileUi.statusText(mContext, info), 14));
++            identity.addView(secondary(BrowserProfileUi.statusText(mContext, info)));
++        header.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
++        body.addView(header);
+         if (!info.isActive) {
+             Button change = button(R.string.profile_quick_switch);
+             change.setOnClickListener(v -> switchProfile(info));
+-            body.addView(change, -1, -2);
++            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
++            lp.topMargin = dp(16);
++            body.addView(change, lp);
+         }
+-        MaterialButton edit =
+-                action(R.string.browser_profile_edit_action, R.drawable.ic_profile_edit_20dp);
+-        edit.setOnClickListener(v -> details(info, 0));
+-        body.addView(edit, -1, -2);
+-        MaterialButton route =
+-                action(R.string.profile_quick_network, R.drawable.ic_profile_proxy_20dp);
+-        route.setText(route.getText() + "\n" + network(info));
+-        route.setOnClickListener(v -> details(info, 1));
+-        body.addView(route, -1, -2);
++        separator(body);
++        option(body, R.string.browser_profile_edit_action, R.drawable.ic_profile_edit_20dp, null)
++                .setOnClickListener(v -> details(info, 0));
++        option(
++                        body,
++                        R.string.emulation_title,
++                        R.drawable.ic_profile_fingerprint_20dp,
++                        device(info, false))
++                .setOnClickListener(v -> details(info, 2));
++        option(
++                        body,
++                        R.string.profile_quick_network,
++                        R.drawable.ic_profile_proxy_20dp,
++                        network(info))
++                .setOnClickListener(v -> details(info, 1));
+         BrowserProfileProxyConfig config = ProfileManager.getBrowserProfileProxy(info.dirName);
+         if (config.isSingBox() && SingBoxCoreManager.runningPort(info.dirName, config) < 0)
+             body.addView(
+                     BrowserProfileUi.note(
+                             mContext, mContext.getString(R.string.profile_quick_stopped)));
+-        MaterialButton fingerprint =
+-                action(R.string.emulation_title, R.drawable.ic_profile_fingerprint_20dp);
+-        fingerprint.setText(
+-                fingerprint.getText()
+-                        + "\n"
+-                        + BrowserProfileUi.fingerprintSummary(
+-                                mContext,
+-                                ProfileManager.getBrowserProfileFingerprint(info.dirName)));
+-        fingerprint.setOnClickListener(v -> details(info, 2));
+-        body.addView(fingerprint, -1, -2);
+-        body.addView(
+-                BrowserProfileUi.note(
+-                        mContext, mContext.getString(R.string.profile_quick_isolated)));
+         deletion(body, info);
+         return scroll;
+     }
+@@ -545,21 +695,14 @@ public class BrowserProfileManagerSheet {
+     }
+
+     private void deletion(LinearLayout parent, BrowserProfileInfo info) {
+-        MaterialButton delete =
+-                action(R.string.browser_profile_delete_action, R.drawable.ic_profile_delete_20dp);
+-        if (!info.isActive && !info.isDefault) {
+-            int error = BrowserProfileUi.color(mContext, R.attr.colorError, Color.RED);
+-            delete.setTextColor(error);
+-            delete.setIconTint(ColorStateList.valueOf(error));
+-        }
+-        parent.addView(delete);
+-        if (info.isActive || info.isDefault) {
+-            delete.setEnabled(false);
+-            parent.addView(
+-                    BrowserProfileUi.note(
+-                            mContext, mContext.getString(R.string.profile_quick_delete_locked)));
+-            return;
+-        }
++        if (info.isActive || info.isDefault) return;
++        separator(parent);
++        View delete =
++                option(
++                        parent,
++                        R.string.browser_profile_delete_action,
++                        R.drawable.ic_profile_delete_20dp,
++                        null);
+         LinearLayout confirm = new LinearLayout(mContext);
+         confirm.setOrientation(LinearLayout.VERTICAL);
+         confirm.setVisibility(View.GONE);
+@@ -571,7 +714,8 @@ public class BrowserProfileManagerSheet {
+                                 info.displayName)));
+         Button cancel = button(R.string.cancel);
+         Button remove = button(R.string.profile_quick_delete_now);
+-        remove.setTextColor(BrowserProfileUi.color(mContext, R.attr.colorError, Color.RED));
++        remove.setTextColor(
++                BrowserProfileUi.color(mContext, R.attr.colorError, remove.getCurrentTextColor()));
+         confirm.addView(cancel);
+         confirm.addView(remove);
+         parent.addView(confirm);

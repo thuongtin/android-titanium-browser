@@ -1,0 +1,629 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Thu, 31 Dec 2026 01:00:00 -0800
+Subject: [PATCH] Choose device settings before publishing a new browser profile
+
+---
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+index 24afb27..1e5be16 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java
+@@ -19,6 +19,9 @@ import android.widget.Button;
+ import android.widget.CheckBox;
+ import android.widget.FrameLayout;
+ import android.widget.ImageView;
++import android.widget.LinearLayout;
++import android.widget.RadioButton;
++import android.widget.ScrollView;
+ import android.widget.TextView;
+ 
+ import com.google.android.material.textfield.TextInputEditText;
+@@ -41,12 +44,223 @@ public final class BrowserProfileEditorDialog {
+         void onConfirmed(String displayName, int colorIndex, boolean switchImmediately);
+     }
+ 
++    private static String location(Context context, BrowserProfileFingerprintConfig.Preset preset) {
++        Locale locale = context.getResources().getConfiguration().getLocales().get(0);
++        String language = Locale.forLanguageTag(preset.shortTag).getDisplayLanguage(locale);
++        String city =
++                preset.timezone.equals("Asia/Ho_Chi_Minh")
++                        ? context.getString(R.string.profile_create_hcm)
++                        : preset.timezone
++                                .substring(preset.timezone.lastIndexOf('/') + 1)
++                                .replace('_', ' ');
++        return Character.toUpperCase(language.charAt(0)) + language.substring(1) + " · " + city;
++    }
++
++    private static final class BrowserProfilePresetPicker {
++        private final LinearLayout mGroup;
++
++        BrowserProfilePresetPicker(LinearLayout group, java.util.function.Consumer<String> onPick) {
++            mGroup = group;
++            Context context = group.getContext();
++            for (BrowserProfileFingerprintConfig.Preset preset :
++                    BrowserProfileFingerprintConfig.getPresets()) {
++                RadioButton option = choice(context);
++                option.setText(
++                        BrowserProfileUi.presetShortDevice(preset)
++                                + "\n"
++                                + location(context, preset));
++                option.setTag(preset.id);
++                option.setOnClickListener(v -> onPick.accept(preset.id));
++                group.addView(option, -1, -2);
++            }
++        }
++
++        void select(String id) {
++            for (int i = 0; i < mGroup.getChildCount(); i++) {
++                RadioButton option = (RadioButton) mGroup.getChildAt(i);
++                option.setChecked(id.equals(option.getTag()));
++            }
++        }
++    }
++
++    private static RadioButton choice(Context context) {
++        RadioButton option = new RadioButton(context);
++        int unit = BrowserProfileUi.dp(context, 8);
++        option.setMinHeight(unit * 6);
++        option.setPaddingRelative(unit, unit, 0, unit);
++        option.setSingleLine(false);
++        return option;
++    }
++
++    /** The picker stays in the same scroll host, so going back never reconstructs the form. */
++    static final class Creation {
++        BrowserProfileFingerprintConfig draft = BrowserProfileFingerprintConfig.disabled();
++        boolean busy;
++        boolean picking;
++        Runnable close = () -> {};
++        Runnable retry = () -> {};
++
++        boolean consumeNavigation() {
++            if (busy) return true;
++            if (!picking) return false;
++            close.run();
++            return true;
++        }
++
++        void bind(BrowserProfileUi.Page page, CheckBox switchNow, Runnable validate) {
++            Context context = page.getContext();
++            int unit = BrowserProfileUi.dp(context, 8);
++            LinearLayout body = page.body;
++            ScrollView scroll = (ScrollView) body.getParent();
++            TextView heading = new TextView(context);
++            heading.setTextSize(14);
++            heading.setTypeface(heading.getTypeface(), android.graphics.Typeface.BOLD);
++            heading.setText(R.string.emulation_title);
++            heading.setAccessibilityHeading(true);
++            heading.setPadding(0, 2 * unit, 0, unit);
++            body.addView(heading, body.indexOfChild(switchNow));
++
++            LinearLayout row = new LinearLayout(context);
++            row.setGravity(Gravity.CENTER_VERTICAL);
++            TextView summary = new TextView(context);
++            summary.setTextSize(16);
++            summary.setPaddingRelative(0, unit, unit, unit);
++            summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
++            Button customize = BrowserProfileUi.button(context, R.string.profile_create_custom);
++            if (context.getResources().getConfiguration().fontScale > 1.25f
++                    || context.getResources().getConfiguration().screenWidthDp < 360) {
++                row.setOrientation(LinearLayout.VERTICAL);
++                row.addView(summary, -1, -2);
++                row.addView(customize, -1, -2);
++            } else {
++                row.addView(summary, new LinearLayout.LayoutParams(0, -2, 1));
++                row.addView(customize, -2, -2);
++            }
++            body.addView(row, body.indexOfChild(switchNow), new LinearLayout.LayoutParams(-1, -2));
++
++            LinearLayout panel = new LinearLayout(context);
++            panel.setOrientation(LinearLayout.VERTICAL);
++            panel.setVisibility(View.GONE);
++            body.addView(panel, -1, -2);
++            RadioButton off = choice(context);
++            off.setText(context.getString(R.string.profile_create_off));
++            panel.addView(off, -1, -2);
++            LinearLayout choices = new LinearLayout(context);
++            choices.setOrientation(LinearLayout.VERTICAL);
++            panel.addView(choices, -1, -2);
++
++            TextView details = new TextView(context);
++            details.setPadding(0, unit, 0, unit);
++            details.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
++            panel.addView(details, -1, -2);
++            Button advanced = BrowserProfileUi.button(context, R.string.prefs_section_advanced);
++            Button renew = BrowserProfileUi.button(context, R.string.emulation_renew);
++            panel.addView(advanced, -1, -2);
++            panel.addView(renew, -1, -2);
++            renew.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
++            renew.setVisibility(View.GONE);
++            advanced.setOnClickListener(
++                    v ->
++                            renew.setVisibility(
++                                    renew.getVisibility() == View.VISIBLE
++                                            ? View.GONE
++                                            : View.VISIBLE));
++            class Selection {
++                final BrowserProfilePresetPicker picker =
++                        new BrowserProfilePresetPicker(choices, this::pick);
++
++                void pick(String id) {
++                    draft =
++                            id.isEmpty()
++                                    ? new BrowserProfileFingerprintConfig(
++                                            false, draft.presetId, draft.seedHex)
++                                    : new BrowserProfileFingerprintConfig(true, id, draft.seedHex)
++                                            .ensureSeed();
++                    refresh();
++                }
++
++                void refresh() {
++                    off.setChecked(!draft.enabled);
++                    picker.select(draft.enabled ? draft.presetId : "");
++                    BrowserProfileFingerprintConfig.Preset preset = draft.getPreset();
++                    summary.setText(
++                            draft.enabled
++                                    ? BrowserProfileUi.presetShortDevice(preset)
++                                            + "\n"
++                                            + location(context, preset)
++                                    : context.getString(R.string.profile_create_off));
++                    details.setText(
++                            BrowserProfileUi.presetDevice(preset)
++                                    + " · "
++                                    + preset.screenWidth
++                                    + "×"
++                                    + preset.screenHeight);
++                    details.setVisibility(draft.enabled ? View.VISIBLE : View.GONE);
++                    advanced.setVisibility(draft.enabled ? View.VISIBLE : View.GONE);
++                    if (!draft.enabled) renew.setVisibility(View.GONE);
++                    renew.setText(
++                            context.getString(R.string.emulation_renew) + "\n" + draft.shortSeed());
++                }
++            }
++            Selection selection = new Selection();
++            selection.refresh();
++            off.setOnClickListener(v -> selection.pick(""));
++            renew.setOnClickListener(
++                    v -> {
++                        draft = draft.withRegeneratedSeed();
++                        selection.refresh();
++                    });
++            int[] offset = {0};
++            close =
++                    () -> {
++                        picking = false;
++                        panel.setVisibility(View.GONE);
++                        for (int i = 0; i < body.indexOfChild(panel); i++) {
++                            body.getChildAt(i).setVisibility(View.VISIBLE);
++                        }
++                        page.save.setText(R.string.browser_profile_create_confirm);
++                        validate.run();
++                        customize.requestFocus();
++                        customize.sendAccessibilityEvent(
++                                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
++                        scroll.post(() -> scroll.scrollTo(0, offset[0]));
++                    };
++            customize.setOnClickListener(
++                    v -> {
++                        if (busy) return;
++                        android.view.inputmethod.InputMethodManager ime =
++                                context.getSystemService(
++                                        android.view.inputmethod.InputMethodManager.class);
++                        if (ime != null) ime.hideSoftInputFromWindow(v.getWindowToken(), 0);
++                        picking = true;
++                        offset[0] = scroll.getScrollY();
++                        for (int i = 0; i < body.indexOfChild(panel); i++) {
++                            View child = body.getChildAt(i);
++                            if (child != heading) child.setVisibility(View.GONE);
++                        }
++                        panel.setVisibility(View.VISIBLE);
++                        page.save.setText(context.getString(R.string.profile_create_apply));
++                        page.save.setEnabled(true);
++                        scroll.scrollTo(0, 0);
++                        off.requestFocus();
++                        off.sendAccessibilityEvent(
++                                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
++                    });
++            retry =
++                    () -> {
++                        busy = false;
++                        validate.run();
++                    };
++        }
++    }
++
+     private BrowserProfileEditorDialog() {}
+ 
+     static BrowserProfileUi.Page page(
+             Context context,
+             @Nullable BrowserProfileInfo editing,
+             List<BrowserProfileInfo> existingProfiles,
++            Creation creation,
+             Listener listener) {
+         View content =
+                 LayoutInflater.from(context)
+@@ -72,13 +286,42 @@ public final class BrowserProfileEditorDialog {
+                         content,
+                         isEdit ? R.string.save : R.string.browser_profile_create_confirm);
+         Button positive = page.save;
++        if (!isEdit) {
++            int pad = BrowserProfileUi.dp(context, 16);
++            page.body.setPadding(pad, BrowserProfileUi.dp(context, 8), pad, pad);
++            // Keep the avatar alongside the name instead of previewing the title twice.
++            LinearLayout identity = (LinearLayout) previewAvatar.getParent();
++            identity.removeView(previewName);
++            page.body.removeView(inputLayout);
++            identity.addView(inputLayout, new LinearLayout.LayoutParams(0, -2, 1));
++            inputLayout.setPaddingRelative(BrowserProfileUi.dp(context, 16), 0, 0, 0);
++            ((LinearLayout.LayoutParams) identity.getLayoutParams()).bottomMargin = 0;
++            // Keep the eight choices balanced at four or eight per row after rotation.
++            int position = page.body.indexOfChild(swatchRow);
++            page.body.removeView(swatchRow);
++            FrameLayout palette =
++                    new FrameLayout(context) {
++                        @Override
++                        protected void onMeasure(int widthSpec, int heightSpec) {
++                            int available = MeasureSpec.getSize(widthSpec);
++                            int full = BrowserProfileUi.dp(context, 416);
++                            int width = available < full ? BrowserProfileUi.dp(context, 208) : full;
++                            super.onMeasure(
++                                    MeasureSpec.makeMeasureSpec(
++                                            Math.min(width, available), MeasureSpec.EXACTLY),
++                                    heightSpec);
++                        }
++                    };
++            palette.addView(swatchRow, -1, -2);
++            page.body.addView(palette, position, new LinearLayout.LayoutParams(-1, -2));
++        }
+         positive.setLayoutParams(new android.widget.LinearLayout.LayoutParams(-1, -2));
+         ((android.widget.LinearLayout.LayoutParams) positive.getLayoutParams())
+                 .setMargins(
+-                        BrowserProfileUi.dp(context, 24),
++                        BrowserProfileUi.dp(context, isEdit ? 24 : 16),
+                         0,
+-                        BrowserProfileUi.dp(context, 24),
+-                        BrowserProfileUi.dp(context, 12));
++                        BrowserProfileUi.dp(context, isEdit ? 24 : 16),
++                        BrowserProfileUi.dp(context, isEdit ? 12 : 16));
+         if (isEdit) {
+             // Native profile names can predate the editor limit. Preserve the entire name
+             // until the user shortens it and keep validation in charge of saving.
+@@ -170,14 +413,15 @@ public final class BrowserProfileEditorDialog {
+                     updatePreview.run();
+                     page.dirty =
+                             editing == null
+-                                    ? switchNowCheck.isChecked()
++                                    ? creation.draft.enabled
++                                            || switchNowCheck.isChecked()
+                                             || !raw.isEmpty()
+                                             || selectedColor[0] != initialColorIndex
+                                     : !trimmed.equals(editing.displayName)
+                                             || selectedColor[0] != editing.colorIndex;
+                     if (TextUtils.isEmpty(trimmed)) {
+                         inputLayout.setError(
+-                                page.dirty
++                                !raw.isEmpty()
+                                         ? context.getString(R.string.profile_quick_enter)
+                                         : null);
+                         positive.setEnabled(false);
+@@ -196,7 +440,7 @@ public final class BrowserProfileEditorDialog {
+                         return;
+                     }
+                     inputLayout.setError(null);
+-                    positive.setEnabled(page.dirty);
++                    positive.setEnabled(page.dirty && !creation.busy);
+                 };
+ 
+         switchNowCheck.setOnCheckedChangeListener((v, checked) -> validate.run());
+@@ -217,8 +461,10 @@ public final class BrowserProfileEditorDialog {
+                 });
+         validate.run();
+ 
++        if (!isEdit) creation.bind(page, switchNowCheck, validate);
+         positive.setOnClickListener(
+                 v -> {
++                    if (creation.consumeNavigation() || !positive.isEnabled()) return;
+                     String trimmed =
+                             nameInput.getText() != null
+                                     ? nameInput.getText().toString().trim()
+@@ -230,6 +476,7 @@ public final class BrowserProfileEditorDialog {
+                         return;
+                     }
+                     positive.setEnabled(false);
++                    creation.busy = !isEdit;
+                     listener.onConfirmed(
+                             trimmed, selectedColor[0], !isEdit && switchNowCheck.isChecked());
+                 });
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
+index 52496be..51af06e 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileManagerSheet.java
+@@ -415,6 +415,13 @@ public class BrowserProfileManagerSheet {
+         return scroll;
+     }
+ 
++    private static int createError(ProfileManager.NewProfileSettings settings) {
++        if (settings.failure == null) return R.string.browser_profile_error_create_failed;
++        return settings.failure == BrowserProfileFingerprintStore.SaveResult.CONFLICT
++                ? R.string.profile_create_conflict
++                : R.string.profile_create_error;
++    }
++
+     private void details(@Nullable BrowserProfileInfo info, int selected) {
+         Runnable done = () -> manage(info == null ? null : info.dirName);
+         int title =
+@@ -426,6 +433,7 @@ public class BrowserProfileManagerSheet {
+                                         ? R.string.emulation_title
+                                         : R.string.browser_profile_edit_dialog_title;
+         BrowserProfileUi.Page page;
++        BrowserProfileEditorDialog.Creation creation = new BrowserProfileEditorDialog.Creation();
+         if (info != null && selected == 1) {
+             page =
+                     BrowserProfileProxyDialog.page(
+@@ -466,18 +474,20 @@ public class BrowserProfileManagerSheet {
+                             mContext,
+                             info,
+                             ProfileManager.getBrowserProfiles(),
++                            creation,
+                             (name, color, now) -> {
+                                 if (info == null) {
++                                    ProfileManager.NewProfileSettings settings =
++                                            new ProfileManager.NewProfileSettings(creation.draft);
+                                     ProfileManager.createBrowserProfile(
+                                             name,
+                                             color,
+                                             now,
++                                            settings,
+                                             dir -> {
+                                                 if (dir == null || dir.isEmpty()) {
+-                                                    toast(
+-                                                            R.string
+-                                                                    .browser_profile_error_create_failed);
+-                                                    if (mDialog.isShowing()) done.run();
++                                                    creation.retry.run();
++                                                    toast(createError(settings));
+                                                     return;
+                                                 }
+                                                 mDelegate.onProfilesChanged();
+@@ -497,7 +507,18 @@ public class BrowserProfileManagerSheet {
+                                 }
+                             });
+         }
+-        FrameLayout holder = new FrameLayout(mContext);
++        FrameLayout holder =
++                info == null
++                        ? new FrameLayout(mContext) {
++                            @Override
++                            protected void onMeasure(int widthSpec, int heightSpec) {
++                                int inset =
++                                        Math.max(0, (MeasureSpec.getSize(widthSpec) - dp(560)) / 2);
++                                if (getPaddingLeft() != inset) setPadding(inset, 0, inset, 0);
++                                super.onMeasure(widthSpec, heightSpec);
++                            }
++                        }
++                        : new FrameLayout(mContext);
+         holder.addView(page);
+         LinearLayout discard = column();
+         discard.setPadding(dp(24), dp(16), dp(24), dp(16));
+@@ -512,6 +533,7 @@ public class BrowserProfileManagerSheet {
+         prompt.addView(discard);
+         Runnable leave =
+                 () -> {
++                    if (creation.consumeNavigation()) return;
+                     if (holder.getChildAt(0) == prompt) {
+                         holder.removeAllViews();
+                         holder.addView(page);
+@@ -531,7 +553,7 @@ public class BrowserProfileManagerSheet {
+         String heading = mContext.getString(title);
+         if (info != null && selected != 0) heading += " · " + info.displayName;
+         LinearLayout root = screen(heading, leave);
+-        if (selected == 0 || selected == 2) {
++        if (info != null && (selected == 0 || selected == 2)) {
+             int inset =
+                     Math.max(
+                             0,
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
+index 0ddd084..77bca70 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
+@@ -41,7 +41,10 @@ final class BrowserProfileUi {
+     private BrowserProfileUi() {}
+ 
+     static MaterialButton button(Context c, int label) {
+-        MaterialButton button = new MaterialButton(c, null, R.attr.materialButtonOutlinedStyle);
++        MaterialButton button =
++                label == R.string.browser_profile_create_confirm
++                        ? new MaterialButton(c)
++                        : new MaterialButton(c, null, R.attr.materialButtonOutlinedStyle);
+         button.setText(label);
+         button.setMinHeight(dp(c, 48));
+         button.setMinimumHeight(dp(c, 48));
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+index 1f1938e..56962d8 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+@@ -223,6 +223,44 @@ public class ProfileManager {
+             int colorIndex,
+             boolean switchImmediately,
+             Callback<@Nullable String> callback) {
++        createBrowserProfile(displayName, colorIndex, switchImmediately, null, callback);
++    }
++
++    /** Per-attempt state. No global draft can be picked up by a different creation request. */
++    public static final class NewProfileSettings {
++        private final BrowserProfileFingerprintConfig mDraft;
++        public BrowserProfileFingerprintStore.@Nullable SaveResult failure;
++
++        public NewProfileSettings(BrowserProfileFingerprintConfig draft) {
++            mDraft = draft;
++        }
++    }
++
++    @CalledByNative
++    static boolean prepareNewProfile(
++            @Nullable NewProfileSettings settings, @JniType("std::string") String dirName) {
++        if (settings == null) return true;
++        BrowserProfileFingerprintStore.Snapshot expected =
++                BrowserProfileFingerprintStore.snapshot(dirName);
++        // Never overwrite settings left by an earlier owner of this directory.
++        if (!expected.editable || expected.hasSettings) {
++            settings.failure = BrowserProfileFingerprintStore.SaveResult.CONFLICT;
++            return false;
++        }
++        if (!settings.mDraft.enabled) return true;
++        BrowserProfileFingerprintStore.SaveResult result =
++                saveBrowserProfileFingerprint(dirName, expected, settings.mDraft);
++        if (result == BrowserProfileFingerprintStore.SaveResult.SAVED) return true;
++        settings.failure = result;
++        return false;
++    }
++
++    public static void createBrowserProfile(
++            String displayName,
++            int colorIndex,
++            boolean switchImmediately,
++            @Nullable NewProfileSettings settings,
++            Callback<@Nullable String> callback) {
+         ThreadUtils.assertOnUiThread();
+         if (!sInitialized) {
+             callback.onResult(null);
+@@ -234,6 +272,7 @@ public class ProfileManager {
+                         displayName.trim(),
+                         normalizedColor,
+                         switchImmediately,
++                        settings,
+                         (@Nullable String createdDirName) -> {
+                             if (!TextUtils.isEmpty(createdDirName)) {
+                                 setPersistedProfileColorIndex(createdDirName, normalizedColor);
+@@ -496,6 +535,7 @@ public class ProfileManager {
+                 @JniType("std::string") String displayName,
+                 int colorIndex,
+                 boolean switchImmediately,
++                @Nullable NewProfileSettings settings,
+                 @JniType("base::OnceCallback<void(std::string)>")
+                         Callback<@Nullable String> callback);
+ 
+diff --git a/chrome/browser/profiles/profile_manager.cc b/chrome/browser/profiles/profile_manager.cc
+index c1d52aa..8477ab7 100644
+--- a/chrome/browser/profiles/profile_manager.cc
++++ b/chrome/browser/profiles/profile_manager.cc
+@@ -1038,7 +1038,8 @@ void ProfileManager::CreateMultiProfileAsync(
+     size_t icon_index,
+     bool is_hidden,
+     base::OnceCallback<void(Profile*)> initialized_callback,
+-    base::OnceCallback<void(Profile*)> created_callback) {
++    base::OnceCallback<void(Profile*)> created_callback,
++    base::OnceCallback<bool(const base::FilePath&)> prepare) {
+   // On Android, multiple profiles are only supported behind
+   // `kAndroidMultiprofile`.
+   CHECK(profiles::IsMultipleProfilesEnabled());
+@@ -1068,6 +1069,13 @@ void ProfileManager::CreateMultiProfileAsync(
+     entry = storage.GetProfileAttributesWithPath(new_path);
+   } while (entry != nullptr);
+ 
++  // At this point the path is unique, but even observers of AddProfile
++  // cannot see it yet. Failed preparation must never publish a profile.
++  if (prepare && !std::move(prepare).Run(new_path)) {
++    std::move(initialized_callback).Run(nullptr);
++    return;
++  }
++
+   // Add a storage entry early here to set up a new profile with user selected
+   // name and avatar.
+   // These parameters will be used to initialize profile's prefs in
+diff --git a/chrome/browser/profiles/profile_manager.h b/chrome/browser/profiles/profile_manager.h
+index b693923..0f13f33 100644
+--- a/chrome/browser/profiles/profile_manager.h
++++ b/chrome/browser/profiles/profile_manager.h
+@@ -290,7 +290,10 @@ class ProfileManager : public Profile::Delegate {
+       size_t icon_index,
+       bool is_hidden,
+       base::OnceCallback<void(Profile*)> initialized_callback,
+-      base::OnceCallback<void(Profile*)> created_callback = {});
++      base::OnceCallback<void(Profile*)> created_callback = {},
++      // Called synchronously before publishing or loading the new profile.
++      // Returning false aborts creation and reports initialization failure.
++      base::OnceCallback<bool(const base::FilePath&)> prepare = {});
+ 
+   // Returns the full path to be used for guest profiles.
+   static base::FilePath GetGuestProfilePath();
+diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
+index 094dfa0..6bc98e4 100644
+--- a/chrome/browser/profiles/profile_manager_android.cc
++++ b/chrome/browser/profiles/profile_manager_android.cc
+@@ -234,6 +234,7 @@ static void JNI_ProfileManager_CreateBrowserProfile(
+     const std::string& display_name,
+     int32_t color_index,
+     bool switch_immediately,
++    const jni_zero::JavaRef<JProfileManager_NewProfileSettings>& settings,
+     base::OnceCallback<void(std::string)> callback) {
+   ProfileManager* profile_manager = g_browser_process->profile_manager();
+   if (!profile_manager) {
+@@ -250,8 +251,19 @@ static void JNI_ProfileManager_CreateBrowserProfile(
+   ProfileManager::CreateMultiProfileAsync(
+       name, /*icon_index=*/0,
+       /*is_hidden=*/false,
+-      base::BindOnce(&OnBrowserProfileCreated, 0,
+-                     switch_immediately, std::move(callback)));
++      base::BindOnce(&OnBrowserProfileCreated, 0, switch_immediately,
++                     std::move(callback)),
++      /*created_callback=*/{},
++      base::BindOnce(
++          [](const jni_zero::ScopedJavaGlobalRef<
++                 JProfileManager_NewProfileSettings>& draft,
++             const base::FilePath& path) {
++            return Java_ProfileManager_prepareNewProfile(
++                jni_zero::AttachCurrentThread(), draft,
++                path.BaseName().AsUTF8Unsafe());
++          },
++          jni_zero::ScopedJavaGlobalRef<JProfileManager_NewProfileSettings>(
++              settings)));
+ }
+ 
+ // static
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index 36a157b..f8b988d 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -8396,6 +8396,24 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+       <message name="IDS_BROWSER_PROFILE_PREVIEW_PLACEHOLDER" desc="Placeholder shown in the live profile chip preview before a name is typed.">
+         New profile
+       </message>
++      <message name="IDS_PROFILE_CREATE_HCM" desc="Device selection when creating an Android profile (hcm).">
++        Ho Chi Minh City
++      </message>
++      <message name="IDS_PROFILE_CREATE_OFF" desc="Device selection when creating an Android profile (off).">
++        No emulation
++      </message>
++      <message name="IDS_PROFILE_CREATE_CUSTOM" desc="Device selection when creating an Android profile (custom).">
++        Customize
++      </message>
++      <message name="IDS_PROFILE_CREATE_APPLY" desc="Device selection when creating an Android profile (apply).">
++        Use selection
++      </message>
++      <message name="IDS_PROFILE_CREATE_ERROR" desc="Device selection when creating an Android profile (error).">
++        Could not save device settings. Try creating the profile again.
++      </message>
++      <message name="IDS_PROFILE_CREATE_CONFLICT" desc="Device selection when creating an Android profile (conflict).">
++        Device settings already exist. Nothing was overwritten. Try again.
++      </message>
+       <message name="IDS_BROWSER_PROFILE_COLOR_LABEL" desc="Section label above the profile color swatch picker.">
+         Color
+       </message>
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+index 71e09b1..74ef457 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+@@ -1,6 +1,12 @@
+ <?xml version="1.0" ?>
+ <!DOCTYPE translationbundle>
+ <translationbundle lang="vi">
++<translation id="7315243880739036496">TP. Hồ Chí Minh</translation>
++<translation id="8044915439051575887">Không mô phỏng</translation>
++<translation id="7180865173735832675">Tùy chỉnh</translation>
++<translation id="5562387868967346432">Dùng lựa chọn này</translation>
++<translation id="926359521787335170">Không lưu được cài đặt thiết bị. Hãy thử tạo lại hồ sơ.</translation>
++<translation id="2534530281486165903">Đã có cài đặt thiết bị. Dữ liệu cũ được giữ nguyên. Hãy thử lại.</translation>
+ <translation id="1007349221964075684">Dùng phương thức khoá màn hình để xem các cửa sổ ẩn danh đang mở</translation>
+ <translation id="1010283278930414892">Không có mật khẩu nào được lưu trên thiết bị này</translation>
+ <translation id="1011749477052068769">Chuyển đến đây</translation>
