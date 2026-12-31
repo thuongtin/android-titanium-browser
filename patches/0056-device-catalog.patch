@@ -1,0 +1,615 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Thu, 31 Dec 2026 12:00:00 -0800
+Subject: [PATCH] Add a catalog of real phones and the languages and time zones that go with them
+
+---
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDeviceCatalog.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDeviceCatalog.java
+new file mode 100755
+index 0000000..f8d98ce
+--- /dev/null
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDeviceCatalog.java
+@@ -0,0 +1,424 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.HashMap;
++import java.util.LinkedHashSet;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.TreeSet;
++
++/**
++ * Android phones whose specifications were found in public device trees. The Titanium patch
++ * repository lists the source of every row in docs/device-catalog-sources.md. Rows may be added,
++ * but saved profiles keep their own copy of these values, so edits here never change a profile.
++ */
++@NullMarked
++public final class BrowserProfileDeviceCatalog {
++    /** Shown first because they are common and span several manufacturers. */
++    private static final List<String> POPULAR =
++            Arrays.asList("tokay", "x1s", "fuxi", "waffle", "sweet_1", "dubai");
++
++    // id|brand|name|model codes|GPU|cores|reported GB|width|height|density|first|last Android
++    private static final String[] ROWS = {
++        "sunfish|Google|Pixel 4a|Pixel 4a|Adreno (TM) 618|8|4|1080|2340|440|10|13",
++        "bramble|Google|Pixel 4a 5G|Pixel 4a 5G|Adreno (TM) 620|8|4|1080|2340|420|11|14",
++        "redfin|Google|Pixel 5|Pixel 5|Adreno (TM) 620|8|8|1080|2340|440|11|14",
++        "barbet|Google|Pixel 5a|Pixel 5a|Adreno (TM) 620|8|4|1080|2400|420|11|14",
++        "oriole|Google|Pixel 6|Pixel 6|Mali-G78|8|8|1080|2400|420|12|17",
++        "raven|Google|Pixel 6 Pro|Pixel 6 Pro|Mali-G78|8|8|1440|3120|560|12|17",
++        "bluejay|Google|Pixel 6a|Pixel 6a|Mali-G78|8|4|1080|2400|420|12|17",
++        "panther|Google|Pixel 7|Pixel 7|Mali-G710|8|8|1080|2400|420|13|17",
++        "cheetah|Google|Pixel 7 Pro|Pixel 7 Pro|Mali-G710|8|8|1440|3120|560|13|17",
++        "lynx|Google|Pixel 7a|Pixel 7a|Mali-G710|8|8|1080|2400|420|13|17",
++        "shiba|Google|Pixel 8|Pixel 8|Mali-G715|9|8|1080|2400|420|14|17",
++        "husky|Google|Pixel 8 Pro|Pixel 8 Pro|Mali-G715|9|8|1344|2992|480|14|17",
++        "akita|Google|Pixel 8a|Pixel 8a|Mali-G715|9|8|1080|2400|420|14|17",
++        "tokay|Google|Pixel 9|Pixel 9|Mali-G715|8|8|1080|2424|420|14|17",
++        "caiman|Google|Pixel 9 Pro|Pixel 9 Pro|Mali-G715|8|8|1280|2856|480|14|17",
++        "komodo|Google|Pixel 9 Pro XL|Pixel 9 Pro XL|Mali-G715|8|8|1344|2992|480|14|17",
++        "tegu|Google|Pixel 9a|Pixel 9a|Mali-G715|8|8|1080|2424|420|15|17",
++        "stallion|Google|Pixel 10a|Pixel 10a|Mali-G715|8|8|1080|2424|420|15|17",
++        "a52q|Samsung|Galaxy A52 4G|SM-A525F,SM-A525M"
++                + "|Adreno (TM) 618|8|4,8|1080|2400|420|11|11",
++        "a52sxq|Samsung|Galaxy A52s 5G|SM-A528B,SM-A528N"
++                + "|Adreno (TM) 642L|8|4,8|1080|2400|450|11|11",
++        "a71|Samsung|Galaxy A71|SM-A715F|Adreno (TM) 618|8|4,8|1080|2400|420|10|13",
++        "a72q|Samsung|Galaxy A72|SM-A725F,SM-A725M|Adreno (TM) 618|8|4,8|1080|2400|450|11|11",
++        "m52xq|Samsung|Galaxy M52 5G|SM-M526B,SM-M526BR"
++                + "|Adreno (TM) 642L|8|4,8|1080|2400|420|11|11",
++        "c1s|Samsung|Galaxy Note20|SM-N980F,SM-N981B|Mali-G77|8|8|1080|2400|450|10|11",
++        "c2s|Samsung|Galaxy Note20 Ultra|SM-N985F,SM-N986B|Mali-G77|8|8|1440|3088|560|10|11",
++        "x1s|Samsung|Galaxy S20|SM-G980F,SM-G981B|Mali-G77|8|8|1440|3200|640|10|11",
++        "r8q_1|Samsung|Galaxy S20 FE|SM-G780G|Adreno (TM) 650|8|4,8|1080|2400|420|10|11",
++        "r8q_2|Samsung|Galaxy S20 FE 5G|SM-G781B,SM-G781N,SM-G7810"
++                + "|Adreno (TM) 650|8|4,8|1080|2400|420|10|11",
++        "r8s|Samsung|Galaxy S20 FE (Exynos)|SM-G780F|Mali-G77|8|4,8|1080|2400|420|10|11",
++        "z3s|Samsung|Galaxy S20 Ultra|SM-G988B|Mali-G77|8|8|1440|3200|560|10|11",
++        "y2s|Samsung|Galaxy S20+|SM-G985F,SM-G986B|Mali-G77|8|8|1440|3200|600|10|11",
++        "umi|Xiaomi|Mi 10|M2001J2G,M2001J2I|Adreno (TM) 650|8|8|1080|2340|440|10|13",
++        "monet|Xiaomi|Mi 10 Lite 5G|M2002J9G|Adreno (TM) 620|8|4,8|1080|2340|440|10|12",
++        "cmi|Xiaomi|Mi 10 Pro|M2001J1G|Adreno (TM) 650|8|8|1080|2340|440|10|13",
++        "cas|Xiaomi|Mi 10 Ultra|M2007J1SC|Adreno (TM) 650|8|8|1080|2340|440|10|13",
++        "gauguin_2|Xiaomi|Mi 10i 5G|M2007J17I|Adreno (TM) 619|8|4,8|1080|2400|440|10|12",
++        "thyme|Xiaomi|Mi 10S|M2102J2SC|Adreno (TM) 650|8|8|1080|2340|440|11|13",
++        "apollon_1|Xiaomi|Mi 10T|M2007J3SY|Adreno (TM) 650|8|4,8|1080|2400|440|10|12",
++        "gauguin_1|Xiaomi|Mi 10T Lite 5G|M2007J17G|Adreno (TM) 619|8|4|1080|2400|440|10|12",
++        "apollon_2|Xiaomi|Mi 10T Pro|M2007J3SG|Adreno (TM) 650|8|4,8|1080|2400|440|10|12",
++        "venus|Xiaomi|Mi 11|M2011K2C,M2011K2G|Adreno (TM) 660|8|4,8|1440|3200|560|11|14",
++        "mars|Xiaomi|Mi 11 Pro|M2102K1AC|Adreno (TM) 660|8|8|1440|3200|560|11|14",
++        "alioth_3|Xiaomi|Mi 11X|M2012K11AI|Adreno (TM) 650|8|4,8|1080|2400|440|11|13",
++        "cupid|Xiaomi|Xiaomi 12|2201123C,2201123G|Adreno (TM) 730|8|8|1080|2400|440|12|15",
++        "zeus|Xiaomi|Xiaomi 12 Pro|2201122C,2201122G|Adreno (TM) 730|8|8|1440|3200|560|12|15",
++        "mayfly|Xiaomi|Xiaomi 12S|2206123SC|Adreno (TM) 730|8|8|1080|2400|440|12|15",
++        "unicorn|Xiaomi|Xiaomi 12S Pro|2206122SC|Adreno (TM) 730|8|8|1440|3200|560|12|15",
++        "thor|Xiaomi|Xiaomi 12S Ultra|2203121C|Adreno (TM) 730|8|8|1440|3200|560|12|15",
++        "plato|Xiaomi|Xiaomi 12T|22071212AG|Mali-G610|8|8|1220|2712|440|12|15",
++        "diting_1|Xiaomi|Xiaomi 12T Pro|22081212UG,22081212R,22200414R,A201XM"
++                + "|Adreno (TM) 730|8|8|1220|2712|480|12|15",
++        "fuxi|Xiaomi|Xiaomi 13|2211133G,2211133C|Adreno (TM) 740|8|8|1080|2400|420|13|16",
++        "nuwa|Xiaomi|Xiaomi 13 Pro|2210132G,2210132C|Adreno (TM) 740|8|8|1440|3200|560|13|16",
++        "lmi_2|Redmi|Redmi K30 Pro|M2001J11C|Adreno (TM) 650|8|4,8|1080|2400|440|10|12",
++        "lmi_3|Redmi|Redmi K30 Pro Zoom Edition|M2001J11E"
++                + "|Adreno (TM) 650|8|4,8|1080|2400|440|10|12",
++        "apollon_3|Redmi|Redmi K30S Ultra|M2007J3SC|Adreno (TM) 650|8|4,8|1080|2400|440|10|12",
++        "alioth_2|Redmi|Redmi K40|M2012K11AC|Adreno (TM) 650|8|4,8|1080|2400|440|11|13",
++        "munch_2|Redmi|Redmi K40S|22021211RC|Adreno (TM) 650|8|4,8|1080|2400|440|12|13",
++        "diting_2|Redmi|Redmi K50 Ultra|22081212C|Adreno (TM) 730|8|8|1220|2712|480|12|15",
++        "xaga_4|Redmi|Redmi K50i|22041216I|Mali-G610|8|4,8|1080|2460|420|12|14",
++        "mondrian_2|Redmi|Redmi K60|23013RK75C|Adreno (TM) 730|8|8|1440|3200|560|12|15",
++        "socrates|Redmi|Redmi K60 Pro|22127RK46C|Adreno (TM) 740|8|8|1440|3200|540|13|16",
++        "vermeer_2|Redmi|Redmi K70|23113RKC6C|Adreno (TM) 740|8|8|1440|3200|530|13|16",
++        "duchamp_2|Redmi|Redmi K70E|2311DRK48C|Mali-G615|8|8|1220|2712|480|14|16",
++        "miatoll_3|Redmi|Redmi Note 9 Pro|M2003J6B2G"
++                + "|Adreno (TM) 618|8|4,8|1080|2400|440|10|12",
++        "gauguin_3|Redmi|Redmi Note 9 Pro 5G|M2007J17C"
++                + "|Adreno (TM) 619|8|4,8|1080|2400|440|10|12",
++        "miatoll_5|Redmi|Redmi Note 9 Pro Max|M2003J6B1I"
++                + "|Adreno (TM) 618|8|4,8|1080|2400|440|10|12",
++        "miatoll_2|Redmi|Redmi Note 9S|M2003J6A1G,M2003J6A1R"
++                + "|Adreno (TM) 618|8|4|1080|2400|440|10|12",
++        "miatoll_6|Redmi|Redmi Note 10 Lite|2109106A1I"
++                + "|Adreno (TM) 618|8|4|1080|2400|440|10|12",
++        "sweet_1|Redmi|Redmi Note 10 Pro|M2101K6G,M2101K6R"
++                + "|Adreno (TM) 618|8|4,8|1080|2400|440|11|13",
++        "xaga_2|Redmi|Redmi Note 11T Pro|22041216C|Mali-G610|8|4,8|1080|2460|420|12|14",
++        "xaga_3|Redmi|Redmi Note 11T Pro+|22041216UC|Mali-G610|8|8|1080|2460|420|12|14",
++        "marble_3|Redmi|Redmi Note 12 Turbo|23049RAD8C"
++                + "|Adreno (TM) 725|8|8|1080|2400|440|12|15",
++        "garnet_1|Redmi|Redmi Note 13 Pro 5G|2312DRA50G,XIG05"
++                + "|Adreno (TM) 710|8|8|1220|2712|480|12|16",
++        "peridot_2|Redmi|Redmi Turbo 3|24069RA21C|Adreno (TM) 735|8|8|1220|2712|480|14|16",
++        "lmi_1|POCO|POCO F2 Pro|M2004J11G|Adreno (TM) 650|8|4,8|1080|2400|440|10|12",
++        "alioth_1|POCO|POCO F3|M2012K11AG|Adreno (TM) 650|8|4,8|1080|2400|440|11|13",
++        "munch_1|POCO|POCO F4|22021211RG,22021211RI|Adreno (TM) 650|8|4,8|1080|2400|440|12|13",
++        "marble_1|POCO|POCO F5|23049PCD8G|Adreno (TM) 725|8|8|1080|2400|440|12|15",
++        "mondrian_1|POCO|POCO F5 Pro|23013PC75G|Adreno (TM) 730|8|8|1440|3200|560|12|15",
++        "peridot_1|POCO|POCO F6|24069PC21G,24069PC21I|Adreno (TM) 735|8|8|1220|2712|480|14|16",
++        "vermeer_1|POCO|POCO F6 Pro|23113RKC6G|Adreno (TM) 740|8|8|1440|3200|530|13|16",
++        "miatoll_1|POCO|POCO M2 Pro|M2003J6CI|Adreno (TM) 618|8|4|1080|2400|440|10|12",
++        "surya|POCO|POCO X3 NFC|M2007J20CG,M2007J20CI"
++                + "|Adreno (TM) 618|8|4,8|1080|2400|440|10|12",
++        "vayu|POCO|POCO X3 Pro|M2102J20SG,M2102J20SI"
++                + "|Adreno (TM) 640|8|4,8|1080|2400|440|11|13",
++        "xaga_1|POCO|POCO X4 GT|22041216G|Mali-G610|8|8|1080|2460|420|12|14",
++        "garnet_4|POCO|POCO X6 5G|23122PCD1G|Adreno (TM) 710|8|8|1220|2712|480|12|16",
++        "duchamp_1|POCO|POCO X6 Pro|2311DRK48G,2311DRK48I|Mali-G615|8|8|1220|2712|480|14|16",
++        "instantnoodle_1|OnePlus|OnePlus 8|IN2010,IN2011,IN2013,IN2015"
++                + "|Adreno (TM) 650|8|8|1080|2400|450|10|13",
++        "kebab_1|OnePlus|OnePlus 8T|KB2000,KB2001,KB2003,KB2005"
++                + "|Adreno (TM) 650|8|8|1080|2400|450|11|14",
++        "lemonade_1|OnePlus|OnePlus 9|LE2110,LE2111,LE2113,LE2115"
++                + "|Adreno (TM) 660|8|8|1080|2400|450|11|14",
++        "lemonades|OnePlus|OnePlus 9R|LE2100,LE2101|Adreno (TM) 650|8|8|1080|2400|450|11|14",
++        "martini|OnePlus|OnePlus 9RT|MT2110,MT2111|Adreno (TM) 660|8|8|1080|2400|450|11|14",
++        "waffle|OnePlus|OnePlus 12|CPH2573,CPH2581,CPH2583,PJD110"
++                + "|Adreno (TM) 750|8|8|1440|3216|640|14|16",
++        "dodge|OnePlus|OnePlus 13|CPH2649,CPH2653,CPH2655,PJZ110"
++                + "|Adreno (TM) 830|8|8|1440|3168|640|15|16",
++        "giulia|OnePlus|OnePlus 13R|CPH2691,CPH2647,CPH2645"
++                + "|Adreno (TM) 750|8|8|1264|2780|560|15|16",
++        "infiniti|OnePlus|OnePlus 15|CPH2745,CPH2747,CPH2749,PLK110"
++                + "|Adreno (TM) 840|8|8|1272|2772|560|16|17",
++        "fairlady|OnePlus|OnePlus 15T|PLZ110|Adreno (TM) 840|8|8|1216|2640|560|16|17",
++        "corvette|OnePlus|OnePlus Ace 3 Pro|PJX110|Adreno (TM) 750|8|8|1264|2780|560|14|16",
++        "audi|OnePlus|OnePlus Ace 3V|PJF110|Adreno (TM) 732|8|8|1240|2772|530|14|16",
++        "giuliac|OnePlus|OnePlus Ace 5|PKG110|Adreno (TM) 750|8|8|1264|2780|560|15|16",
++        "hummer|OnePlus|OnePlus Ace 5 Pro|PKR110|Adreno (TM) 830|8|8|1264|2780|560|15|16",
++        "ktm|OnePlus|OnePlus Ace 6|PLQ110|Adreno (TM) 830|8|8|1272|2800|560|15|16",
++        "avicii|OnePlus|OnePlus Nord|AC2001,AC2003|Adreno (TM) 620|8|4,8|1080|2400|440|10|12",
++        "avalon|OnePlus|OnePlus Nord 4|CPH2661,CPH2663"
++                + "|Adreno (TM) 732|8|8|1240|2772|560|14|16",
++        "lexus|OnePlus|OnePlus Nord 5|CPH2707,CPH2709|Adreno (TM) 735|8|8|1272|2800|560|15|16",
++        "benz|OnePlus|OnePlus Nord CE4|CPH2613|Adreno (TM) 720|8|8|1080|2412|450|13|16",
++        "oscaro|OnePlus|OnePlus Nord CE 2 Lite 5G|CPH2381,CPH2409"
++                + "|Adreno (TM) 619|8|4,8|1080|2412|450|12|14",
++        "larry_1|OnePlus|OnePlus Nord CE 3 Lite 5G|CPH2467,CPH2465"
++                + "|Adreno (TM) 619|8|8|1080|2400|450|12|15",
++        "ebba|OnePlus|OnePlus Nord CE 5G|EB2101,EB2103"
++                + "|Adreno (TM) 619|8|4,8|1080|2400|450|10|13",
++        "billie|OnePlus|OnePlus Nord N10|BE2029,BE2025,BE2026,BE2028"
++                + "|Adreno (TM) 619L|8|4|1080|2400|440|10|11",
++        "gunnar|OnePlus|OnePlus Nord N20|CPH2459|Adreno (TM) 619|8|4|1080|2400|450|12|12",
++        "larry_2|OnePlus|OnePlus Nord N30 5G|CPH2513|Adreno (TM) 619|8|8|1080|2400|450|12|15",
++        "dre|OnePlus|OnePlus Nord N200|DE2117|Adreno (TM) 619|8|4|1080|2400|450|11|12",
++        "guam_1|Motorola|moto e7 plus|moto e(7) plus|Adreno (TM) 610|8|4|720|1600|280|10|10",
++        "rav|Motorola|moto g8|moto g(8)|Adreno (TM) 610|8|4|720|1560|320|10|11",
++        "guamp_1|Motorola|moto g9 play|moto g(9) play|Adreno (TM) 610|8|4|720|1600|280|10|11",
++        "cebu_1|Motorola|moto g9 power|moto g(9) power|Adreno (TM) 610|8|4|720|1640|280|10|11",
++        "capri_1|Motorola|moto g10|moto g(10)|Adreno (TM) 610|8|4|720|1600|280|11|11",
++        "caprip_1|Motorola|moto g30|moto g(30)|Adreno (TM) 610|8|4|720|1600|280|11|12",
++        "devon|Motorola|moto g32|moto g32|Adreno (TM) 610|8|4,8|1080|2400|400|12|13",
++        "fogos_1|Motorola|moto g34 5G|moto g34 5G|Adreno (TM) 619|8|4,8|720|1600|280|14|15",
++        "hawao|Motorola|moto g42|moto g42|Adreno (TM) 610|8|4|1080|2400|420|12|13",
++        "ibiza|Motorola|moto g50|moto g50|Adreno (TM) 619|8|4|720|1600|280|11|12",
++        "rhode|Motorola|moto g52|moto g52|Adreno (TM) 610|8|4|1080|2400|400|12|13",
++        "rhodep_1|Motorola|moto g82 5G|moto g82 5G|Adreno (TM) 619|8|4,8|1080|2400|400|12|13",
++        "bangkk|Motorola|moto g84 5G|moto g84 5G|Adreno (TM) 619|8|8|1080|2400|400|13|15",
++        "xpeng_1|Motorola|moto g200 5G|moto g200 5G|Adreno (TM) 660|8|8|1080|2460|400|11|12",
++        "kiev_1|Motorola|moto g 5G|moto g 5G|Adreno (TM) 619|8|4|1080|2400|420|10|11",
++        "fogo|Motorola|moto g 5G - 2024|moto g 5G - 2024"
++                + "|Adreno (TM) 619|8|4|720|1612|280|14|15",
++        "nairo_1|Motorola|moto g 5G plus|moto g 5G plus"
++                + "|Adreno (TM) 620|8|4,8|1080|2520|420|10|11",
++        "borneo|Motorola|moto g power 2021|moto g power (2021)"
++                + "|Adreno (TM) 610|8|4|720|1600|280|10|11",
++        "denver|Motorola|moto g stylus 5G|moto g stylus 5G"
++                + "|Adreno (TM) 619|8|4|1080|2400|400|11|12",
++        "milanf|Motorola|moto g stylus 5G (2022)|moto g stylus 5G (2022)"
++                + "|Adreno (TM) 619|8|4,8|1080|2460|400|12|13",
++        "genevn|Motorola|moto g stylus 5G (2023)|moto g stylus 5G - 2023"
++                + "|Adreno (TM) 710|8|4|1080|2400|400|13|14",
++        "bathena|Motorola|motorola defy 2021|Motorola Defy"
++                + "|Adreno (TM) 610|8|4|720|1600|280|10|11",
++        "racer|Motorola|motorola edge|motorola edge|Adreno (TM) 620|8|4|1080|2340|420|10|11",
++        "berlin|Motorola|motorola edge 20|motorola edge 20"
++                + "|Adreno (TM) 642L|8|8|1080|2400|400|11|13",
++        "pstar|Motorola|motorola edge 20 pro|motorola edge 20 pro"
++                + "|Adreno (TM) 650|8|4,8|1080|2400|400|11|13",
++        "dubai|Motorola|motorola edge 30|motorola edge 30"
++                + "|Adreno (TM) 642L|8|4,8|1080|2400|400|12|14",
++        "tundra_1|Motorola|motorola edge 30 fusion|motorola edge 30 fusion"
++                + "|Adreno (TM) 660|8|8|1080|2400|400|12|14",
++        "miami|Motorola|motorola edge 30 neo|motorola edge 30 neo"
++                + "|Adreno (TM) 619|8|4,8|1080|2400|420|12|14",
++        "eqs|Motorola|motorola edge 30 ultra|motorola edge 30 ultra"
++                + "|Adreno (TM) 730|8|8|1080|2400|400|12|15",
++        "lyriq|Motorola|motorola edge 40|motorola edge 40|Mali-G77|8|8|1080|2400|400|13|15",
++        "manaus|Motorola|motorola edge 40 neo|motorola edge 40 neo"
++                + "|Mali-G610|8|8|1080|2400|400|12|15",
++        "rtwo_1|Motorola|motorola edge 40 pro|motorola edge 40 pro"
++                + "|Adreno (TM) 740|8|8|1080|2400|400|13|16",
++        "roadstr_1|Motorola|motorola edge 70|motorola edge 70"
++                + "|Adreno (TM) 722|8|8|1220|2712|480|16|16",
++        "berlna|Motorola|motorola edge 2021|motorola edge (2021)"
++                + "|Adreno (TM) 642L|8|8|1080|2460|400|11|13",
++        "avatrn|Motorola|motorola edge 2024|motorola edge 2024"
++                + "|Adreno (TM) 710|8|8|1080|2400|400|14|16",
++        "nio_1|Motorola|motorola edge s|XT2125-4|Adreno (TM) 650|8|4,8|1080|2520|480|11|12",
++        "bronco|Motorola|ThinkPhone by motorola|ThinkPhone by motorola"
++                + "|Adreno (TM) 730|8|8|1080|2400|400|13|16",
++        "oscarru|realme|realme 9 5G|RMX3474|Adreno (TM) 619|8|4|1080|2412|480|12|14",
++        "oscar|realme|realme 9 Pro 5G|RMX3471,RMX3472"
++                + "|Adreno (TM) 619|8|4,8|1080|2412|480|12|14",
++        "luigi|realme|realme 10 Pro 5G|RMX3660,RMX3661"
++                + "|Adreno (TM) 619|8|4,8|1080|2400|480|12|14",
++        "pista|realme|realme GT7 Pro|RMX5010|Adreno (TM) 830|8|8|1264|2780|530|15|16",
++        "piloti|realme|realme GT7 Pro Racing Edition|RMX5090"
++                + "|Adreno (TM) 830|8|8|1264|2780|530|15|16",
++        "bale|realme|realme GT Neo6|RMX3852|Adreno (TM) 735|8|8|1264|2780|560|14|16",
++        "oscarc|realme|realme Q5|RMX3478|Adreno (TM) 619|8|4,8|1080|2412|480|12|14",
++        "pdx245|Sony|Sony Xperia 1 VI|XQ-EC54,XQ-EC72|Adreno (TM) 750|8|8|1080|2340|420|14|16",
++        "pdx206|Sony|Sony Xperia 5 II|XQ-AS72,XQ-AS62,XQ-AS52,XQ-AS42"
++                + "|Adreno (TM) 650|8|8|1080|2520|420|10|12",
++        "pdx214|Sony|Sony Xperia 5 III|XQ-BQ72,XQ-BQ62,XQ-BQ52,XQ-BQ42"
++                + "|Adreno (TM) 660|8|8|1080|2520|420|11|13",
++        "pdx224|Sony|Sony Xperia 5 IV|XQ-CQ44,XQ-CQ54,XQ-CQ72"
++                + "|Adreno (TM) 730|8|8|1080|2520|420|12|14",
++        "pdx237|Sony|Sony Xperia 5 V|XQ-DE44,XQ-DE54,XQ-DE72"
++                + "|Adreno (TM) 740|8|8|1080|2520|420|13|15",
++        "pdx225|Sony|Sony Xperia 10 IV|XQ-CC54,XQ-CC72"
++                + "|Adreno (TM) 619|8|4|1080|2520|420|12|14",
++        "pdx235|Sony|Sony Xperia 10 V|XQ-DC54,XQ-DC72"
++                + "|Adreno (TM) 619|8|4,8|1080|2520|420|13|15",
++        "pdx257|Sony|Sony Xperia 10 VII|XQ-FE44,XQ-FE54,XQ-FE72"
++                + "|Adreno (TM) 710|8|8|1080|2340|420|15|17",
++        "pdx268|Sony|Sony Xperia 10 VIII|XQ-GH44,XQ-GH54,XQ-GH74"
++                + "|Adreno (TM) 710|8|8|1080|2340|420|16|17",
++        "timelm|LG|LG V60 ThinQ|L-51A,LM-V600EA,LM-V600VM,LM-V600TM"
++                + "|Adreno (TM) 650|8|8|1080|2460|420|10|13",
++        "caymanslm|LG|LG Velvet 4G|LM-G910EMW,LM-G910HM,LM-G910HMW"
++                + "|Adreno (TM) 630|8|4|1080|2460|420|10|12",
++        "caymanlm|LG|LG Velvet 5G|LM-G900EM,LM-G900UM,LM-G900N,LM-G910N"
++                + "|Adreno (TM) 620|8|4,8|1080|2460|440|10|13",
++        "winglm|LG|LG Wing|LM-F100EM,LM-F100N|Adreno (TM) 620|8|8|1080|2460|440|10|13",
++        "FP4|Fairphone|Fairphone 4|FP4|Adreno (TM) 619|8|4,8|1080|2340|440|11|15",
++        "FP5|Fairphone|Fairphone 5|FP5|Adreno (TM) 643L|8|8|1224|2700|480|13|15",
++        "FP6_1|Fairphone|Fairphone (Gen. 6)|FP6|Adreno (TM) 810|8|8|1116|2484|440|15|16",
++        "Spacewar|Nothing|Nothing Phone (1)|A063|Adreno (TM) 642L|8|8|1080|2400|420|12|15",
++        "sake|ASUS|ASUS ZenFone 8|ASUS_I006D|Adreno (TM) 660|8|4,8|1080|2400|440|11|13",
++        "nx659j_1|nubia|nubia Red Magic 5G|NX659J|Adreno (TM) 650|8|8|1080|2340|420|10|11",
++    };
++
++    /** What a page reads for one Display size setting. Width and height are CSS pixels. */
++    public static final class Display {
++        public final int width;
++        public final int height;
++        public final int density;
++
++        Display(int widthPx, int heightPx, int density) {
++            // Chromium encloses the physical size, so fractions round up.
++            this.width = ceilDiv(widthPx * 160, density);
++            this.height = ceilDiv(heightPx * 160, density);
++            this.density = density;
++        }
++
++        private static int ceilDiv(int value, int by) {
++            return (value + by - 1) / by;
++        }
++    }
++
++    /** One phone. Every combination of its models, versions, memory and displays is plausible. */
++    public static final class Device {
++        public final String id;
++        public final String brand;
++        public final String name;
++        public final List<String> models;
++        public final String gpu;
++        public final int cores;
++        public final List<Integer> memory;
++        public final int minAndroid;
++        public final int maxAndroid;
++
++        /** The default display comes first. */
++        public final List<Display> displays;
++
++        private Device(String row) {
++            String[] c = row.split("\\|");
++            id = c[0];
++            brand = c[1];
++            name = c[2];
++            models = Collections.unmodifiableList(Arrays.asList(c[3].split(",")));
++            gpu = c[4];
++            cores = Integer.parseInt(c[5]);
++            List<Integer> sizes = new ArrayList<>();
++            for (String size : c[6].split(",")) sizes.add(Integer.valueOf(size));
++            // Larger configurations are listed last and are the usual choice.
++            Collections.reverse(sizes);
++            memory = Collections.unmodifiableList(sizes);
++            displays =
++                    displaySizes(
++                            Integer.parseInt(c[7]), Integer.parseInt(c[8]), Integer.parseInt(c[9]));
++            minAndroid = Integer.parseInt(c[10]);
++            maxAndroid = Integer.parseInt(c[11]);
++        }
++
++        public @Nullable Display display(int density) {
++            for (Display display : displays) {
++                if (display.density == density) return display;
++            }
++            return null;
++        }
++    }
++
++    // The steps offered by Android's Display size setting, from AOSP DisplayDensityUtils.
++    private static List<Display> displaySizes(int width, int height, int normal) {
++        LinkedHashSet<Integer> densities = new LinkedHashSet<>();
++        densities.add(normal);
++        densities.add((int) (normal * 0.85f) & ~1);
++        float maxScale = Math.min(1.5f, (160 * width / 320) / (float) normal);
++        int larger = Math.max(0, Math.min(3, (int) ((maxScale - 1) / 0.09f)));
++        for (int i = 1; i <= larger; i++) {
++            densities.add((int) (normal * (1 + i * (maxScale - 1) / larger)) & ~1);
++        }
++        List<Display> displays = new ArrayList<>();
++        for (int density : densities) displays.add(new Display(width, height, density));
++        return Collections.unmodifiableList(displays);
++    }
++
++    private static final List<Device> DEVICES;
++    private static final Map<String, Device> BY_ID = new HashMap<>();
++
++    static {
++        List<Device> devices = new ArrayList<>();
++        for (String row : ROWS) {
++            Device device = new Device(row);
++            devices.add(device);
++            BY_ID.put(device.id, device);
++        }
++        DEVICES = Collections.unmodifiableList(devices);
++    }
++
++    private BrowserProfileDeviceCatalog() {}
++
++    public static List<Device> all() {
++        return DEVICES;
++    }
++
++    public static List<Device> popular() {
++        List<Device> devices = new ArrayList<>();
++        for (String id : POPULAR) devices.add(BY_ID.get(id));
++        return devices;
++    }
++
++    public static @Nullable Device find(String id) {
++        return BY_ID.get(id);
++    }
++
++    public static List<String> brands() {
++        LinkedHashSet<String> brands = new LinkedHashSet<>();
++        for (Device device : DEVICES) brands.add(device.brand);
++        return new ArrayList<>(brands);
++    }
++
++    /** An empty brand matches all. Every word of the query must match a name or model code. */
++    public static List<Device> search(String query, String brand) {
++        String[] words = query.trim().toLowerCase(Locale.ROOT).split("\\s+");
++        List<Device> found = new ArrayList<>();
++        for (Device device : DEVICES) {
++            if (!brand.isEmpty() && !brand.equals(device.brand)) continue;
++            String text =
++                    (device.brand + " " + device.name + " " + device.models)
++                            .toLowerCase(Locale.ROOT);
++            boolean matches = true;
++            for (String word : words) matches &= text.contains(word);
++            if (matches) found.add(device);
++        }
++        return found;
++    }
++
++    static List<String> gpus() {
++        TreeSet<String> values = new TreeSet<>();
++        for (Device device : DEVICES) values.add(device.gpu);
++        return new ArrayList<>(values);
++    }
++
++    static List<Integer> coreCounts() {
++        TreeSet<Integer> values = new TreeSet<>();
++        for (Device device : DEVICES) values.add(device.cores);
++        return new ArrayList<>(values);
++    }
++
++    static List<Integer> memorySizes() {
++        TreeSet<Integer> values = new TreeSet<>();
++        for (Device device : DEVICES) values.addAll(device.memory);
++        return new ArrayList<>(values);
++    }
++
++    static List<Integer> androidVersions() {
++        TreeSet<Integer> values = new TreeSet<>();
++        for (Device device : DEVICES) {
++            for (int v = device.minAndroid; v <= device.maxAndroid; v++) values.add(v);
++        }
++        return new ArrayList<>(values);
++    }
++}
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileLocaleCatalog.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileLocaleCatalog.java
+new file mode 100755
+index 0000000..9c13eab
+--- /dev/null
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileLocaleCatalog.java
+@@ -0,0 +1,173 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.TreeSet;
++
++/**
++ * Languages and time zones a profile can report. They are independent of the device. Each language
++ * lists the zones of its region so the editor can suggest a match. Never remove an entry, because
++ * saved profiles are checked against these lists when read.
++ */
++@NullMarked
++public final class BrowserProfileLocaleCatalog {
++    private static final Map<String, List<String>> ZONES = new LinkedHashMap<>();
++
++    private static void add(String language, String... zones) {
++        ZONES.put(language, Collections.unmodifiableList(Arrays.asList(zones)));
++    }
++
++    static {
++        add("vi-VN", "Asia/Ho_Chi_Minh");
++        add(
++                "en-US",
++                "America/New_York",
++                "America/Chicago",
++                "America/Denver",
++                "America/Phoenix",
++                "America/Los_Angeles",
++                "America/Anchorage",
++                "Pacific/Honolulu");
++        add("en-GB", "Europe/London");
++        add(
++                "en-AU",
++                "Australia/Sydney",
++                "Australia/Melbourne",
++                "Australia/Brisbane",
++                "Australia/Adelaide",
++                "Australia/Perth");
++        add(
++                "en-CA",
++                "America/Toronto",
++                "America/Winnipeg",
++                "America/Edmonton",
++                "America/Vancouver",
++                "America/Halifax");
++        add("en-IE", "Europe/Dublin");
++        add("en-IN", "Asia/Kolkata");
++        add("en-NZ", "Pacific/Auckland");
++        add("en-PH", "Asia/Manila");
++        add("en-SG", "Asia/Singapore");
++        add("en-ZA", "Africa/Johannesburg");
++        add("ar-AE", "Asia/Dubai");
++        add("ar-SA", "Asia/Riyadh");
++        add("cs-CZ", "Europe/Prague");
++        add("da-DK", "Europe/Copenhagen");
++        add("de-AT", "Europe/Vienna");
++        add("de-CH", "Europe/Zurich");
++        add("de-DE", "Europe/Berlin");
++        add("el-GR", "Europe/Athens");
++        add("es-AR", "America/Argentina/Buenos_Aires");
++        add("es-CL", "America/Santiago");
++        add("es-CO", "America/Bogota");
++        add("es-ES", "Europe/Madrid", "Atlantic/Canary");
++        add("es-MX", "America/Mexico_City", "America/Monterrey", "America/Tijuana");
++        add("fi-FI", "Europe/Helsinki");
++        add("fil-PH", "Asia/Manila");
++        add("fr-BE", "Europe/Brussels");
++        add("fr-CA", "America/Toronto");
++        add("fr-FR", "Europe/Paris");
++        add("he-IL", "Asia/Jerusalem");
++        add("hi-IN", "Asia/Kolkata");
++        add("hu-HU", "Europe/Budapest");
++        add("id-ID", "Asia/Jakarta", "Asia/Makassar");
++        add("it-IT", "Europe/Rome");
++        add("ja-JP", "Asia/Tokyo");
++        add("ko-KR", "Asia/Seoul");
++        add("ms-MY", "Asia/Kuala_Lumpur");
++        add("nb-NO", "Europe/Oslo");
++        add("nl-NL", "Europe/Amsterdam");
++        add("pl-PL", "Europe/Warsaw");
++        add("pt-BR", "America/Sao_Paulo", "America/Manaus", "America/Fortaleza");
++        add("pt-PT", "Europe/Lisbon");
++        add("ro-RO", "Europe/Bucharest");
++        add("sv-SE", "Europe/Stockholm");
++        add("th-TH", "Asia/Bangkok");
++        add("tr-TR", "Europe/Istanbul");
++        add("uk-UA", "Europe/Kyiv");
++        add("zh-CN", "Asia/Shanghai");
++        add("zh-HK", "Asia/Hong_Kong");
++        add("zh-TW", "Asia/Taipei");
++    }
++
++    private BrowserProfileLocaleCatalog() {}
++
++    public static List<String> languages() {
++        return new ArrayList<>(ZONES.keySet());
++    }
++
++    /** All zones, with those of the language's region first. */
++    public static List<String> zones(String language) {
++        List<String> result = new ArrayList<>(suggestedZones(language));
++        TreeSet<String> all = new TreeSet<>();
++        for (List<String> zones : ZONES.values()) all.addAll(zones);
++        all.removeAll(result);
++        result.addAll(all);
++        return result;
++    }
++
++    public static List<String> suggestedZones(String language) {
++        List<String> zones = ZONES.get(language);
++        return zones == null ? Collections.emptyList() : zones;
++    }
++
++    /** The navigator.languages value for a language tag, in the same style as the first presets. */
++    public static String acceptLanguages(String tag) {
++        if (tag.equals("en-US")) return "en-US,en";
++        String base = tag.substring(0, tag.indexOf('-'));
++        return base.equals("en") ? tag + ",en-US,en" : tag + "," + base + ",en-US,en";
++    }
++
++    /** The first tag of an Accept-Language list. */
++    public static String primary(String acceptLanguages) {
++        int comma = acceptLanguages.indexOf(',');
++        return comma < 0 ? acceptLanguages : acceptLanguages.substring(0, comma);
++    }
++
++    static boolean isKnown(String acceptLanguages, String timezone) {
++        String tag = primary(acceptLanguages);
++        return ZONES.containsKey(tag)
++                && acceptLanguages.equals(acceptLanguages(tag))
++                && zones(tag).contains(timezone);
++    }
++
++    /** Closest supported language to the phone's own, so a new profile starts unsurprisingly. */
++    public static String languageFor(Locale locale) {
++        String tag = locale.getLanguage() + "-" + locale.getCountry();
++        if (ZONES.containsKey(tag)) return tag;
++        for (String known : ZONES.keySet()) {
++            if (known.startsWith(locale.getLanguage() + "-")) return known;
++        }
++        return "en-US";
++    }
++
++    public static String zoneFor(@Nullable String systemZone, String language) {
++        // Android can still report the older names of these zones.
++        String zone =
++                "Asia/Saigon".equals(systemZone)
++                        ? "Asia/Ho_Chi_Minh"
++                        : "Asia/Calcutta".equals(systemZone)
++                                ? "Asia/Kolkata"
++                                : "Europe/Kiev".equals(systemZone) ? "Europe/Kyiv" : systemZone;
++        return zone != null && zones(language).contains(zone)
++                ? zone
++                : suggestedZones(language).get(0);
++    }
++
++    /** "Asia/Ho_Chi_Minh" becomes "Ho Chi Minh". */
++    public static String city(String zone) {
++        return zone.substring(zone.lastIndexOf('/') + 1).replace('_', ' ');
++    }
++}

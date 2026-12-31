@@ -82,7 +82,9 @@ for token in ("showBlocked(", "latest.isDefault", "latest.isActive", "holder.rem
     need(sheet, token)
 for rel in [sheet, proxy, J + "BrowserProfileEditorDialog.java", J + "BrowserProfileFingerprintDialog.java"]:
     assert "dialogBuilder(" not in src(rel) and "new AlertDialog" not in src(rel)
-need(J + "BrowserProfilePresetPicker.java", "BrowserProfileFingerprintConfig.getPresets()")
+need(J + "BrowserProfilePresetPicker.java", "BrowserProfileDeviceCatalog.popular()")
+# The form only previews the check. The store repeats it under the lock that guards the write.
+need(J + "BrowserProfileDevicePanel.java", "BrowserProfileFingerprintStore.findConflict(mDirName, config)")
 need(J + "BrowserProfileEditorDialog.java", "BrowserProfileUi.colorName(")
 need(L + "browser_profile_proxy_dialog.xml", 'android:columnCount="2"')
 for token in ("if (page.dirty)", "ProfileProbe.check(dir, candidate)", "revision != v.revision",
@@ -229,6 +231,7 @@ SRC_PKG="$WORK_SRC/chrome/browser/profiles/android/java/src/org/chromium/chrome/
 cp "$SRC_PKG/BrowserProfileUiFormat.java" "$SRC_PKG/BrowserProfileFingerprintConfig.java" "$PKG_DIR/"
 cp "$REPO_ROOT/tests/proxy/BrowserProfileUiFormatTest.java" "$PKG_DIR/"
 cp "$SRC_PKG/BrowserProfileFingerprintStore.java" "$REPO_ROOT/tests/device/DeviceSettingsTest.java" "$PKG_DIR/"
+cp "$SRC_PKG"/BrowserProfile{DeviceCatalog,LocaleCatalog,FingerprintRules}.java "$REPO_ROOT/tests/device/ProfileUniquenessTest.java" "$PKG_DIR/"
 # Android's platform JSON implementation, without SDK stub methods. Allow an offline mirror.
 ANDROID_JAR="${DEVICE_TEST_ANDROID_JAR:-$TMP_DIR/android-all.jar}"
 if [[ -z "${DEVICE_TEST_ANDROID_JAR:-}" ]]; then
@@ -273,6 +276,33 @@ JAVA
 "$JAVAC" -Xlint:all -Werror -cp "$ANDROID_JAR" -d "$TMP_DIR/classes" "$ANN_DIR"/*.java "$PKG_DIR"/*.java
 "$JAVA" -cp "$TMP_DIR/classes:$ANDROID_JAR" org.chromium.chrome.browser.profiles.BrowserProfileUiFormatTest
 "$JAVA" -ea -cp "$TMP_DIR/classes:$ANDROID_JAR" org.chromium.chrome.browser.profiles.DeviceSettingsTest
+"$JAVA" -cp "$TMP_DIR/classes:$ANDROID_JAR" org.chromium.chrome.browser.profiles.ProfileUniquenessTest
+# Negative controls. The same test must fail once a check is taken out of the store or generator.
+python3 - "$PKG_DIR" "$TMP_DIR" <<'PY'
+from pathlib import Path
+import sys
+source, out = map(Path, sys.argv[1:])
+store = (source / "BrowserProfileFingerprintStore.java").read_text(encoding="utf-8")
+rules = (source / "BrowserProfileFingerprintRules.java").read_text(encoding="utf-8")
+for name, text, old in (
+        ("store", store, "if (conflict != null) return conflict.reason;"),
+        ("generator", rules, "if (used.sameKey(p) != null) continue;")):
+    assert text.count(old) == 1, name
+    target = out / ("mutant-" + name)
+    target.mkdir()
+    kind = "Store" if name == "store" else "Rules"
+    (target / f"BrowserProfileFingerprint{kind}.java").write_text(text.replace(old, ""), encoding="utf-8")
+PY
+for mutant in store generator; do
+  mkdir "$TMP_DIR/mutant-$mutant/classes"
+  "$JAVAC" -cp "$TMP_DIR/classes:$ANDROID_JAR" -d "$TMP_DIR/mutant-$mutant/classes" "$TMP_DIR/mutant-$mutant"/*.java
+  if "$JAVA" -cp "$TMP_DIR/mutant-$mutant/classes:$TMP_DIR/classes:$ANDROID_JAR" \
+      org.chromium.chrome.browser.profiles.ProfileUniquenessTest >"$TMP_DIR/mutant-$mutant.log" 2>&1; then
+    echo "FAIL: the uniqueness test passed without the $mutant check"; exit 1
+  fi
+  grep -qE "duplicate web-visible|same values, new seed|rejected" "$TMP_DIR/mutant-$mutant.log"
+done
+echo "PASS: removing either uniqueness check makes the test fail"
 
 echo "=== UI-3. Exercise profile switch completion with a fake Activity ==="
 python3 - "$REPO_ROOT" "$TMP_DIR/SwitchTest.java" <<'PY'

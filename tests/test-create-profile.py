@@ -25,7 +25,7 @@ def check_flow():
     assert "Java_ProfileManager_prepareNewProfile(" in revised("profile_manager_android.cc")
     sheet = revised("BrowserProfileManagerSheet.java")
     assert "creation.retry.run()" in sheet and "deleteBrowserProfile(" not in sheet
-    # Check the final form, including the shared inline picker introduced in 0055.
+    # Check the final form, including the shared device panel that replaced the picker of 0055.
     with tempfile.TemporaryDirectory() as work:
         subprocess.run(["git", "init", "-q"], cwd=work, check=True)
         name = "chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileEditorDialog.java"
@@ -36,14 +36,12 @@ def check_flow():
                                cwd=work, input=text.encode(), check=True)
         editor = (Path(work) / name).read_text(encoding="utf8")
     assert "profile_create_custom" not in editor and "profile_create_apply" not in editor
-    assert "picker.select(draft.enabled ? draft.presetId" in editor
-    assert "BrowserProfileFingerprintDialog.setExpanded" in editor
-    assert editor.index("if (creation.busy ||") < editor.index("creation.busy = !isEdit")
-    assert editor.index("creation.busy = !isEdit") < editor.index("listener.onConfirmed(")
-    assert "page.dirty && !creation.busy" in editor
-    assert "if (busy) return;" in editor and "busy = false;" in editor
+    assert "new BrowserProfileDevicePanel(" in editor and "draft = panel.config;" in editor
+    assert editor.index("if (creation.busy ||") < editor.index("creation.start()")
+    assert editor.index("creation.start()") < editor.index("listener.onConfirmed(")
+    assert "page.dirty && !creation.busy && creation.isReady()" in editor
+    assert "if (busy || panel == null) return;" in editor and "busy = false;" in editor
     assert "draft = BrowserProfileFingerprintConfig.disabled()" in editor
-    assert "new BrowserProfilePresetPicker(choices, this::pick, true)" in editor
     messages = re.findall(r'<message name="IDS_PROFILE_CREATE_\w+"[^>]*>\s*(.*?)\s*</message>',
                           revised("android_chrome_strings.grd"))
     vi = dict(re.findall(r'<translation id="(\d+)">([^<]+)</translation>',

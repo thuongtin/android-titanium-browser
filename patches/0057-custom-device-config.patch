@@ -1,0 +1,628 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Thu, 31 Dec 2026 12:00:00 -0800
+Subject: [PATCH] Store customized phones and generate consistent setups that no profile uses
+
+---
+diff --git a/chrome/browser/profiles/android/BUILD.gn b/chrome/browser/profiles/android/BUILD.gn
+index 59691f2..0f238eb 100644
+--- a/chrome/browser/profiles/android/BUILD.gn
++++ b/chrome/browser/profiles/android/BUILD.gn
+@@ -25,8 +25,11 @@ android_library("java") {
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileInfo.java",
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyConfig.java",
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyStore.java",
++    "java/src/org/chromium/chrome/browser/profiles/BrowserProfileDeviceCatalog.java",
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java",
++    "java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintRules.java",
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java",
++    "java/src/org/chromium/chrome/browser/profiles/BrowserProfileLocaleCatalog.java",
+     "java/src/org/chromium/chrome/browser/profiles/BrowserProfileUiFormat.java",
+     "java/src/org/chromium/chrome/browser/profiles/LocalSocks5AuthBridge.java",
+     "java/src/org/chromium/chrome/browser/profiles/OtrProfileId.java",
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java
+index e0ff78d..375a580 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintConfig.java
+@@ -17,8 +17,10 @@ import java.nio.charset.StandardCharsets;
+ import java.security.SecureRandom;
+ import java.util.Arrays;
+ import java.util.Collections;
++import java.util.HashMap;
+ import java.util.List;
+ import java.util.Locale;
++import java.util.Map;
+ 
+ /**
+  * Deterministic per-profile fingerprint configuration and preset catalog.
+@@ -31,6 +33,11 @@ public final class BrowserProfileFingerprintConfig {
+     public static final String PRESET_DE_ONEPLUS12 = "de_oneplus12";
+     public static final String PRESET_SG_PIXEL7A = "sg_pixel7a";
+ 
++    /** Marks a config that stores its own values instead of one of the first six presets. */
++    public static final String CUSTOM = "custom";
++
++    private static final int CUSTOM_VERSION = 2;
++
+     private static final String CHROME_VERSION = "159.0.8154.112";
+     private static final char[] HEX = "0123456789abcdef".toCharArray();
+     private static final SecureRandom RNG = new SecureRandom();
+@@ -52,6 +59,14 @@ public final class BrowserProfileFingerprintConfig {
+         public final String webglVendor;
+         public final String webglRenderer;
+ 
++        /** Catalog device, or empty for the hardware of one of the first six presets. */
++        public final String deviceId;
++
++        public final int androidMajor;
++
++        /** Android density, or 0 to report the real pixel ratio like the first six presets. */
++        public final int density;
++
+         public Preset(
+                 String id,
+                 String label,
+@@ -67,6 +82,45 @@ public final class BrowserProfileFingerprintConfig {
+                 int screenHeight,
+                 String webglVendor,
+                 String webglRenderer) {
++            this(
++                    id,
++                    label,
++                    shortTag,
++                    acceptLanguages,
++                    timezone,
++                    androidMajor,
++                    platformVersion,
++                    model,
++                    hardwareConcurrency,
++                    deviceMemory,
++                    screenWidth,
++                    screenHeight,
++                    webglVendor,
++                    webglRenderer,
++                    "",
++                    0);
++        }
++
++        private Preset(
++                String id,
++                String label,
++                String shortTag,
++                String acceptLanguages,
++                String timezone,
++                String androidMajor,
++                String platformVersion,
++                String model,
++                int hardwareConcurrency,
++                float deviceMemory,
++                int screenWidth,
++                int screenHeight,
++                String webglVendor,
++                String webglRenderer,
++                String deviceId,
++                int density) {
++            this.deviceId = deviceId;
++            this.androidMajor = Integer.parseInt(androidMajor);
++            this.density = density;
+             this.id = id;
+             this.label = label;
+             this.shortTag = shortTag;
+@@ -90,10 +144,81 @@ public final class BrowserProfileFingerprintConfig {
+             this.webglRenderer = webglRenderer;
+         }
+ 
++        /** Builds the user agent, Client Hints and WebGL strings from the individual fields. */
++        static Preset custom(
++                String deviceId,
++                String name,
++                String model,
++                int android,
++                int width,
++                int height,
++                int density,
++                int cores,
++                float memory,
++                String gpu,
++                String acceptLanguages,
++                String timezone) {
++            String tag = BrowserProfileLocaleCatalog.primary(acceptLanguages);
++            String vendor = gpu.startsWith("Mali") ? "ARM" : "Qualcomm";
++            return new Preset(
++                    CUSTOM,
++                    tag + " · " + timezone + " (" + name + " · Android " + android + ")",
++                    tag,
++                    acceptLanguages,
++                    timezone,
++                    String.valueOf(android),
++                    android + ".0.0",
++                    model,
++                    cores,
++                    memory,
++                    width,
++                    height,
++                    vendor,
++                    "ANGLE (" + vendor + ", " + gpu + ", OpenGL ES 3.2)",
++                    deviceId,
++                    density);
++        }
++
++        Preset withLocale(String languages, String zone) {
++            return custom(
++                    deviceId,
++                    name(),
++                    model,
++                    androidMajor,
++                    screenWidth,
++                    screenHeight,
++                    density,
++                    hardwareConcurrency,
++                    deviceMemory,
++                    gpu(),
++                    languages,
++                    zone);
++        }
++
++        /** Marketing name, for example "Pixel 9". */
++        public String name() {
++            return label.substring(label.indexOf('(') + 1, label.lastIndexOf(" · Android "));
++        }
++
++        /** GPU name without the ANGLE wrapper. */
++        public String gpu() {
++            String prefix = "ANGLE (" + webglVendor + ", ";
++            return webglRenderer.substring(
++                    prefix.length(), webglRenderer.length() - ", OpenGL ES 3.2)".length());
++        }
++
++        /** The value for window.devicePixelRatio, or 0 to leave it alone. */
++        public float deviceScaleFactor() {
++            return density / 160f;
++        }
++
+         public String summaryText() {
+             return String.format(
+                     Locale.US,
+-                    "TZ: %s | Lang: %s\nModel: %s (Android %s)\nHW: %d cores, %.0f GB, %dx%d\nGPU: %s",
++                    "TZ: %s | Lang: %s\n"
++                        + "Model: %s (Android %s)\n"
++                        + "HW: %d cores, %.0f GB, %dx%d\n"
++                        + "GPU: %s",
+                     timezone,
+                     acceptLanguages,
+                     model,
+@@ -203,11 +328,35 @@ public final class BrowserProfileFingerprintConfig {
+     public final boolean enabled;
+     public final String presetId;
+     public final String seedHex;
++    private final @Nullable Preset mCustom;
+ 
+     public BrowserProfileFingerprintConfig(boolean enabled, String presetId, String seedHex) {
++        this(enabled, findPreset(presetId).id, seedHex, null);
++    }
++
++    private BrowserProfileFingerprintConfig(
++            boolean enabled, String presetId, String seedHex, @Nullable Preset custom) {
+         this.enabled = enabled;
+-        this.presetId = findPreset(presetId).id;
++        this.presetId = presetId;
+         this.seedHex = isValidSeedHex(seedHex) ? seedHex.toLowerCase(Locale.US) : "";
++        mCustom = custom;
++    }
++
++    static BrowserProfileFingerprintConfig custom(boolean enabled, Preset values, String seedHex) {
++        return new BrowserProfileFingerprintConfig(enabled, CUSTOM, seedHex, values);
++    }
++
++    BrowserProfileFingerprintConfig withEnabled(boolean on) {
++        return new BrowserProfileFingerprintConfig(on, presetId, seedHex, mCustom);
++    }
++
++    BrowserProfileFingerprintConfig withSeed(String seed) {
++        return new BrowserProfileFingerprintConfig(enabled, presetId, seed, mCustom);
++    }
++
++    /** True when both would be stored identically. */
++    boolean sameAs(BrowserProfileFingerprintConfig other) {
++        return toJson().equals(other.toJson());
+     }
+ 
+     public static BrowserProfileFingerprintConfig disabled() {
+@@ -234,7 +383,7 @@ public final class BrowserProfileFingerprintConfig {
+     }
+ 
+     public Preset getPreset() {
+-        return findPreset(presetId);
++        return mCustom != null ? mCustom : findPreset(presetId);
+     }
+ 
+     /** Generates a cryptographically random 256-bit (64 lowercase hex chars) profile seed. */
+@@ -265,14 +414,14 @@ public final class BrowserProfileFingerprintConfig {
+     }
+ 
+     public BrowserProfileFingerprintConfig withRegeneratedSeed() {
+-        return new BrowserProfileFingerprintConfig(enabled, presetId, generateSeedHex());
++        return withSeed(generateSeedHex());
+     }
+ 
+     public BrowserProfileFingerprintConfig ensureSeed() {
+         if (isValidSeedHex(seedHex)) {
+             return this;
+         }
+-        return new BrowserProfileFingerprintConfig(enabled, presetId, generateSeedHex());
++        return withSeed(generateSeedHex());
+     }
+ 
+     public String shortSeed() {
+@@ -321,8 +470,22 @@ public final class BrowserProfileFingerprintConfig {
+         StringWriter out = new StringWriter();
+         try (JsonWriter writer = new JsonWriter(out)) {
+             writer.beginObject();
++            if (mCustom != null) {
++                writer.name("version").value(CUSTOM_VERSION);
++                writer.name("deviceId").value(mCustom.deviceId);
++                writer.name("model").value(mCustom.model);
++                writer.name("android").value(mCustom.androidMajor);
++                writer.name("width").value(mCustom.screenWidth);
++                writer.name("height").value(mCustom.screenHeight);
++                writer.name("density").value(mCustom.density);
++                writer.name("cores").value(mCustom.hardwareConcurrency);
++                writer.name("memory").value((int) mCustom.deviceMemory);
++                writer.name("gpu").value(mCustom.gpu());
++                writer.name("languages").value(mCustom.acceptLanguages);
++                writer.name("timezone").value(mCustom.timezone);
++            }
+             writer.name("enabled").value(enabled);
+-            writer.name("presetId").value(presetId);
++            if (mCustom == null) writer.name("presetId").value(presetId);
+             writer.name("seedHex").value(seedHex);
+             writer.endObject();
+         } catch (IOException impossible) {
+@@ -339,39 +502,133 @@ public final class BrowserProfileFingerprintConfig {
+     // Missing preferences are editable. Unknown schemas and damaged records are read-only.
+     static @Nullable BrowserProfileFingerprintConfig parseStored(@Nullable String raw) {
+         if (raw == null) return disabled();
+-        Boolean enabled = null;
+-        String preset = null;
+-        String seed = null;
++        Map<String, Object> values = new HashMap<>();
+         try (JsonReader reader = new JsonReader(new StringReader(raw))) {
+             reader.beginObject();
+             while (reader.hasNext()) {
+-                switch (reader.nextName()) {
+-                    case "enabled":
+-                        if (enabled != null || reader.peek() != JsonToken.BOOLEAN) return null;
+-                        enabled = reader.nextBoolean();
+-                        break;
+-                    case "presetId":
+-                        if (preset != null || reader.peek() != JsonToken.STRING) return null;
+-                        preset = reader.nextString();
+-                        break;
+-                    case "seedHex":
+-                        if (seed != null || reader.peek() != JsonToken.STRING) return null;
+-                        seed = reader.nextString();
+-                        break;
+-                    default:
+-                        return null;
++                String name = reader.nextName();
++                JsonToken type = reader.peek();
++                Object value;
++                if (type == JsonToken.BOOLEAN) {
++                    value = reader.nextBoolean();
++                } else if (type == JsonToken.STRING) {
++                    value = reader.nextString();
++                } else if (type == JsonToken.NUMBER) {
++                    value = reader.nextInt();
++                } else {
++                    return null;
+                 }
++                if (values.put(name, value) != null) return null;
+             }
+             reader.endObject();
+             if (reader.peek() != JsonToken.END_DOCUMENT) return null;
+-        } catch (IOException | IllegalStateException | NumberFormatException malformed) {
++            return values.containsKey("version") ? parseCustom(values) : parsePreset(values);
++        } catch (IOException
++                | IllegalStateException
++                | NumberFormatException
++                | ClassCastException malformed) {
+             return null;
+         }
+-        if (enabled == null || preset == null || !preset.equals(findPreset(preset).id)
+-                || seed == null || ((enabled || !seed.isEmpty()) && !isValidSeedHex(seed))) {
++    }
++
++    /** Null when the enabled flag or seed is missing or unusable. */
++    private static @Nullable String storedSeed(Map<String, Object> values) {
++        Boolean enabled = (Boolean) values.get("enabled");
++        String seed = (String) values.get("seedHex");
++        if (enabled == null || seed == null) return null;
++        return (enabled || !seed.isEmpty()) && !isValidSeedHex(seed) ? null : seed;
++    }
++
++    // The only format before profiles could store their own values.
++    private static @Nullable BrowserProfileFingerprintConfig parsePreset(
++            Map<String, Object> values) {
++        String seed = storedSeed(values);
++        String preset = (String) values.get("presetId");
++        if (values.size() != 3
++                || seed == null
++                || preset == null
++                || !preset.equals(findPreset(preset).id)) {
+             return null;
+         }
+-        return new BrowserProfileFingerprintConfig(enabled, preset, seed);
++        return new BrowserProfileFingerprintConfig((Boolean) values.get("enabled"), preset, seed);
++    }
++
++    // Values are used as stored. The catalog is not consulted, so later corrections to it neither
++    // change what a site sees nor make a saved profile unreadable.
++    private static @Nullable BrowserProfileFingerprintConfig parseCustom(
++            Map<String, Object> values) {
++        String seed = storedSeed(values);
++        for (String key :
++                new String[] {
++                    "deviceId",
++                    "model",
++                    "android",
++                    "width",
++                    "height",
++                    "density",
++                    "cores",
++                    "memory",
++                    "gpu",
++                    "languages",
++                    "timezone"
++                }) {
++            if (!values.containsKey(key)) return null;
++        }
++        String id = (String) values.get("deviceId");
++        String model = (String) values.get("model");
++        String gpu = (String) values.get("gpu");
++        String languages = (String) values.get("languages");
++        String timezone = (String) values.get("timezone");
++        int android = (Integer) values.get("android");
++        int width = (Integer) values.get("width");
++        int height = (Integer) values.get("height");
++        int density = (Integer) values.get("density");
++        int cores = (Integer) values.get("cores");
++        int memory = (Integer) values.get("memory");
++        if (seed == null
++                || values.size() != 14
++                || (Integer) values.get("version") != CUSTOM_VERSION
++                || !id.matches("[A-Za-z0-9_]{0,32}")
++                || !model.matches("[A-Za-z0-9][A-Za-z0-9 ()+._-]{0,39}")
++                || !gpu.matches("Adreno \\(TM\\) [0-9]{3}L?|Mali-G[0-9]{2,3}")
++                || !BrowserProfileLocaleCatalog.isKnown(languages, timezone)
++                || android < 10
++                || android > 99
++                || width < 200
++                || width > 2000
++                || height < width
++                || height > 4000
++                || (id.isEmpty() ? density != 0 : density < 100 || density > 1000)
++                || cores < 1
++                || cores > 64
++                || (memory != 1 && memory != 2 && memory != 4 && memory != 8)) {
++            return null;
++        }
++        return custom(
++                (Boolean) values.get("enabled"),
++                Preset.custom(
++                        id,
++                        storedName(id, model),
++                        model,
++                        android,
++                        width,
++                        height,
++                        density,
++                        cores,
++                        memory,
++                        gpu,
++                        languages,
++                        timezone),
++                seed);
++    }
++
++    private static String storedName(String deviceId, String model) {
++        BrowserProfileDeviceCatalog.Device device = BrowserProfileDeviceCatalog.find(deviceId);
++        if (device != null) return device.name;
++        for (Preset preset : PRESETS) {
++            if (deviceId.isEmpty() && preset.model.equals(model)) return preset.name();
++        }
++        return model;
+     }
+ 
+     @Override
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintRules.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintRules.java
+new file mode 100755
+index 0000000..715b8bd
+--- /dev/null
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintRules.java
+@@ -0,0 +1,186 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.browser.profiles.BrowserProfileDeviceCatalog.Device;
++import org.chromium.chrome.browser.profiles.BrowserProfileDeviceCatalog.Display;
++import org.chromium.chrome.browser.profiles.BrowserProfileFingerprintConfig.Preset;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.EnumSet;
++import java.util.HashMap;
++import java.util.List;
++import java.util.Map;
++import java.util.Random;
++
++/** Consistency and uniqueness rules for device emulation. No Android dependencies. */
++@NullMarked
++public final class BrowserProfileFingerprintRules {
++    /** Fields that can disagree with the selected device. */
++    public enum Field {
++        DEVICE,
++        ANDROID,
++        DISPLAY,
++        CORES,
++        MEMORY,
++        GPU,
++        LOCALE
++    }
++
++    private BrowserProfileFingerprintRules() {}
++
++    /** Returns every field that does not fit the rest. An empty set is a consistent setup. */
++    public static EnumSet<Field> problems(Preset p) {
++        EnumSet<Field> problems = EnumSet.noneOf(Field.class);
++        if (!BrowserProfileLocaleCatalog.isKnown(p.acceptLanguages, p.timezone)) {
++            problems.add(Field.LOCALE);
++        }
++        if (p.deviceId.isEmpty()) {
++            // One of the first six presets, whose hardware is fixed.
++            for (Preset legacy : BrowserProfileFingerprintConfig.getPresets()) {
++                if (hardwareKey(legacy).equals(hardwareKey(p)) && p.density == 0) return problems;
++            }
++            problems.add(Field.DEVICE);
++            return problems;
++        }
++        Device device = BrowserProfileDeviceCatalog.find(p.deviceId);
++        if (device == null || !device.models.contains(p.model)) {
++            problems.add(Field.DEVICE);
++            return problems;
++        }
++        int android = p.androidMajor;
++        if (android < device.minAndroid || android > device.maxAndroid) {
++            problems.add(Field.ANDROID);
++        }
++        Display display = device.display(p.density);
++        if (display == null || display.width != p.screenWidth || display.height != p.screenHeight) {
++            problems.add(Field.DISPLAY);
++        }
++        if (p.hardwareConcurrency != device.cores) problems.add(Field.CORES);
++        if (!device.memory.contains((int) p.deviceMemory)) problems.add(Field.MEMORY);
++        if (!p.gpu().equals(device.gpu)) problems.add(Field.GPU);
++        return problems;
++    }
++
++    private static String hardwareKey(Preset p) {
++        // The separator cannot occur in any of these values.
++        return String.join(
++                "\n",
++                p.userAgent,
++                p.platformVersion,
++                p.model,
++                String.valueOf(p.hardwareConcurrency),
++                String.valueOf(p.deviceMemory),
++                String.valueOf(p.screenWidth),
++                String.valueOf(p.screenHeight),
++                p.webglVendor,
++                p.webglRenderer);
++    }
++
++    /**
++     * Identifies what a page can read directly, except the pixel ratio. Names, colors and seeds are
++     * excluded on purpose: a different seed does not make two profiles different here.
++     */
++    static String webKey(Preset p) {
++        return hardwareKey(p) + "\n" + p.acceptLanguages + "\n" + p.timezone;
++    }
++
++    /** Settings already used by other profiles that have emulation turned on. */
++    public static final class Usage {
++        // webKey to density to profile directory. Density 0 is the real, unknown pixel ratio.
++        private final Map<String, Map<Integer, String>> mKeys = new HashMap<>();
++        private final Map<String, String> mSeeds = new HashMap<>();
++
++        /** A directory whose settings could not be read, so nothing can be called unique. */
++        public @Nullable String unreadable;
++
++        void add(String directory, BrowserProfileFingerprintConfig config) {
++            if (!config.enabled) return;
++            Preset p = config.getPreset();
++            mKeys.computeIfAbsent(webKey(p), k -> new HashMap<>()).put(p.density, directory);
++            mSeeds.put(config.seedHex, directory);
++        }
++
++        /** The profile that already looks the same to a page, or null. */
++        public @Nullable String sameKey(Preset p) {
++            Map<Integer, String> users = mKeys.get(webKey(p));
++            if (users == null) return null;
++            // The first presets report the real pixel ratio, which may equal any configured one.
++            if (p.density == 0) return users.values().iterator().next();
++            String legacy = users.get(0);
++            return legacy != null ? legacy : users.get(p.density);
++        }
++
++        public @Nullable String sameSeed(String seedHex) {
++            return mSeeds.get(seedHex);
++        }
++    }
++
++    /**
++     * Picks an unused, consistent setup and keeps the given language and time zone. The search
++     * visits each remaining combination at most once and returns null when none is left.
++     */
++    public static @Nullable BrowserProfileFingerprintConfig generate(
++            Usage used,
++            String acceptLanguages,
++            String timezone,
++            @Nullable Device only,
++            Random random) {
++        if (used.unreadable != null) return null;
++        List<Device> devices = new ArrayList<>();
++        if (only != null) {
++            devices.add(only);
++        } else {
++            devices.addAll(BrowserProfileDeviceCatalog.all());
++            Collections.shuffle(devices, random);
++        }
++        for (Device device : devices) {
++            List<Preset> usual = new ArrayList<>();
++            List<Preset> other = new ArrayList<>();
++            for (Display display : device.displays) {
++                for (int android = device.maxAndroid; android >= device.minAndroid; android--) {
++                    for (int memory : device.memory) {
++                        for (String model : device.models) {
++                            Preset p =
++                                    Preset.custom(
++                                            device.id,
++                                            device.name,
++                                            model,
++                                            android,
++                                            display.width,
++                                            display.height,
++                                            display.density,
++                                            device.cores,
++                                            memory,
++                                            device.gpu,
++                                            acceptLanguages,
++                                            timezone);
++                            if (used.sameKey(p) != null) continue;
++                            (display == device.displays.get(0) ? usual : other).add(p);
++                        }
++                    }
++                }
++            }
++            List<Preset> pool = usual.isEmpty() ? other : usual;
++            if (pool.isEmpty()) continue;
++            // A chosen device starts with its usual values. A random one varies them.
++            Preset picked = pool.get(only == null ? random.nextInt(pool.size()) : 0);
++            return BrowserProfileFingerprintConfig.custom(true, picked, freshSeed(used));
++        }
++        return null;
++    }
++
++    /** A new seed that no enabled profile uses. The random space is 256 bits. */
++    static String freshSeed(Usage used) {
++        String seed = BrowserProfileFingerprintConfig.generateSeedHex();
++        for (int i = 0; i < 8 && used.sameSeed(seed) != null; i++) {
++            seed = BrowserProfileFingerprintConfig.generateSeedHex();
++        }
++        return seed;
++    }
++}

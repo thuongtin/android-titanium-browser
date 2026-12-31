@@ -1,0 +1,642 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Thu, 31 Dec 2026 12:00:00 -0800
+Subject: [PATCH] Add device search and editable device fields with errors next to them
+
+---
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDeviceFields.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDeviceFields.java
+new file mode 100755
+index 0000000..9b1cf3c
+--- /dev/null
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDeviceFields.java
+@@ -0,0 +1,469 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import android.content.Context;
++import android.text.SpannableStringBuilder;
++import android.text.style.ForegroundColorSpan;
++import android.text.style.RelativeSizeSpan;
++import android.view.Gravity;
++import android.view.View;
++import android.widget.Button;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++import androidx.appcompat.app.AlertDialog;
++import androidx.core.view.ViewCompat;
++
++import com.google.android.material.color.MaterialColors;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.R;
++import org.chromium.chrome.browser.profiles.BrowserProfileDeviceCatalog.Device;
++import org.chromium.chrome.browser.profiles.BrowserProfileDeviceCatalog.Display;
++import org.chromium.chrome.browser.profiles.BrowserProfileFingerprintConfig.Preset;
++import org.chromium.chrome.browser.profiles.BrowserProfileFingerprintRules.Field;
++
++import java.util.ArrayList;
++import java.util.EnumSet;
++import java.util.List;
++import java.util.Locale;
++import java.util.function.Consumer;
++import java.util.function.Function;
++import java.util.function.IntConsumer;
++import java.util.function.Predicate;
++
++/**
++ * Language, time zone and hardware fields. Each opens a list of values. The user agent and Client
++ * Hints are not editable because they are derived from these fields.
++ */
++@NullMarked
++final class BrowserProfileDeviceFields {
++    /** A labelled value with room for an error directly below it. */
++    private static final class Row {
++        final Button button;
++        final TextView error;
++        private final int mLabel;
++
++        Row(LinearLayout parent, int label) {
++            Context context = parent.getContext();
++            mLabel = label;
++            int unit = BrowserProfileUi.dp(context, 8);
++            button = BrowserProfileFingerprintDialog.section(context, label);
++            button.setCompoundDrawablesRelativeWithIntrinsicBounds(
++                    0, 0, R.drawable.ic_expand_more_black_24dp, 0);
++            button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
++            button.setBackgroundResource(R.drawable.browser_profile_option_background);
++            button.setPaddingRelative(2 * unit, unit, 2 * unit, unit);
++            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
++            params.bottomMargin = unit;
++            parent.addView(button, params);
++            error = new TextView(context);
++            error.setTextSize(14);
++            error.setTextColor(MaterialColors.getColor(error, R.attr.colorError));
++            error.setPadding(2 * unit, 0, 2 * unit, unit);
++            error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
++            error.setVisibility(View.GONE);
++            parent.addView(error, -1, -2);
++        }
++
++        void show(String value, @Nullable String problem) {
++            String label = button.getContext().getString(mLabel);
++            SpannableStringBuilder text = new SpannableStringBuilder(label);
++            text.setSpan(new RelativeSizeSpan(0.8f), 0, text.length(), 0);
++            text.setSpan(
++                    new ForegroundColorSpan(
++                            MaterialColors.getColor(button, R.attr.colorOnSurfaceVariant)),
++                    0,
++                    text.length(),
++                    0);
++            text.append("\n").append(value);
++            button.setText(text);
++            // The expanded state set by section() belongs to disclosure rows, not to a picker.
++            ViewCompat.setStateDescription(button, problem);
++            button.setContentDescription(label + ", " + value);
++            error.setText(problem);
++            error.setVisibility(problem == null ? View.GONE : View.VISIBLE);
++        }
++    }
++
++    final LinearLayout locale;
++    final LinearLayout hardware;
++
++    private final Context mContext;
++    private final Consumer<Preset> mOnChange;
++    private final Row mLanguage;
++    private final Row mZone;
++    private final Button mUseZone;
++    private final TextView mFixed;
++    private final LinearLayout mEditable;
++    private final Row mModel;
++    private final Row mAndroid;
++    private final Row mScreen;
++    private final Row mRatio;
++    private final Row mCores;
++    private final Row mMemory;
++    private final Row mGpu;
++    private Preset mValues = BrowserProfileFingerprintConfig.defaultPreset();
++
++    BrowserProfileDeviceFields(Context context, Consumer<Preset> onChange) {
++        mContext = context;
++        mOnChange = onChange;
++        locale = column();
++        TextView heading = new TextView(context);
++        heading.setText(R.string.emulation_locale);
++        heading.setTextSize(16);
++        heading.setTextColor(MaterialColors.getColor(heading, R.attr.colorOnSurface));
++        heading.setAccessibilityHeading(true);
++        int unit = BrowserProfileUi.dp(context, 8);
++        heading.setPadding(0, 2 * unit, 0, unit);
++        locale.addView(heading, -1, -2);
++        mLanguage = new Row(locale, R.string.browser_profile_fp_row_language);
++        mZone = new Row(locale, R.string.browser_profile_fp_row_timezone);
++        mUseZone = BrowserProfileUi.button(context, R.string.emulation_locale);
++        locale.addView(mUseZone, -1, -2);
++
++        hardware = column();
++        mFixed = BrowserProfileUi.note(context, context.getString(R.string.emulation_fixed));
++        hardware.addView(mFixed, -1, -2);
++        mEditable = column();
++        hardware.addView(mEditable, -1, -2);
++        mModel = new Row(mEditable, R.string.emulation_model);
++        mAndroid = new Row(mEditable, R.string.emulation_android);
++        mScreen = new Row(mEditable, R.string.emulation_screen);
++        mRatio = new Row(mEditable, R.string.emulation_ratio);
++        mCores = new Row(mEditable, R.string.emulation_cores);
++        mMemory = new Row(mEditable, R.string.emulation_memory);
++        mGpu = new Row(mEditable, R.string.emulation_gpu);
++        bind();
++    }
++
++    private LinearLayout column() {
++        LinearLayout column = new LinearLayout(mContext);
++        column.setOrientation(LinearLayout.VERTICAL);
++        return column;
++    }
++
++    static String languageName(Context context, String tag) {
++        Locale ui = context.getResources().getConfiguration().getLocales().get(0);
++        String name = Locale.forLanguageTag(tag).getDisplayName(ui);
++        return name.isEmpty() ? tag : name.substring(0, 1).toUpperCase(ui) + name.substring(1);
++    }
++
++    static String ratio(int density) {
++        return String.format(Locale.ROOT, "%.4f", density / 160f).replaceAll("\\.?0+$", "");
++    }
++
++    private <T> void choose(
++            Row row,
++            int title,
++            List<T> values,
++            Function<T, String> label,
++            T current,
++            IntConsumer use) {
++        row.button.setTag(values);
++        String[] labels = new String[values.size()];
++        for (int i = 0; i < labels.length; i++) labels[i] = label.apply(values.get(i));
++        new AlertDialog.Builder(mContext, R.style.ThemeOverlay_BrowserUI_AlertDialog)
++                .setTitle(title)
++                .setSingleChoiceItems(
++                        labels,
++                        values.indexOf(current),
++                        (dialog, which) -> {
++                            dialog.dismiss();
++                            use.accept(which);
++                        })
++                .setNegativeButton(R.string.cancel, null)
++                .show();
++    }
++
++    /** Lists every value, but says which ones this phone does not have. */
++    private <T> Function<T, String> marked(Function<T, String> label, Predicate<T> fits) {
++        return value ->
++                fits.test(value)
++                        ? label.apply(value)
++                        : mContext.getString(R.string.emulation_unfit, label.apply(value));
++    }
++
++    private static <T> List<T> fittingFirst(List<T> values, Predicate<T> fits) {
++        List<T> sorted = new ArrayList<>();
++        for (T value : values) if (fits.test(value)) sorted.add(value);
++        for (T value : values) if (!fits.test(value)) sorted.add(value);
++        return sorted;
++    }
++
++    private void bind() {
++        mLanguage.button.setOnClickListener(
++                v -> {
++                    List<String> tags = BrowserProfileLocaleCatalog.languages();
++                    choose(
++                            mLanguage,
++                            R.string.browser_profile_fp_row_language,
++                            tags,
++                            tag -> languageName(mContext, tag),
++                            BrowserProfileLocaleCatalog.primary(mValues.acceptLanguages),
++                            i ->
++                                    mOnChange.accept(
++                                            mValues.withLocale(
++                                                    BrowserProfileLocaleCatalog.acceptLanguages(
++                                                            tags.get(i)),
++                                                    mValues.timezone)));
++                });
++        mZone.button.setOnClickListener(
++                v -> {
++                    String tag = BrowserProfileLocaleCatalog.primary(mValues.acceptLanguages);
++                    List<String> zones = BrowserProfileLocaleCatalog.zones(tag);
++                    List<String> suggested = BrowserProfileLocaleCatalog.suggestedZones(tag);
++                    choose(
++                            mZone,
++                            R.string.browser_profile_fp_row_timezone,
++                            zones,
++                            zone ->
++                                    suggested.contains(zone)
++                                            ? mContext.getString(
++                                                    R.string.emulation_suggested, zoneName(zone))
++                                            : zoneName(zone),
++                            mValues.timezone,
++                            i -> useZone(zones.get(i)));
++                });
++        mModel.button.setOnClickListener(
++                v -> {
++                    Device d = device();
++                    if (d == null) return;
++                    choose(
++                            mModel,
++                            R.string.emulation_model,
++                            d.models,
++                            m -> m,
++                            mValues.model,
++                            i ->
++                                    edit(
++                                            d.models.get(i),
++                                            mValues.androidMajor,
++                                            null,
++                                            mValues.hardwareConcurrency,
++                                            mValues.deviceMemory,
++                                            mValues.gpu()));
++                });
++        mAndroid.button.setOnClickListener(
++                v -> {
++                    Device d = device();
++                    if (d == null) return;
++                    Predicate<Integer> fits = a -> a >= d.minAndroid && a <= d.maxAndroid;
++                    List<Integer> all =
++                            fittingFirst(BrowserProfileDeviceCatalog.androidVersions(), fits);
++                    choose(
++                            mAndroid,
++                            R.string.emulation_android,
++                            all,
++                            marked(a -> "Android " + a, fits),
++                            mValues.androidMajor,
++                            i ->
++                                    edit(
++                                            mValues.model,
++                                            all.get(i),
++                                            null,
++                                            mValues.hardwareConcurrency,
++                                            mValues.deviceMemory,
++                                            mValues.gpu()));
++                });
++        // Android ties the two together, so changing either one updates the other.
++        mScreen.button.setOnClickListener(
++                v ->
++                        chooseDisplay(
++                                mScreen, R.string.emulation_screen, d -> d.width + "×" + d.height));
++        mRatio.button.setOnClickListener(
++                v -> chooseDisplay(mRatio, R.string.emulation_ratio, d -> ratio(d.density)));
++        mCores.button.setOnClickListener(
++                v -> {
++                    Device d = device();
++                    if (d == null) return;
++                    Predicate<Integer> fits = c -> c == d.cores;
++                    List<Integer> all =
++                            fittingFirst(BrowserProfileDeviceCatalog.coreCounts(), fits);
++                    choose(
++                            mCores,
++                            R.string.emulation_cores,
++                            all,
++                            marked(String::valueOf, fits),
++                            mValues.hardwareConcurrency,
++                            i ->
++                                    edit(
++                                            mValues.model,
++                                            mValues.androidMajor,
++                                            null,
++                                            all.get(i),
++                                            mValues.deviceMemory,
++                                            mValues.gpu()));
++                });
++        mMemory.button.setOnClickListener(
++                v -> {
++                    Device d = device();
++                    if (d == null) return;
++                    Predicate<Integer> fits = d.memory::contains;
++                    List<Integer> all =
++                            fittingFirst(BrowserProfileDeviceCatalog.memorySizes(), fits);
++                    choose(
++                            mMemory,
++                            R.string.emulation_memory,
++                            all,
++                            marked(m -> m + " GB", fits),
++                            (int) mValues.deviceMemory,
++                            i ->
++                                    edit(
++                                            mValues.model,
++                                            mValues.androidMajor,
++                                            null,
++                                            mValues.hardwareConcurrency,
++                                            all.get(i),
++                                            mValues.gpu()));
++                });
++        mGpu.button.setOnClickListener(
++                v -> {
++                    Device d = device();
++                    if (d == null) return;
++                    Predicate<String> fits = d.gpu::equals;
++                    List<String> all = fittingFirst(BrowserProfileDeviceCatalog.gpus(), fits);
++                    choose(
++                            mGpu,
++                            R.string.emulation_gpu,
++                            all,
++                            marked(g -> g, fits),
++                            mValues.gpu(),
++                            i ->
++                                    edit(
++                                            mValues.model,
++                                            mValues.androidMajor,
++                                            null,
++                                            mValues.hardwareConcurrency,
++                                            mValues.deviceMemory,
++                                            all.get(i)));
++                });
++    }
++
++    private void chooseDisplay(Row row, int title, Function<Display, String> label) {
++        Device d = device();
++        if (d == null) return;
++        Display current = d.display(mValues.density);
++        choose(
++                row,
++                title,
++                d.displays,
++                label,
++                current == null ? d.displays.get(0) : current,
++                i ->
++                        edit(
++                                mValues.model,
++                                mValues.androidMajor,
++                                d.displays.get(i),
++                                mValues.hardwareConcurrency,
++                                mValues.deviceMemory,
++                                mValues.gpu()));
++    }
++
++    private @Nullable Device device() {
++        return BrowserProfileDeviceCatalog.find(mValues.deviceId);
++    }
++
++    /** A null display keeps the current one. */
++    private void edit(
++            String model,
++            int android,
++            @Nullable Display display,
++            int cores,
++            float memory,
++            String gpu) {
++        mOnChange.accept(
++                Preset.custom(
++                        mValues.deviceId,
++                        mValues.name(),
++                        model,
++                        android,
++                        display == null ? mValues.screenWidth : display.width,
++                        display == null ? mValues.screenHeight : display.height,
++                        display == null ? mValues.density : display.density,
++                        cores,
++                        memory,
++                        gpu,
++                        mValues.acceptLanguages,
++                        mValues.timezone));
++    }
++
++    private void useZone(String zone) {
++        mOnChange.accept(mValues.withLocale(mValues.acceptLanguages, zone));
++    }
++
++    private static String zoneName(String zone) {
++        return BrowserProfileLocaleCatalog.city(zone) + " (" + zone + ")";
++    }
++
++    void show(Preset values) {
++        mValues = values;
++        String tag = BrowserProfileLocaleCatalog.primary(values.acceptLanguages);
++        mLanguage.show(languageName(mContext, tag), null);
++        mZone.show(zoneName(values.timezone), null);
++        // An unusual pair is allowed. Offer the matching zone without changing it silently.
++        List<String> suggested = BrowserProfileLocaleCatalog.suggestedZones(tag);
++        boolean usual = suggested.isEmpty() || suggested.contains(values.timezone);
++        mUseZone.setVisibility(usual ? View.GONE : View.VISIBLE);
++        if (!usual) {
++            mUseZone.setText(
++                    mContext.getString(
++                            R.string.emulation_use_zone,
++                            BrowserProfileLocaleCatalog.city(suggested.get(0))));
++            mUseZone.setOnClickListener(v -> useZone(suggested.get(0)));
++        }
++
++        Device device = device();
++        mFixed.setVisibility(device == null ? View.VISIBLE : View.GONE);
++        mEditable.setVisibility(device == null ? View.GONE : View.VISIBLE);
++        if (device == null) return;
++        EnumSet<Field> problems = BrowserProfileFingerprintRules.problems(values);
++        List<String> sizes = new ArrayList<>();
++        for (int size : device.memory) sizes.add(String.valueOf(size));
++        mModel.show(values.model, null);
++        mAndroid.show(
++                "Android " + values.androidMajor,
++                !problems.contains(Field.ANDROID)
++                        ? null
++                        : mContext.getString(
++                                R.string.emulation_bad_android,
++                                device.name,
++                                device.minAndroid,
++                                device.maxAndroid));
++        mScreen.show(values.screenWidth + "×" + values.screenHeight, null);
++        mRatio.show(ratio(values.density), null);
++        mCores.show(
++                String.valueOf(values.hardwareConcurrency),
++                !problems.contains(Field.CORES)
++                        ? null
++                        : mContext.getString(
++                                R.string.emulation_bad_cores, device.name, device.cores));
++        mMemory.show(
++                (int) values.deviceMemory + " GB",
++                !problems.contains(Field.MEMORY)
++                        ? null
++                        : mContext.getString(
++                                R.string.emulation_bad_memory,
++                                device.name,
++                                String.join(", ", sizes)));
++        mGpu.show(
++                values.gpu(),
++                !problems.contains(Field.GPU)
++                        ? null
++                        : mContext.getString(R.string.emulation_bad_gpu, device.name, device.gpu));
++    }
++
++    void disable() {
++        for (Row row :
++                new Row[] {
++                    mLanguage, mZone, mModel, mAndroid, mScreen, mRatio, mCores, mMemory, mGpu
++                }) {
++            row.button.setEnabled(false);
++        }
++        mUseZone.setEnabled(false);
++    }
++}
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDeviceSearch.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDeviceSearch.java
+new file mode 100755
+index 0000000..ab57a01
+--- /dev/null
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDeviceSearch.java
+@@ -0,0 +1,155 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import android.content.Context;
++import android.text.Editable;
++import android.text.InputType;
++import android.text.TextWatcher;
++import android.view.View;
++import android.view.inputmethod.EditorInfo;
++import android.widget.Button;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++import com.google.android.material.chip.Chip;
++import com.google.android.material.chip.ChipGroup;
++import com.google.android.material.textfield.TextInputEditText;
++import com.google.android.material.textfield.TextInputLayout;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.R;
++import org.chromium.chrome.browser.profiles.BrowserProfileDeviceCatalog.Device;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.function.Consumer;
++
++/** Collapsed list of every phone, filtered by text and manufacturer. Built on first use. */
++@NullMarked
++final class BrowserProfileDeviceSearch {
++    private static final int PAGE_SIZE = 8;
++
++    private final Context mContext;
++    private final Consumer<String> mOnPick;
++    private final Button mHeader;
++    private final LinearLayout mBody;
++    private @Nullable BrowserProfilePresetPicker mResults;
++    private @Nullable TextView mEmpty;
++    private @Nullable Button mMore;
++    private String mBrand = "";
++    private String mQuery = "";
++    private String mSelected = "";
++    private int mLimit = PAGE_SIZE;
++
++    BrowserProfileDeviceSearch(LinearLayout parent, Consumer<String> onPick) {
++        mContext = parent.getContext();
++        mOnPick = onPick;
++        mHeader = BrowserProfileFingerprintDialog.section(mContext, R.string.emulation_advanced);
++        mHeader.setText(
++                mContext.getString(
++                        R.string.emulation_all_phones, BrowserProfileDeviceCatalog.all().size()));
++        parent.addView(mHeader, -1, -2);
++        mBody = new LinearLayout(mContext);
++        mBody.setOrientation(LinearLayout.VERTICAL);
++        mBody.setVisibility(View.GONE);
++        parent.addView(mBody, -1, -2);
++        mHeader.setOnClickListener(
++                v -> {
++                    boolean open = !mHeader.isActivated();
++                    BrowserProfileFingerprintDialog.setExpanded(mHeader, open);
++                    if (open && mResults == null) build();
++                    mBody.setVisibility(open ? View.VISIBLE : View.GONE);
++                });
++    }
++
++    private void build() {
++        int unit = BrowserProfileUi.dp(mContext, 8);
++        TextInputLayout field = new TextInputLayout(mContext);
++        field.setHint(mContext.getString(R.string.emulation_search));
++        TextInputEditText input = new TextInputEditText(field.getContext());
++        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
++        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
++        input.setMinHeight(6 * unit);
++        input.addTextChangedListener(
++                new TextWatcher() {
++                    @Override
++                    public void beforeTextChanged(CharSequence s, int start, int n, int after) {}
++
++                    @Override
++                    public void onTextChanged(CharSequence s, int start, int before, int n) {}
++
++                    @Override
++                    public void afterTextChanged(Editable s) {
++                        mQuery = s.toString();
++                        mLimit = PAGE_SIZE;
++                        update();
++                    }
++                });
++        field.addView(input, new LinearLayout.LayoutParams(-1, -2));
++        mBody.addView(field, -1, -2);
++
++        // Chips wrap, so no manufacturer is hidden on a narrow screen or with large text.
++        ChipGroup brands = new ChipGroup(mContext);
++        brands.setSingleSelection(true);
++        brands.setSelectionRequired(true);
++        brands.setPadding(0, unit, 0, unit);
++        List<String> names = new ArrayList<>(BrowserProfileDeviceCatalog.brands());
++        names.add(0, "");
++        for (String brand : names) {
++            Chip chip = new Chip(mContext, null, R.attr.chipStyle);
++            chip.setId(View.generateViewId());
++            chip.setText(
++                    brand.isEmpty() ? mContext.getString(R.string.emulation_any_brand) : brand);
++            chip.setCheckable(true);
++            chip.setEnsureMinTouchTargetSize(true);
++            chip.setChecked(brand.equals(mBrand));
++            chip.setOnClickListener(
++                    v -> {
++                        mBrand = brand;
++                        mLimit = PAGE_SIZE;
++                        update();
++                    });
++            brands.addView(chip);
++        }
++        mBody.addView(brands, -1, -2);
++
++        LinearLayout list = new LinearLayout(mContext);
++        list.setOrientation(LinearLayout.VERTICAL);
++        mBody.addView(list, -1, -2);
++        mResults = new BrowserProfilePresetPicker(list, mOnPick);
++        mEmpty = BrowserProfileUi.note(mContext, mContext.getString(R.string.emulation_no_match));
++        mEmpty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
++        mBody.addView(mEmpty, -1, -2);
++        mMore = BrowserProfileUi.button(mContext, R.string.emulation_more);
++        mMore.setOnClickListener(
++                v -> {
++                    mLimit += 2 * PAGE_SIZE;
++                    update();
++                });
++        mBody.addView(mMore, -1, -2);
++        update();
++    }
++
++    private void update() {
++        if (mResults == null || mEmpty == null || mMore == null) return;
++        List<Device> found = BrowserProfileDeviceCatalog.search(mQuery, mBrand);
++        mResults.showDevices(found.subList(0, Math.min(mLimit, found.size())));
++        mResults.select(mSelected);
++        mEmpty.setVisibility(found.isEmpty() ? View.VISIBLE : View.GONE);
++        mMore.setVisibility(found.size() > mLimit ? View.VISIBLE : View.GONE);
++    }
++
++    void select(String id) {
++        mSelected = id;
++        if (mResults != null) mResults.select(id);
++    }
++
++    void disable() {
++        mHeader.setEnabled(false);
++        mBody.setVisibility(View.GONE);
++    }
++}

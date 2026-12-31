@@ -1,0 +1,359 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Thu, 31 Dec 2026 12:00:00 -0800
+Subject: [PATCH] Refuse to save emulation settings that match another enabled profile
+
+---
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
+index cd5f5a5..639ac00 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintStore.java
+@@ -14,6 +14,7 @@ import org.chromium.build.annotations.Nullable;
+ import java.util.HashMap;
+ import java.util.Map;
+ import java.util.Objects;
++import java.util.function.Predicate;
+ 
+ /** Persists per-profile deterministic fingerprint settings in SharedPreferences. */
+ @NullMarked
+@@ -35,12 +36,27 @@ public final class BrowserProfileFingerprintStore {
+         SAVED,
+         CONFLICT,
+         UNSUPPORTED,
++        /** Another enabled profile already shows sites the same values. */
++        DUPLICATE,
++        /** Another enabled profile already uses this seed. */
++        DUPLICATE_SEED,
++        /** Another profile's settings cannot be read, so uniqueness is unknown. */
++        UNVERIFIED,
++        /** The fields contradict each other. */
++        INCONSISTENT,
+         WRITE_FAILED
+     }
+ 
+     // Process-local revisions also invalidate drafts across delete/recreate and A -> B -> A.
+     private static final Map<String, Long> sRevisions = new HashMap<>();
+ 
++    private static Predicate<String> sMayExist = directory -> true;
++
++    /** Until this is set, every record is taken to belong to a profile. */
++    static synchronized void setProfileLookup(Predicate<String> mayExist) {
++        sMayExist = mayExist;
++    }
++
+     public static final class Snapshot {
+         public final BrowserProfileFingerprintConfig config;
+         public final boolean editable;
+@@ -77,24 +93,116 @@ public final class BrowserProfileFingerprintStore {
+         }
+     }
+ 
++    /** Why an enabled config cannot be used, and the other profile involved if there is one. */
++    public static final class Conflict {
++        public final SaveResult reason;
++        public final String directory;
++
++        private Conflict(SaveResult reason, String directory) {
++            this.reason = reason;
++            this.directory = directory;
++        }
++    }
++
++    /**
++     * Reads the settings of every profile except the given directory. Records left behind by a
++     * failed cleanup count as used, because calling their values free could be wrong.
++     */
++    public static synchronized BrowserProfileFingerprintRules.Usage usage(String exceptDirName) {
++        BrowserProfileFingerprintRules.Usage usage = new BrowserProfileFingerprintRules.Usage();
++        SharedPreferences prefs = getPrefs();
++        if (prefs == null) {
++            usage.unreadable = "";
++            return usage;
++        }
++        for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
++            if (!entry.getKey().startsWith(KEY_PREFIX)) continue;
++            String directory = entry.getKey().substring(KEY_PREFIX.length());
++            if (directory.equals(exceptDirName)) continue;
++            BrowserProfileFingerprintConfig config =
++                    entry.getValue() instanceof String raw
++                            ? BrowserProfileFingerprintConfig.parseStored(raw)
++                            : null;
++            if (config != null) {
++                usage.add(directory, config);
++            } else if (sMayExist.test(directory)) {
++                // Leftovers of a deleted profile show nothing to sites and cannot be cleared.
++                usage.unreadable = directory;
++            }
++        }
++        return usage;
++    }
++
++    /** Maps each enabled profile that is not unique to another one like it. */
++    public static synchronized Map<String, String> duplicates() {
++        Map<String, String> found = new HashMap<>();
++        SharedPreferences prefs = getPrefs();
++        if (prefs == null) return found;
++        BrowserProfileFingerprintRules.Usage seen = new BrowserProfileFingerprintRules.Usage();
++        for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
++            if (!entry.getKey().startsWith(KEY_PREFIX)) continue;
++            if (!(entry.getValue() instanceof String raw)) continue;
++            BrowserProfileFingerprintConfig config =
++                    BrowserProfileFingerprintConfig.parseStored(raw);
++            if (config == null || !config.enabled) continue;
++            String directory = entry.getKey().substring(KEY_PREFIX.length());
++            String other = seen.sameKey(config.getPreset());
++            if (other == null) other = seen.sameSeed(config.seedHex);
++            if (other != null) {
++                found.put(directory, other);
++                found.putIfAbsent(other, directory);
++            }
++            seen.add(directory, config);
++        }
++        return found;
++    }
++
++    /** Null when the config is off, or is unique among all other enabled profiles. */
++    public static synchronized @Nullable Conflict findConflict(
++            String dirName, BrowserProfileFingerprintConfig config) {
++        if (!config.enabled) return null;
++        BrowserProfileFingerprintRules.Usage usage = usage(dirName);
++        String same = usage.sameKey(config.getPreset());
++        if (same != null) return new Conflict(SaveResult.DUPLICATE, same);
++        same = usage.sameSeed(config.seedHex);
++        if (same != null) return new Conflict(SaveResult.DUPLICATE_SEED, same);
++        if (usage.unreadable != null) {
++            return new Conflict(SaveResult.UNVERIFIED, usage.unreadable);
++        }
++        return null;
++    }
++
+     static synchronized SaveResult save(
+             String dirName, Snapshot expected, @Nullable BrowserProfileFingerprintConfig draft) {
+         SharedPreferences prefs = getPrefs();
+         if (prefs == null || dirName == null || dirName.isEmpty()) return SaveResult.WRITE_FAILED;
+         Snapshot current = snapshot(dirName);
+-        if (!expected.editable || !current.editable) return SaveResult.UNSUPPORTED;
++        // An unreadable record can only be cleared, never replaced by a guess.
++        if (draft != null && (!expected.editable || !current.editable)) {
++            return SaveResult.UNSUPPORTED;
++        }
+         if (!dirName.equals(expected.mDirectory)
+                 || current.mRevision != expected.mRevision
+                 || !Objects.equals(current.mRaw, expected.mRaw)) {
+             return SaveResult.CONFLICT;
+         }
+ 
++        if (draft != null && draft.enabled) {
++            draft = draft.ensureSeed();
++            if (!BrowserProfileFingerprintRules.problems(draft.getPreset()).isEmpty()) {
++                return SaveResult.INCONSISTENT;
++            }
++            // This runs under the same lock as the write, so two windows cannot both pass.
++            Conflict conflict = findConflict(dirName, draft);
++            if (conflict != null) return conflict.reason;
++        }
++
+         String key = KEY_PREFIX + dirName;
+         SharedPreferences.Editor editor = prefs.edit();
+         if (draft == null) {
+             editor.remove(key);
+         } else {
+-            editor.putString(key, (draft.enabled ? draft.ensureSeed() : draft).toJson());
++            editor.putString(key, draft.toJson());
+         }
+         if (!editor.commit()) {
+             // Android publishes edits in RAM before disk I/O. Restore the original for readers
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+index 56962d8..751c867 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+@@ -39,6 +39,19 @@ public class ProfileManager {
+     private static @Nullable ObserverList<Observer> sObservers;
+     private static boolean sInitialized;
+ 
++    static {
++        BrowserProfileFingerprintStore.setProfileLookup(ProfileManager::mayExist);
++    }
++
++    /** False only when the profile list is available and does not contain the directory. */
++    private static boolean mayExist(String dirName) {
++        List<BrowserProfileInfo> profiles = getBrowserProfiles();
++        for (BrowserProfileInfo profile : profiles) {
++            if (profile.dirName.equals(dirName)) return true;
++        }
++        return profiles.isEmpty();
++    }
++
+     /** Observer for Profile creation. */
+     public interface Observer {
+         /**
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index de0d033..06c4f6b 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -8591,9 +8591,6 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+       <message name="IDS_EMULATION_KEEP" desc="Device emulation editor, keep">
+         Save to use your actual device details and keep the preset.
+       </message>
+-      <message name="IDS_EMULATION_BRIEF" desc="Device emulation editor, brief">
+-        Sites can still identify you.
+-      </message>
+       <message name="IDS_EMULATION_CHANGED" desc="Device emulation editor, changed">
+         Unsaved changes
+       </message>
+@@ -8603,6 +8600,105 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+       <message name="IDS_EMULATION_CONFLICT" desc="Profile device emulation editor, conflict">
+         Settings changed elsewhere. Your draft was not saved. Reopen this editor to see the latest settings.
+       </message>
++      <message name="IDS_EMULATION_RANDOM" desc="Device emulation, random">
++        Generate randomly
++      </message>
++      <message name="IDS_EMULATION_ANOTHER" desc="Device emulation, another">
++        Create another setup
++      </message>
++      <message name="IDS_EMULATION_UNIQUE" desc="Device emulation, unique">
++        Not the same as any other profile in Titanium.
++      </message>
++      <message name="IDS_EMULATION_DUPLICATE" desc="Device emulation, duplicate">
++        Sites would see the same device as in profile <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>. Create another setup to continue.
++      </message>
++      <message name="IDS_EMULATION_SAME_CODE" desc="Device emulation, same_code">
++        The variation code is already used by profile <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>. Create another setup to continue.
++      </message>
++      <message name="IDS_EMULATION_UNVERIFIED" desc="Device emulation, unverified">
++        The emulation settings of profile <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph> could not be read, so this setup cannot be confirmed as unique. Clear emulation for that profile first.
++      </message>
++      <message name="IDS_EMULATION_NONE_LEFT" desc="Device emulation, none_left">
++        Every setup for this choice is already in use. Choose another phone, language or time zone.
++      </message>
++      <message name="IDS_EMULATION_FIX" desc="Device emulation, fix">
++        Some values do not fit this phone. Fix the fields marked under Advanced.
++      </message>
++      <message name="IDS_EMULATION_NOT_UNIQUE" desc="Device emulation, not_unique">
++        Not saved. This setup is not confirmed as unique.
++      </message>
++      <message name="IDS_EMULATION_SAME_AS" desc="Device emulation, same_as">
++        Same as profile <ph name="PROFILE_NAME">%1$s<ex>Work</ex></ph>
++      </message>
++      <message name="IDS_EMULATION_REMOVED_PROFILE" desc="Device emulation, removed_profile">
++        a removed profile
++      </message>
++      <message name="IDS_EMULATION_ALL_PHONES" desc="Device emulation, all_phones">
++        All phones (<ph name="COUNT">%1$d<ex>176</ex></ph>)
++      </message>
++      <message name="IDS_EMULATION_SEARCH" desc="Device emulation, search">
++        Search by name or model
++      </message>
++      <message name="IDS_EMULATION_ANY_BRAND" desc="Device emulation, any_brand">
++        All brands
++      </message>
++      <message name="IDS_EMULATION_NO_MATCH" desc="Device emulation, no_match">
++        No phones match.
++      </message>
++      <message name="IDS_EMULATION_MORE" desc="Device emulation, more">
++        Show more
++      </message>
++      <message name="IDS_EMULATION_LOCALE" desc="Device emulation, locale">
++        Language and time zone
++      </message>
++      <message name="IDS_EMULATION_USE_ZONE" desc="Device emulation, use_zone">
++        Use time zone <ph name="CITY">%1$s<ex>Tokyo</ex></ph>
++      </message>
++      <message name="IDS_EMULATION_SUGGESTED" desc="Device emulation, suggested">
++        <ph name="CITY">%1$s<ex>Tokyo</ex></ph> · Suggested
++      </message>
++      <message name="IDS_EMULATION_MODEL" desc="Device emulation, model">
++        Model
++      </message>
++      <message name="IDS_EMULATION_ANDROID" desc="Device emulation, android">
++        Android version
++      </message>
++      <message name="IDS_EMULATION_SCREEN" desc="Device emulation, screen">
++        Screen size
++      </message>
++      <message name="IDS_EMULATION_RATIO" desc="Device emulation, ratio">
++        Pixel ratio
++      </message>
++      <message name="IDS_EMULATION_CORES" desc="Device emulation, cores">
++        CPU cores
++      </message>
++      <message name="IDS_EMULATION_MEMORY" desc="Device emulation, memory">
++        Memory
++      </message>
++      <message name="IDS_EMULATION_GPU" desc="Device emulation, gpu">
++        GPU
++      </message>
++      <message name="IDS_EMULATION_UNFIT" desc="Device emulation, unfit">
++        <ph name="VALUE">%1$s<ex>8 GB</ex></ph> · Does not fit
++      </message>
++      <message name="IDS_EMULATION_BAD_ANDROID" desc="Device emulation, bad_android">
++        <ph name="PHONE">%1$s<ex>Pixel 9</ex></ph> runs Android <ph name="OLDEST">%2$d<ex>14</ex></ph> to <ph name="NEWEST">%3$d<ex>16</ex></ph>.
++      </message>
++      <message name="IDS_EMULATION_BAD_CORES" desc="Device emulation, bad_cores">
++        <ph name="PHONE">%1$s<ex>Pixel 9</ex></ph> has <ph name="COUNT">%2$d<ex>8</ex></ph> CPU cores.
++      </message>
++      <message name="IDS_EMULATION_BAD_MEMORY" desc="Device emulation, bad_memory">
++        <ph name="PHONE">%1$s<ex>Pixel 9</ex></ph> reports <ph name="SIZES">%2$s<ex>4, 8</ex></ph> GB of memory.
++      </message>
++      <message name="IDS_EMULATION_BAD_GPU" desc="Device emulation, bad_gpu">
++        <ph name="PHONE">%1$s<ex>Pixel 9</ex></ph> uses <ph name="GPU">%2$s<ex>Adreno 740</ex></ph>.
++      </message>
++      <message name="IDS_EMULATION_FIXED" desc="Device emulation, fixed">
++        This earlier preset has fixed values. Choose a phone above to edit them.
++      </message>
++      <message name="IDS_EMULATION_LIMITS" desc="Device emulation, limits">
++        Sites can still link profiles by IP address, accounts and real hardware. This does not make you anonymous.
++      </message>
+       <message name="IDS_PROFILE_QUICK_BLOCKED" desc="Android browser profile manager, blocked">
+         Network blocked for this profile
+       </message>
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+index 83bf222..f54ed0c 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+@@ -2379,7 +2379,6 @@ Ví dụ: một số trang web có thể phản hồi yêu cầu này bằng cá
+ <translation id="4997543255105897255">Đang dùng thông tin thiết bị thật.</translation>
+ <translation id="5154195250632359837">Chọn mẫu để bật mô phỏng.</translation>
+ <translation id="5638530693175154360">Nhấn Lưu để dùng thông tin thiết bị thật và giữ lại mẫu.</translation>
+-<translation id="616691574456924547">Trang web vẫn có thể nhận diện bạn.</translation>
+ <translation id="4766969461257857021">Chưa lưu thay đổi</translation>
+ <translation id="5757065358704707441">Đã đổi cách mô phỏng · Chưa lưu</translation>
+ <translation id="8571520581466246974">Cài đặt đã thay đổi ở nơi khác. Bản nháp chưa được lưu. Mở lại trình sửa để xem cài đặt mới nhất.</translation>
+@@ -2401,4 +2400,36 @@ Ví dụ: một số trang web có thể phản hồi yêu cầu này bằng cá
+ <translation id="4422468723681375859">Bỏ các thay đổi chưa lưu?</translation>
+ <translation id="3162036696747861437">Proxy không tải được trang này. Không chuyển sang kết nối trực tiếp.</translation>
+ <translation id="6011193465932186973">Fingerprint</translation>
++<translation id="353981214116073536">Tạo ngẫu nhiên</translation>
++<translation id="6884865489289000917">Tạo cấu hình khác</translation>
++<translation id="7411473260377293544">Không trùng với hồ sơ khác trong Titanium.</translation>
++<translation id="6286414623244603058">Trang web sẽ thấy cùng một thiết bị với hồ sơ <ph name="PROFILE_NAME"/>. Hãy tạo cấu hình khác để tiếp tục.</translation>
++<translation id="2184551600275567692">Mã biến thể đã được hồ sơ <ph name="PROFILE_NAME"/> dùng. Hãy tạo cấu hình khác để tiếp tục.</translation>
++<translation id="3338738766982743188">Không đọc được cấu hình giả lập của hồ sơ <ph name="PROFILE_NAME"/> nên chưa xác nhận được cấu hình này là không trùng. Hãy xoá giả lập của hồ sơ đó trước.</translation>
++<translation id="7893362798518518198">Mọi cấu hình cho lựa chọn này đều đã được dùng. Hãy chọn máy, ngôn ngữ hoặc múi giờ khác.</translation>
++<translation id="3248809158177254912">Có giá trị không hợp với máy này. Hãy sửa các trường được đánh dấu trong mục Nâng cao.</translation>
++<translation id="191449980654192167">Chưa lưu. Cấu hình này chưa được xác nhận là không trùng.</translation>
++<translation id="3999181078518390071">Trùng với hồ sơ <ph name="PROFILE_NAME"/></translation>
++<translation id="6995751023877317654">một hồ sơ đã gỡ</translation>
++<translation id="6437457200173521618">Tất cả điện thoại (<ph name="COUNT"/>)</translation>
++<translation id="1645500372693181675">Tìm theo tên hoặc mã máy</translation>
++<translation id="7028468450677984847">Mọi hãng</translation>
++<translation id="7039656819646271378">Không có máy phù hợp.</translation>
++<translation id="1472675084647422956">Xem thêm</translation>
++<translation id="8904910845180408095">Ngôn ngữ và múi giờ</translation>
++<translation id="8911124123694667703">Dùng múi giờ <ph name="CITY"/></translation>
++<translation id="8882305037708655146"><ph name="CITY"/> · Gợi ý</translation>
++<translation id="2691385045260836588">Mã máy</translation>
++<translation id="8432646160956206769">Phiên bản Android</translation>
++<translation id="2801954693771979815">Kích thước màn hình</translation>
++<translation id="3881268367086906902">Tỷ lệ điểm ảnh</translation>
++<translation id="3790025746666767503">Số nhân CPU</translation>
++<translation id="5154917547274118687">Bộ nhớ RAM</translation>
++<translation id="8445664009209563228"><ph name="VALUE"/> · Không hợp</translation>
++<translation id="2855783745368999521"><ph name="PHONE"/> chạy Android từ <ph name="OLDEST"/> đến <ph name="NEWEST"/>.</translation>
++<translation id="7997285576007875968"><ph name="PHONE"/> có <ph name="COUNT"/> nhân CPU.</translation>
++<translation id="1625610337733373255"><ph name="PHONE"/> báo <ph name="SIZES"/> GB RAM.</translation>
++<translation id="117589411521104241"><ph name="PHONE"/> dùng <ph name="GPU"/>.</translation>
++<translation id="1378211646887218218">Mẫu cũ này có giá trị cố định. Hãy chọn một máy ở trên để chỉnh sửa.</translation>
++<translation id="270064760836187043">Trang web vẫn có thể liên kết các hồ sơ qua địa chỉ IP, tài khoản và phần cứng thật. Tính năng này không giúp bạn ẩn danh.</translation>
+ </translationbundle>
+\ No newline at end of file
