@@ -16,7 +16,7 @@ def rebuild(work):
     # Reconstruct the UI and PR6 preset model. The storage API is faked below.
     chunks = []
     for patch in sorted((ROOT / "patches").glob("*.patch")):
-        if patch.name > BASE.name and patch != PATCH:
+        if patch.name > "0055-inline-device-selection.patch":
             continue
         for chunk in patch.read_text(encoding="utf8").split("diff --git ")[1:]:
             name = Path(chunk.split()[0]).name
@@ -64,7 +64,7 @@ def check_resources(work, editor, sheet):
     assert set(re.findall(r'R.id.(fp_\w+)', editor + picker)) <= ids
     assert "BrowserProfileUi.columns" not in editor and "selected == 0 || selected == 2" in sheet
     assert "setScreenReaderFocusable(card, true)" in picker and "node.setChecked" in picker
-    assert "onPick.accept(preset.id)" in picker and "saveBrowserProfileFingerprint" not in picker
+    assert "onPick.accept(id)" in picker and "saveBrowserProfileFingerprint" not in picker
     assert "new BrowserProfilePresetPicker(presetGroup, this::pick)" in editor
     assert "ViewCompat.setStateDescription" in editor and "ic_expand_more_black_24dp" in editor
     assert "config.screenWidthDp >= 600" in picker and "config.fontScale" in picker
@@ -209,4 +209,4 @@ if __name__ == "__main__":
         sheet = next(work.rglob("BrowserProfileManagerSheet.java")).read_text(encoding="utf8")
         check_resources(work, editor, sheet)
         run_jvm(work, editor)
-        print("PASS: 0054 patch replay, VI/EN resources, editor guards and JVM draft/save cases")
+        print("PASS: 0055 patch replay, VI/EN resources, editor guards and JVM draft/save cases")
