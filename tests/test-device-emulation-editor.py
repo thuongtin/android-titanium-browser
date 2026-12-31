@@ -36,11 +36,14 @@ def check_resources(work, editor, sheet):
     adds = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
     messages = re.findall(r'<message name="IDS_EMULATION_(\w+)"[^>]*>\s*(.*?)\s*</message>', adds)
     vi = dict(re.findall(r'<translation id="(\d+)">([^<]+)</translation>', adds))
-    assert len(messages) == len(vi) >= 20
+    # These three translations already exist in the base Chromium XTB.
+    reused = {"Expanded", "Collapsed", "Advanced"}
+    assert len(messages) == len(vi) + len(reused) >= 20
     keys = set()
     for name, english in messages:
         ident = int(md5(english.encode()).hexdigest()[:16], 16) & ((1 << 63) - 1)
-        assert vi[str(ident)].strip() and vi[str(ident)] != english
+        if english not in reused:
+            assert vi[str(ident)].strip() and vi[str(ident)] != english
         keys.add("emulation_" + name.lower())
     attr = "{http://schemas.android.com/apk/res/android}"
     ids = set()
@@ -55,13 +58,19 @@ def check_resources(work, editor, sheet):
                 assert node.get(attr + "singleLine") != "true"
     used = set(re.findall(r'(?:R.string\.|@string/)(emulation_\w+)', sources))
     assert used <= keys
-    assert keys - used == {"emulation_hint", "emulation_off", "emulation_preview", "emulation_hide",
+    assert keys - used == {"emulation_hint", "emulation_off", "emulation_hide", "emulation_turn_off",
+                           "emulation_question", "emulation_renew", "emulation_renew_hint",
                            "emulation_idle", "emulation_draft", "emulation_new_seed"}
     assert set(re.findall(r'R.id.(fp_\w+)', editor + picker)) <= ids
     assert "BrowserProfileUi.columns" not in editor and "selected == 0 || selected == 2" in sheet
     assert "setScreenReaderFocusable(card, true)" in picker and "node.setChecked" in picker
     assert "onPick.accept(preset.id)" in picker and "saveBrowserProfileFingerprint" not in picker
     assert "new BrowserProfilePresetPicker(presetGroup, this::pick)" in editor
+    assert "ViewCompat.setStateDescription" in editor and "ic_expand_more_black_24dp" in editor
+    assert "config.screenWidthDp >= 600" in picker and "config.fontScale" in picker
+    assert "preset.shortTag" not in picker + editor and "preset.screenWidth" not in picker
+    assert "BrowserProfilePresetPicker.localeLabel(context, preset)" in editor
+    assert "emulation_real" in editor and "emulation_vary_hint" in editor
     assert "cancelPrompt(page)" in sheet and "restoreFocus(page)" in sheet
     assert editor.count("saveBrowserProfileFingerprint(") == 1
     assert "if (!expected.editable)" in editor and "state.restore();" in editor
@@ -121,11 +130,12 @@ class BrowserProfileFingerprintDialog {
     static void focus(View view) { assert view == status; }
     static View enableSwitch = new View(), status = new View(), clearButton = new View();
     static View details = new View(), advanced = new View(), regenerateButton = new View();
-    static class presetGroup {
-        static int getChildCount() { return optionViews.size(); }
-        static View getChildAt(int index) { return optionViews.get(index); }
+    static class editor {
+        static void refresh() {}
+        static class picker {
+            static void disable() { optionViews.forEach(v -> v.setEnabled(false)); }
+        }
     }
-    static class editor { static void refresh() {} }
     static class MaterialColors { static int getColor(View v, int attr) { return attr; } }
     static List<View> optionViews = List.of(new View());
     static Draft state;

@@ -69,7 +69,7 @@ for token in ("SingBoxCoreManager.isCoreAvailable()", "singBoxRadio.setVisibilit
     need(proxy, token)
 need(J + "BrowserProfileManagerSheet.java", "if (info.isDefault || info.isActive) return;")
 need(J + "BrowserProfileManagerSheet.java", "item.setContentDescription(")
-need(J + "BrowserProfileFingerprintDialog.java", "browser_profile_fp_regenerate_confirm_title")
+need(J + "BrowserProfileFingerprintDialog.java", "emulation_vary_confirm")
 need(J + "BrowserProfileUi.java", "dialog.setCanceledOnTouchOutside(false);")
 need(L + "browser_profile_proxy_dialog.xml", 'app:endIconMode="password_toggle"')
 need(L + "browser_profile_proxy_dialog.xml", 'android:inputType="textPassword"')
