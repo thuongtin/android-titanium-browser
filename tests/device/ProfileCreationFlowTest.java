@@ -38,6 +38,7 @@ public class ProfileCreationFlowTest implements BrowserProfileManagerSheet.Deleg
     List<BrowserProfileInfo> list = new ArrayList<>();
     int calls, changes;
     boolean applied, fail;
+    float nativeRatio;
     Runnable finish;
     int w, h;
     String tag;
@@ -73,6 +74,67 @@ public class ProfileCreationFlowTest implements BrowserProfileManagerSheet.Deleg
                 if (x != null) return x;
             }
         return null;
+    }
+
+    TextView text(View v, String text) {
+        if (v.getVisibility() != View.VISIBLE) return null;
+        if (v instanceof TextView t && t.getText().toString().equals(text)) return t;
+        if (v instanceof ViewGroup g)
+            for (int i = 0; i < g.getChildCount(); i++) {
+                TextView x = text(g.getChildAt(i), text);
+                if (x != null) return x;
+            }
+        return null;
+    }
+
+    EditText searchBox(View v) {
+        if (v instanceof EditText e && e.getId() != R.id.profile_name_input) return e;
+        if (v instanceof ViewGroup g)
+            for (int i = 0; i < g.getChildCount(); i++) {
+                EditText x = searchBox(g.getChildAt(i));
+                if (x != null) return x;
+            }
+        return null;
+    }
+
+    ListView listView(View v) {
+        if (v instanceof ListView l) return l;
+        if (v instanceof ViewGroup g)
+            for (int i = 0; i < g.getChildCount(); i++) {
+                ListView x = listView(g.getChildAt(i));
+                if (x != null) return x;
+            }
+        return null;
+    }
+
+    void choose(int field, String value) {
+        find(root(), a.getString(field) + ", ").performClick();
+        Dialog choices = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertNotSame(dialog, choices);
+        ListView values = listView(choices.getWindow().getDecorView());
+        for (int i = 0; i < values.getAdapter().getCount(); i++) {
+            if (values.getAdapter().getItem(i).toString().equals(value)) {
+                values.performItemClick(null, i, values.getAdapter().getItemId(i));
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                assertFalse(choices.isShowing());
+                return;
+            }
+        }
+        fail(value);
+    }
+
+    /** Opens the emulation editor of Studio from the profile list. */
+    Button editor(BrowserProfileManagerSheet sheet) {
+        sheet.showManager();
+        find(root(), a.getString(R.string.browser_profile_more_options, "Studio")).performClick();
+        find(root(), a.getString(R.string.emulation_title)).performClick();
+        return button(root(), R.string.save);
+    }
+
+    void scrollTo(ScrollView scroll, View view) {
+        Rect r = new Rect(0, 0, 1, 1);
+        scroll.offsetDescendantRectToMyCoords(view, r);
+        scroll.scrollTo(0, Math.max(0, r.top - 60));
     }
 
     void snap(String name) throws Exception {
@@ -153,9 +215,11 @@ public class ProfileCreationFlowTest implements BrowserProfileManagerSheet.Deleg
                             float mem,
                             int width,
                             int height,
+                            float ratio,
                             String vendor,
                             String gpu) {
                         applied = enabled;
+                        nativeRatio = ratio;
                     }
 
                     @Override
@@ -171,6 +235,7 @@ public class ProfileCreationFlowTest implements BrowserProfileManagerSheet.Deleg
                             return;
                         }
                         assertTrue(applied);
+                        assertTrue(nativeRatio > 0);
                         assertTrue(BrowserProfileFingerprintStore.get(dir).enabled);
                         list.add(new BrowserProfileInfo(dir, name, color, false, false));
                         finish = () -> cb.onResult(dir);
@@ -216,13 +281,19 @@ public class ProfileCreationFlowTest implements BrowserProfileManagerSheet.Deleg
         assertTrue(root().findViewWithTag("").isActivated());
         snap("create");
         input.setText("Studio");
-        String id = BrowserProfileFingerprintConfig.PRESET_VN_S23;
-        for (var preset : BrowserProfileFingerprintConfig.getPresets()) {
-            View option = root().findViewWithTag(preset.id);
+        String id = BrowserProfileDeviceCatalog.popular().get(0).id;
+        for (var device : BrowserProfileDeviceCatalog.popular()) {
+            View option = root().findViewWithTag(device.id);
             assertNotNull(option);
             option.performClick();
             assertTrue(option.isActivated());
         }
+        // One tap makes a setup that no other profile has.
+        button(root(), R.string.emulation_random).performClick();
+        assertTrue(create.isEnabled());
+        assertNotNull(text(root(), a.getString(R.string.emulation_unique)));
+        snap("random");
+        root().findViewWithTag("").performClick();
         root().findViewWithTag(id).performClick();
         assertFalse(root().findViewWithTag("").isActivated());
         View parent = root().findViewWithTag(id);
@@ -240,8 +311,50 @@ public class ProfileCreationFlowTest implements BrowserProfileManagerSheet.Deleg
         advanced.performClick();
         assertTrue(advanced.isActivated());
         button(root(), R.string.emulation_vary).performClick();
+        var phone = BrowserProfileDeviceCatalog.find(id);
+        // A value from another phone is refused at its own field.
+        int wrong =
+                BrowserProfileDeviceCatalog.coreCounts().stream()
+                        .filter(count -> count != phone.cores)
+                        .findFirst()
+                        .get();
+        choose(
+                R.string.emulation_cores,
+                a.getString(R.string.emulation_unfit, String.valueOf(wrong)));
+        assertNotNull(text(root(), a.getString(R.string.emulation_fix)));
+        TextView problem =
+                text(
+                        root(),
+                        a.getString(R.string.emulation_bad_cores, phone.name, phone.cores));
+        assertNotNull(problem);
+        assertFalse(create.isEnabled());
+        snap("measure");
+        scrollTo(scroll, find(root(), a.getString(R.string.browser_profile_fp_row_language) + ", "));
+        snap("locale");
+        scrollTo(scroll, find(root(), a.getString(R.string.emulation_screen) + ", "));
+        snap("advanced");
+        choose(R.string.emulation_cores, String.valueOf(phone.cores));
+        assertNull(text(root(), a.getString(R.string.emulation_fix)));
+        assertTrue(create.isEnabled());
         advanced.performClick();
         assertFalse(advanced.isActivated());
+        // Search every phone, not only the popular ones.
+        int total = BrowserProfileDeviceCatalog.all().size();
+        Button all = (Button) text(root(), a.getString(R.string.emulation_all_phones, total));
+        all.performClick();
+        EditText search = searchBox(root());
+        search.setText("xperia");
+        View found =
+                root().findViewWithTag(BrowserProfileDeviceCatalog.search("xperia", "").get(0).id);
+        assertNotNull(found);
+        snap("measure");
+        scrollTo(scroll, all);
+        snap("search");
+        found.performClick();
+        assertFalse(root().findViewWithTag(id).isActivated());
+        assertTrue(create.isEnabled());
+        all.performClick();
+        root().findViewWithTag(id).performClick();
         if (w == 376) {
             scroll.scrollTo(0, 0);
             input.requestFocus();
@@ -278,16 +391,55 @@ public class ProfileCreationFlowTest implements BrowserProfileManagerSheet.Deleg
         assertFalse(create.isEnabled());
         finish.run();
         assertEquals(1, changes);
-        assertEquals(id, BrowserProfileFingerprintStore.get("New3").presetId);
+        assertEquals(id, BrowserProfileFingerprintStore.get("New3").getPreset().deviceId);
         sheet.showManager();
         snap("list");
-        View studio = find(root(), "Studio · Galaxy S23");
+        View studio = find(root(), "Studio · " + phone.name);
         assertNotNull(studio);
         find(root(), a.getString(R.string.browser_profile_more_options, "Studio")).performClick();
         snap("menu");
         find(root(), a.getString(R.string.emulation_title)).performClick();
         assertTrue(root().findViewWithTag(id).isActivated());
         snap("edit");
+        root().findViewWithTag("sweet_1").performClick();
+        button(root(), R.string.save).performClick();
+        var made = BrowserProfileFingerprintStore.get("New3");
+        assertEquals("sweet_1", made.getPreset().deviceId);
+        Button save = editor(sheet);
+        ((CompoundButton) root().findViewById(R.id.fp_enable_switch)).setChecked(false);
+        save.performClick();
+        save = editor(sheet);
+        ((CompoundButton) root().findViewById(R.id.fp_enable_switch)).setChecked(true);
+        assertTrue(save.isEnabled());
+        // Another window takes the same values, with another seed, while this draft is open.
+        String twin = made.withRegeneratedSeed().toJson();
+        prefs.edit().putString("profile_fp_B", twin).commit();
+        save.performClick();
+        assertFalse(BrowserProfileFingerprintStore.get("New3").enabled);
+        assertFalse(save.isEnabled());
+        String owner = list.get(1).displayName;
+        assertNotNull(text(root(), a.getString(R.string.emulation_duplicate, owner)));
+        snap("duplicate");
+        button(root(), R.string.emulation_another).performClick();
+        assertTrue(save.isEnabled());
+        save.performClick();
+        assertTrue(BrowserProfileFingerprintStore.get("New3").enabled);
+        // Duplicates that already exist are reported and never changed.
+        prefs.edit().putString("profile_fp_New3", made.toJson()).commit();
+        sheet.showManager();
+        snap("same");
+        // Both rows name the other profile.
+        String warning = a.getString(R.string.emulation_same_as, "Studio");
+        assertTrue(find(root(), owner).getContentDescription().toString().contains(warning));
+        warning = a.getString(R.string.emulation_same_as, owner);
+        assertTrue(find(root(), "Studio").getContentDescription().toString().contains(warning));
+        save = editor(sheet);
+        assertFalse(save.isEnabled());
+        assertNotNull(text(root(), a.getString(R.string.emulation_duplicate, owner)));
+        assertEquals(twin, prefs.getString("profile_fp_B", null));
+        assertEquals(made.toJson(), prefs.getString("profile_fp_New3", null));
+        prefs.edit().remove("profile_fp_B").commit();
+        editor(sheet);
         ((CompoundButton) root().findViewById(R.id.fp_enable_switch)).setChecked(false);
         button(root(), R.string.save).performClick();
         assertFalse(applied);
@@ -299,7 +451,7 @@ public class ProfileCreationFlowTest implements BrowserProfileManagerSheet.Deleg
         root().findViewById(R.id.fp_accept).performClick();
         assertFalse(prefs.contains("profile_fp_New3"));
         assertEquals("keep", prefs.getString("profile_fp_New1", null));
-        assertEquals(3, changes);
+        assertEquals(6, changes);
         sheet.dismiss();
     }
 }

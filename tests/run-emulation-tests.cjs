@@ -89,7 +89,8 @@ function readUi() {
     const dir = path.resolve(__dirname, '../patches');
     const prefix = 'chrome/android/java/src/org/chromium/chrome/browser/profiles/';
     const names = ['BrowserProfileUi', 'BrowserProfileManagerSheet',
-        'BrowserProfileFingerprintDialog', 'BrowserProfileEditorDialog', 'BrowserProfilePresetPicker'];
+        'BrowserProfileFingerprintDialog', 'BrowserProfileEditorDialog', 'BrowserProfilePresetPicker',
+        'BrowserProfileDevicePanel', 'BrowserProfileDeviceSearch', 'BrowserProfileDeviceFields'];
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'titanium-ui-'));
     try {
         const git = (...args) => execFileSync('git', args, {cwd: tmp});
@@ -118,11 +119,12 @@ function checkPrivacy(source) {
 }
 
 test('source: disabled summary returns before preset lookup, UI protects seed', () => {
-    const [ui, sheet, dialog, create, picker] = readUi();
+    const sources = readUi();
+    const [ui, sheet, dialog] = sources;
     assert.match(ui, /static String fingerprintSummary\([^)]*\)\s*\{\s*if\s*\(!config\.enabled\)\s*return context\.getString\(R\.string\.browser_profile_chip_fp_off\);/);
     assert.match(sheet, /BrowserProfileUi\.fingerprintSummary\(/);
     assert.match(dialog, /emulation_vary_confirm/);
-    for (const source of [ui, sheet, dialog, create, picker]) checkPrivacy(source);
+    for (const source of sources) checkPrivacy(source);
 });
 
 test('controls: reject direct leaks across lines, allow static help text', () => {

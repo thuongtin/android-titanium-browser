@@ -48,6 +48,7 @@ public final class DeviceSettingsTest {
                 (proxy, method, params) -> {
                     switch (method.getName()) {
                         case "getString": return (String) memory.get(params[0]);
+                        case "getAll": return new HashMap<>(memory);
                         case "edit": return editor();
                         default: throw new AssertionError(method);
                     }

@@ -1,0 +1,431 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Thu, 31 Dec 2026 12:00:00 -0800
+Subject: [PATCH] Apply the configured pixel ratio and device memory everywhere pages can read them
+
+---
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+index 56962d8..751c867 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+@@ -383,7 +396,7 @@ public class ProfileManager {
+         if (!cfg.enabled) {
+             ProfileManagerJni.get()
+                     .applyBrowserProfileFingerprint(
+-                            dirName, false, "", "", "", "", "", "", 0, 0.0f, 0, 0, "", "");
++                            dirName, false, "", "", "", "", "", "", 0, 0.0f, 0, 0, 0.0f, "", "");
+             return;
+         }
+         BrowserProfileFingerprintConfig.Preset preset = cfg.getPreset();
+@@ -401,6 +414,7 @@ public class ProfileManager {
+                         preset.deviceMemory,
+                         preset.screenWidth,
+                         preset.screenHeight,
++                        preset.deviceScaleFactor(),
+                         preset.webglVendor,
+                         preset.webglRenderer);
+     }
+@@ -572,6 +586,7 @@ public class ProfileManager {
+                 float deviceMemory,
+                 int screenWidth,
+                 int screenHeight,
++                float deviceScaleFactor,
+                 @JniType("std::string") String webglVendor,
+                 @JniType("std::string") String webglRenderer);
+     }
+diff --git a/chrome/browser/profiles/profile_fingerprint_registry.h b/chrome/browser/profiles/profile_fingerprint_registry.h
+index 4c1c2f5..8d068c4 100644
+--- a/chrome/browser/profiles/profile_fingerprint_registry.h
++++ b/chrome/browser/profiles/profile_fingerprint_registry.h
+@@ -28,6 +28,7 @@ struct ProfileFingerprintConfig {
+   float device_memory = 0.0f;
+   int32_t screen_width = 0;
+   int32_t screen_height = 0;
++  float device_scale_factor = 0.0f;
+   std::string webgl_vendor;
+   std::string webgl_renderer;
+ 
+diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
+index 6bc98e4..173cb73 100644
+--- a/chrome/browser/profiles/profile_manager_android.cc
++++ b/chrome/browser/profiles/profile_manager_android.cc
+@@ -418,6 +418,7 @@ static void JNI_ProfileManager_ApplyBrowserProfileFingerprint(
+     jfloat device_memory,
+     jint screen_width,
+     jint screen_height,
++    jfloat device_scale_factor,
+     const std::string& webgl_vendor,
+     const std::string& webgl_renderer) {
+   if (dir_name.empty() || dir_name.find('/') != std::string::npos ||
+@@ -441,6 +442,8 @@ static void JNI_ProfileManager_ApplyBrowserProfileFingerprint(
+     cfg.device_memory = device_memory > 0.0f ? device_memory : 0.0f;
+     cfg.screen_width = screen_width > 0 ? screen_width : 0;
+     cfg.screen_height = screen_height > 0 ? screen_height : 0;
++    cfg.device_scale_factor =
++        device_scale_factor > 0.0f ? device_scale_factor : 0.0f;
+     cfg.webgl_vendor = webgl_vendor;
+     cfg.webgl_renderer = webgl_renderer;
+     titanium::ProfileFingerprintRegistry::GetInstance().Set(dir_name,
+diff --git a/chrome/browser/renderer_preferences_util.cc b/chrome/browser/renderer_preferences_util.cc
+index 590c514..1ee3781 100644
+--- a/chrome/browser/renderer_preferences_util.cc
++++ b/chrome/browser/renderer_preferences_util.cc
+@@ -274,6 +274,7 @@ void UpdateFromSystemSettings(blink::RendererPreferences* prefs,
+     prefs->fp_device_memory = fp->device_memory;
+     prefs->fp_screen_width = fp->screen_width;
+     prefs->fp_screen_height = fp->screen_height;
++    prefs->fp_device_scale_factor = fp->device_scale_factor;
+     prefs->fp_webgl_vendor = fp->webgl_vendor;
+     prefs->fp_webgl_renderer = fp->webgl_renderer;
+     if (!fp->accept_languages.empty()) {
+@@ -289,6 +290,7 @@ void UpdateFromSystemSettings(blink::RendererPreferences* prefs,
+     prefs->fp_device_memory = 0.0f;
+     prefs->fp_screen_width = 0;
+     prefs->fp_screen_height = 0;
++    prefs->fp_device_scale_factor = 0.0f;
+     prefs->fp_webgl_vendor.clear();
+     prefs->fp_webgl_renderer.clear();
+   }
+diff --git a/content/browser/client_hints/client_hints.cc b/content/browser/client_hints/client_hints.cc
+index e1998c0..c44135a 100644
+--- a/content/browser/client_hints/client_hints.cc
++++ b/content/browser/client_hints/client_hints.cc
+@@ -56,6 +56,7 @@
+ #include "third_party/blink/public/common/device_memory/approximated_device_memory.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/common/page/page_zoom.h"
++#include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
+ #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
+ #include "ui/display/display.h"
+ #include "ui/display/screen.h"
+@@ -236,12 +237,28 @@ void RemoveClientHintHeader(WebClientHintsType client_hint_type,
+   headers->RemoveHeader(network::kClientHintToNameMap.at(client_hint_type));
+ }
+ 
++// Profile display overrides, or an empty value for ordinary profiles and for
++// profiles saved before the device pixel ratio became configurable.
++blink::RendererPreferences GetProfileDeviceHints(BrowserContext* context) {
++  blink::RendererPreferences prefs;
++  GetContentClient()->browser()->UpdateRendererPreferencesForWorker(context,
++                                                                    &prefs);
++  if (!prefs.fp_enabled || prefs.fp_device_scale_factor <= 0.0f) {
++    return blink::RendererPreferences();
++  }
++  return prefs;
++}
++
+ void AddDeviceMemoryHeader(net::HttpRequestHeaders* headers,
++                           BrowserContext* context,
+                            bool use_deprecated_version = false) {
+   CHECK(headers, base::NotFatalUntil::M160);
+   blink::ApproximatedDeviceMemory::Initialize();
++  const float profile_memory = GetProfileDeviceHints(context).fp_device_memory;
+   const float device_memory =
+-      blink::ApproximatedDeviceMemory::GetApproximatedDeviceMemory();
++      profile_memory > 0.0f
++          ? profile_memory
++          : blink::ApproximatedDeviceMemory::GetApproximatedDeviceMemory();
+   CHECK_LT(0.0, device_memory, base::NotFatalUntil::M160);
+   SetHeaderToDouble(headers,
+                     use_deprecated_version
+@@ -256,8 +273,12 @@ void AddDPRHeader(net::HttpRequestHeaders* headers,
+                   bool use_deprecated_version = false) {
+   CHECK(headers, base::NotFatalUntil::M160);
+   CHECK(context, base::NotFatalUntil::M160);
+-  double device_scale_factor = GetDeviceScaleFactor();
+-  double zoom_factor = GetZoomFactor(context, url);
++  // Match window.devicePixelRatio, which ignores page zoom when overridden.
++  const float profile_dpr =
++      GetProfileDeviceHints(context).fp_device_scale_factor;
++  double device_scale_factor =
++      profile_dpr > 0.0f ? profile_dpr : GetDeviceScaleFactor();
++  double zoom_factor = profile_dpr > 0.0f ? 1.0 : GetZoomFactor(context, url);
+   SetHeaderToDouble(headers,
+                     use_deprecated_version ? WebClientHintsType::kDpr_DEPRECATED
+                                            : WebClientHintsType::kDpr,
+@@ -909,10 +930,10 @@ void AddRequestClientHintsHeaders(
+ 
+   // Add Headers
+   if (ShouldAddClientHint(data, WebClientHintsType::kDeviceMemory_DEPRECATED)) {
+-    AddDeviceMemoryHeader(headers, /*use_deprecated_version*/ true);
++    AddDeviceMemoryHeader(headers, context, /*use_deprecated_version*/ true);
+   }
+   if (ShouldAddClientHint(data, WebClientHintsType::kDeviceMemory)) {
+-    AddDeviceMemoryHeader(headers);
++    AddDeviceMemoryHeader(headers, context);
+   }
+   if (ShouldAddClientHint(data, WebClientHintsType::kDpr_DEPRECATED)) {
+     AddDPRHeader(headers, context, url, /*use_deprecated_version*/ true);
+diff --git a/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
+index 39081fa..6cfdce9 100644
+--- a/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
++++ b/third_party/blink/common/renderer_preferences/profile_fingerprint_state.cc
+@@ -201,6 +201,7 @@ void ProfileFingerprintState::UpdateFromRendererPreferences(
+     state_.device_memory = prefs.fp_device_memory;
+     state_.screen_width = prefs.fp_screen_width;
+     state_.screen_height = prefs.fp_screen_height;
++    state_.device_scale_factor = prefs.fp_device_scale_factor;
+     state_.webgl_vendor = prefs.fp_webgl_vendor;
+     state_.webgl_renderer = prefs.fp_webgl_renderer;
+     state_.ua_override = prefs.fp_ua_override;
+@@ -216,6 +217,18 @@ ProfileFingerprintSnapshot ProfileFingerprintState::Snapshot() const {
+   return state_;
+ }
+ 
++ProfileScreenMetrics ProfileFingerprintState::ScreenMetrics() const {
++  base::AutoLock lock(lock_);
++  if (!state_.enabled || state_.device_scale_factor <= 0.0f ||
++      state_.screen_width <= 0 || state_.screen_height <= 0) {
++    return {};
++  }
++  return {.device_scale_factor = state_.device_scale_factor,
++          .width = state_.screen_width,
++          .height = state_.screen_height,
++          .device_memory = state_.device_memory};
++}
++
+ namespace fingerprint {
+ 
+ uint64_t DeriveNoiseSeed(std::string_view profile_seed,
+diff --git a/third_party/blink/common/renderer_preferences/renderer_preferences_mojom_traits.cc b/third_party/blink/common/renderer_preferences/renderer_preferences_mojom_traits.cc
+index 7de2104..7b6535b 100644
+--- a/third_party/blink/common/renderer_preferences/renderer_preferences_mojom_traits.cc
++++ b/third_party/blink/common/renderer_preferences/renderer_preferences_mojom_traits.cc
+@@ -155,6 +155,7 @@ bool StructTraits<blink::mojom::RendererPreferencesDataView,
+   out->fp_device_memory = data.fp_device_memory();
+   out->fp_screen_width = data.fp_screen_width();
+   out->fp_screen_height = data.fp_screen_height();
++  out->fp_device_scale_factor = data.fp_device_scale_factor();
+   if (!data.ReadFpWebglVendor(&out->fp_webgl_vendor)) {
+     return false;
+   }
+diff --git a/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h b/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
+index 2775374..c050d2a 100644
+--- a/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
++++ b/third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h
+@@ -27,6 +27,7 @@ struct BLINK_COMMON_EXPORT ProfileFingerprintSnapshot {
+   float device_memory = 0.0f;
+   int32_t screen_width = 0;
+   int32_t screen_height = 0;
++  float device_scale_factor = 0.0f;
+   std::string webgl_vendor;
+   std::string webgl_renderer;
+   UserAgentOverride ua_override;
+@@ -39,6 +40,16 @@ struct BLINK_COMMON_EXPORT ProfileFingerprintSnapshot {
+   ProfileFingerprintSnapshot& operator=(ProfileFingerprintSnapshot&&);
+ };
+ 
++// Display values that must agree between Window, media queries and Client Hints.
++// A zero device_scale_factor means no override. That includes profiles saved
++// before this value was configurable, whose web-visible values must not change.
++struct ProfileScreenMetrics {
++  float device_scale_factor = 0.0f;
++  int32_t width = 0;
++  int32_t height = 0;
++  float device_memory = 0.0f;
++};
++
+ // Thread-safe per-renderer-process snapshot of the active profile's
+ // deterministic fingerprint settings (updated from RendererPreferences in
+ // pages as well as Dedicated, Shared, and Service Worker contexts).
+@@ -51,6 +62,8 @@ class BLINK_COMMON_EXPORT ProfileFingerprintState {
+   void SetRendererPreferencesObserver(RendererPrefsObserver observer);
+   void UpdateFromRendererPreferences(const RendererPreferences& prefs);
+   ProfileFingerprintSnapshot Snapshot() const;
++  // Cheaper than Snapshot() for media queries, which run often.
++  ProfileScreenMetrics ScreenMetrics() const;
+ 
+  private:
+   friend class base::NoDestructor<ProfileFingerprintState>;
+diff --git a/third_party/blink/public/common/renderer_preferences/renderer_preferences.h b/third_party/blink/public/common/renderer_preferences/renderer_preferences.h
+index 7f3eee8..876423c 100644
+--- a/third_party/blink/public/common/renderer_preferences/renderer_preferences.h
++++ b/third_party/blink/public/common/renderer_preferences/renderer_preferences.h
+@@ -117,6 +117,8 @@ struct BLINK_COMMON_EXPORT RendererPreferences {
+   float fp_device_memory{0.0f};
+   int32_t fp_screen_width{0};
+   int32_t fp_screen_height{0};
++  // Zero for profiles saved before the device pixel ratio became configurable.
++  float fp_device_scale_factor{0.0f};
+   std::string fp_webgl_vendor;
+   std::string fp_webgl_renderer;
+ 
+diff --git a/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h b/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h
+index c179a11..589bb16 100644
+--- a/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h
++++ b/third_party/blink/public/common/renderer_preferences/renderer_preferences_mojom_traits.h
+@@ -345,6 +345,11 @@ struct BLINK_COMMON_EXPORT
+     return data.fp_screen_height;
+   }
+ 
++  static float fp_device_scale_factor(
++      const ::blink::RendererPreferences& data) {
++    return data.fp_device_scale_factor;
++  }
++
+   static const std::string& fp_webgl_vendor(
+       const ::blink::RendererPreferences& data) {
+     return data.fp_webgl_vendor;
+diff --git a/third_party/blink/public/mojom/renderer_preferences.mojom b/third_party/blink/public/mojom/renderer_preferences.mojom
+index dca011d..56a6703 100644
+--- a/third_party/blink/public/mojom/renderer_preferences.mojom
++++ b/third_party/blink/public/mojom/renderer_preferences.mojom
+@@ -239,6 +239,7 @@ struct RendererPreferences {
+   float fp_device_memory = 0;
+   int32 fp_screen_width = 0;
+   int32 fp_screen_height = 0;
++  float fp_device_scale_factor = 0;
+   string fp_webgl_vendor;
+   string fp_webgl_renderer;
+ };
+diff --git a/third_party/blink/renderer/core/css/media_query_evaluator.cc b/third_party/blink/renderer/core/css/media_query_evaluator.cc
+index 16f9d12..736fde1 100644
+--- a/third_party/blink/renderer/core/css/media_query_evaluator.cc
++++ b/third_party/blink/renderer/core/css/media_query_evaluator.cc
+@@ -34,6 +34,7 @@
+ #include "third_party/blink/public/common/css/forced_colors.h"
+ #include "third_party/blink/public/common/css/navigation_controls.h"
+ #include "third_party/blink/public/common/css/scripting.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ #include "third_party/blink/public/mojom/device_posture/device_posture_provider.mojom-blink.h"
+ #include "third_party/blink/public/mojom/manifest/display_mode.mojom-blink.h"
+ #include "third_party/blink/public/mojom/webpreferences/web_preferences.mojom-blink.h"
+@@ -495,12 +496,23 @@ static bool AspectRatioMediaFeatureEval(const MediaQueryExpValue& value,
+   return true;
+ }
+ 
++// Match Screen and Window when the profile configures its display.
++static int ReportedDeviceWidth(const MediaValues& media_values) {
++  const auto metrics = ProfileFingerprintState::Get().ScreenMetrics();
++  return metrics.width > 0 ? metrics.width : media_values.DeviceWidth();
++}
++
++static int ReportedDeviceHeight(const MediaValues& media_values) {
++  const auto metrics = ProfileFingerprintState::Get().ScreenMetrics();
++  return metrics.height > 0 ? metrics.height : media_values.DeviceHeight();
++}
++
+ static bool DeviceAspectRatioMediaFeatureEval(const MediaQueryExpValue& value,
+                                               MediaQueryOperator op,
+                                               const MediaValues& media_values) {
+   if (value.IsValid()) {
+-    return CompareAspectRatioValue(value, media_values.DeviceWidth(),
+-                                   media_values.DeviceHeight(), op,
++    return CompareAspectRatioValue(value, ReportedDeviceWidth(media_values),
++                                   ReportedDeviceHeight(media_values), op,
+                                    media_values);
+   }
+ 
+@@ -556,7 +568,10 @@ static bool EvalResolution(const MediaQueryExpValue& value,
+   // media type of the query will either be "print" or "all".
+   if (EqualIgnoringAsciiCase(media_values.MediaType(),
+                              media_type_names::kScreen)) {
+-    actual_resolution = ClampTo<float>(media_values.DevicePixelRatio());
++    const auto metrics = ProfileFingerprintState::Get().ScreenMetrics();
++    actual_resolution = metrics.device_scale_factor > 0.0f
++                            ? metrics.device_scale_factor
++                            : ClampTo<float>(media_values.DevicePixelRatio());
+   } else if (EqualIgnoringAsciiCase(media_values.MediaType(),
+                                     media_type_names::kPrint)) {
+     // The resolution of images while printing should not depend on the DPI
+@@ -653,7 +668,7 @@ static bool DeviceHeightMediaFeatureEval(const MediaQueryExpValue& value,
+                                          const MediaValues& media_values) {
+   if (value.IsValid()) {
+     return ComputeLengthAndCompare(value, op, media_values,
+-                                   media_values.DeviceHeight());
++                                   ReportedDeviceHeight(media_values));
+   }
+ 
+   // ({,min-,max-}device-height)
+@@ -666,7 +681,7 @@ static bool DeviceWidthMediaFeatureEval(const MediaQueryExpValue& value,
+                                         const MediaValues& media_values) {
+   if (value.IsValid()) {
+     return ComputeLengthAndCompare(value, op, media_values,
+-                                   media_values.DeviceWidth());
++                                   ReportedDeviceWidth(media_values));
+   }
+ 
+   // ({,min-,max-}device-width)
+diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_party/blink/renderer/core/frame/local_dom_window.cc
+index 89ce52f..0e41e67 100644
+--- a/third_party/blink/renderer/core/frame/local_dom_window.cc
++++ b/third_party/blink/renderer/core/frame/local_dom_window.cc
+@@ -41,6 +41,7 @@
+ #include "net/storage_access_api/status.h"
+ #include "third_party/blink/public/common/dom/dom_node_id.h"
+ #include "third_party/blink/public/common/features.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ #include "third_party/blink/public/common/switches.h"
+ #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-blink.h"
+ #include "third_party/blink/public/mojom/frame/frame.mojom-blink.h"
+@@ -1953,6 +1954,11 @@ double LocalDOMWindow::devicePixelRatio() const {
+     return 0.0;
+   }
+ 
++  // Only the reported ratio changes. Layout and painting keep the real one.
++  if (auto metrics = ProfileFingerprintState::Get().ScreenMetrics();
++      metrics.device_scale_factor > 0.0f) {
++    return metrics.device_scale_factor;
++  }
+   return GetFrame()->DevicePixelRatio();
+ }
+ 
+diff --git a/third_party/blink/renderer/core/loader/frame_fetch_context.cc b/third_party/blink/renderer/core/loader/frame_fetch_context.cc
+index 422b8e9..d76ab9c 100644
+--- a/third_party/blink/renderer/core/loader/frame_fetch_context.cc
++++ b/third_party/blink/renderer/core/loader/frame_fetch_context.cc
+@@ -57,6 +57,7 @@ BASE_FEATURE(kFastMemoryCacheWithDevTools, base::FEATURE_ENABLED_BY_DEFAULT);
+ #include "third_party/blink/public/common/client_hints/client_hints.h"
+ #include "third_party/blink/public/common/device_memory/approximated_device_memory.h"
+ #include "third_party/blink/public/common/permissions_policy/document_policy_features.h"
++#include "third_party/blink/public/common/renderer_preferences/profile_fingerprint_state.h"
+ #include "third_party/blink/public/mojom/fetch/fetch_api_request.mojom-blink.h"
+ #include "third_party/blink/public/mojom/loader/request_context_frame_type.mojom-blink.h"
+ #include "third_party/blink/public/platform/modules/service_worker/web_service_worker_network_provider.h"
+@@ -139,6 +140,14 @@ BASE_FEATURE(kFastMemoryCacheWithDevTools, base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ namespace blink {
+ 
++// Matches navigator.deviceMemory for profiles with a configured display.
++static float ReportedDeviceMemory() {
++  const auto metrics = ProfileFingerprintState::Get().ScreenMetrics();
++  return metrics.device_memory > 0.0f
++             ? metrics.device_memory
++             : ApproximatedDeviceMemory::GetApproximatedDeviceMemory();
++}
++
+ namespace {
+ 
+ // Creates a serialized AtomicString header value out of the input string, using
+@@ -667,8 +676,7 @@ void FrameFetchContext::AddClientHintsIfNecessary(
+                            hints_preferences)) {
+     request.SetHttpHeaderField(
+         http_names::kDeviceMemory_DEPRECATED,
+-        AtomicString(String::Number(
+-            ApproximatedDeviceMemory::GetApproximatedDeviceMemory())));
++        AtomicString(String::Number(ReportedDeviceMemory())));
+   }
+ 
+   if (ShouldSendClientHint(*policy, resource_origin,
+@@ -676,8 +684,7 @@ void FrameFetchContext::AddClientHintsIfNecessary(
+                            hints_preferences)) {
+     request.SetHttpHeaderField(
+         http_names::kDeviceMemory,
+-        AtomicString(String::Number(
+-            ApproximatedDeviceMemory::GetApproximatedDeviceMemory())));
++        AtomicString(String::Number(ReportedDeviceMemory())));
+   }
+ 
+   if (ShouldSendClientHint(*policy, resource_origin,
+@@ -1319,6 +1326,11 @@ float FrameFetchContext::GetDevicePixelRatio() const {
+   if (GetResourceFetcherProperties().IsDetached()) {
+     return frozen_state_->device_pixel_ratio;
+   }
++  // Used for client hints only, so it must match window.devicePixelRatio.
++  if (auto metrics = ProfileFingerprintState::Get().ScreenMetrics();
++      metrics.device_scale_factor > 0.0f) {
++    return metrics.device_scale_factor;
++  }
+   return document_->DevicePixelRatio();
+ }
+ 

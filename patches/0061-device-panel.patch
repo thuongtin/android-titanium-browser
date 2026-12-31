@@ -1,0 +1,504 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Thu, 31 Dec 2026 12:00:00 -0800
+Subject: [PATCH] Share one device panel with random setups between creating and editing
+
+---
+diff --git a/chrome/android/chrome_java_sources.gni b/chrome/android/chrome_java_sources.gni
+index 39955d6..8360552 100644
+--- a/chrome/android/chrome_java_sources.gni
++++ b/chrome/android/chrome_java_sources.gni
+@@ -1095,6 +1095,9 @@ chrome_java_sources = [
+   "java/src/org/chromium/chrome/browser/profiles/ProfileProbe.java",
+   "java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java",
+   "java/src/org/chromium/chrome/browser/profiles/BrowserProfilePresetPicker.java",
++  "java/src/org/chromium/chrome/browser/profiles/BrowserProfileDeviceFields.java",
++  "java/src/org/chromium/chrome/browser/profiles/BrowserProfileDevicePanel.java",
++  "java/src/org/chromium/chrome/browser/profiles/BrowserProfileDeviceSearch.java",
+   "java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java",
+   "java/src/org/chromium/chrome/browser/settings/MainSettings.java",
+ 
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDevicePanel.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDevicePanel.java
+new file mode 100755
+index 0000000..8d04353
+--- /dev/null
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileDevicePanel.java
+@@ -0,0 +1,321 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import android.content.Context;
++import android.view.LayoutInflater;
++import android.view.View;
++import android.widget.Button;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++import com.google.android.material.color.MaterialColors;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.R;
++import org.chromium.chrome.browser.profiles.BrowserProfileDeviceCatalog.Device;
++import org.chromium.chrome.browser.profiles.BrowserProfileFingerprintConfig.Preset;
++import org.chromium.chrome.browser.profiles.BrowserProfileFingerprintRules.Usage;
++import org.chromium.chrome.browser.profiles.BrowserProfileFingerprintStore.Conflict;
++import org.chromium.chrome.browser.profiles.BrowserProfileFingerprintStore.SaveResult;
++
++import java.security.SecureRandom;
++import java.util.Locale;
++import java.util.TimeZone;
++
++/**
++ * Device choices shared by the create form and the emulation editor. It edits a draft and never
++ * writes. The store repeats every check when the owner saves.
++ */
++@NullMarked
++final class BrowserProfileDevicePanel {
++    private static final SecureRandom RANDOM = new SecureRandom();
++
++    private final Context mContext;
++    private final String mDirName;
++    private final Runnable mOnChange;
++    private final BrowserProfilePresetPicker mPicker;
++    private final BrowserProfileDeviceSearch mSearch;
++    private final BrowserProfileDeviceFields mFields;
++    private final LinearLayout mSections;
++    private final LinearLayout mPreview;
++    private final LinearLayout mTechnical;
++    private final Button mRandom;
++    private final Button mAnother;
++    private final Button mDetails;
++    private final Button mAdvanced;
++    private final Button mRenew;
++    private final TextView mStatus;
++    private final TextView mVaryHint;
++    private String mLanguages;
++    private String mZone;
++    // Why the last request for a new setup failed. Cleared by the next change.
++    private int mFailure;
++
++    /** The unsaved draft. */
++    BrowserProfileFingerprintConfig config;
++
++    boolean locked;
++
++    /** A directory of "" checks against every profile, for one that does not exist yet. */
++    BrowserProfileDevicePanel(
++            Context context,
++            String dirName,
++            BrowserProfileFingerprintConfig initial,
++            LinearLayout choices,
++            LinearLayout sections,
++            boolean includeOff,
++            Runnable onChange) {
++        mContext = context;
++        mDirName = dirName;
++        mOnChange = onChange;
++        mSections = sections;
++        config = initial;
++        if (initial.enabled || !initial.seedHex.isEmpty()) {
++            mLanguages = initial.getPreset().acceptLanguages;
++            mZone = initial.getPreset().timezone;
++        } else {
++            String tag = BrowserProfileLocaleCatalog.languageFor(Locale.getDefault());
++            mLanguages = BrowserProfileLocaleCatalog.acceptLanguages(tag);
++            mZone = BrowserProfileLocaleCatalog.zoneFor(TimeZone.getDefault().getID(), tag);
++        }
++
++        int unit = BrowserProfileUi.dp(context, 8);
++        mPicker = new BrowserProfilePresetPicker(choices, this::pick, includeOff);
++        mRandom = BrowserProfileUi.button(context, R.string.emulation_random);
++        mRandom.setOnClickListener(v -> replace(null, null));
++        choices.addView(mRandom, includeOff ? 1 : 0, spaced(unit));
++        mStatus = new TextView(context);
++        mStatus.setTextSize(14);
++        mStatus.setPadding(0, unit, 0, unit);
++        mStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
++        int position = choices.indexOfChild(mPicker.slot) + 1;
++        choices.addView(mStatus, position, new LinearLayout.LayoutParams(-1, -2));
++        mAnother = BrowserProfileUi.button(context, R.string.emulation_another);
++        mAnother.setOnClickListener(v -> another());
++        choices.addView(mAnother, position + 1, spaced(unit));
++        mSearch = new BrowserProfileDeviceSearch(choices, this::pick);
++
++        mFields =
++                new BrowserProfileDeviceFields(
++                        context,
++                        values -> {
++                            if (locked) return;
++                            mLanguages = values.acceptLanguages;
++                            mZone = values.timezone;
++                            change(
++                                    BrowserProfileFingerprintConfig.custom(
++                                            true, values, config.seedHex));
++                        });
++        sections.addView(mFields.locale, -1, -2);
++        mDetails = BrowserProfileFingerprintDialog.section(context, R.string.emulation_preview);
++        sections.addView(mDetails, -1, -2);
++        mPreview = group();
++        sections.addView(mPreview, -1, -2);
++        mAdvanced = BrowserProfileFingerprintDialog.section(context, R.string.emulation_advanced);
++        sections.addView(mAdvanced, -1, -2);
++        sections.addView(mFields.hardware, -1, -2);
++        mTechnical = group();
++        sections.addView(mTechnical, -1, -2);
++        mVaryHint = new TextView(context);
++        mVaryHint.setText(R.string.emulation_vary_hint);
++        mVaryHint.setPadding(0, unit, 0, unit);
++        mVaryHint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
++        sections.addView(mVaryHint, -1, -2);
++        mRenew = BrowserProfileUi.button(context, R.string.emulation_vary);
++        sections.addView(mRenew, -1, -2);
++        mRenew.setOnClickListener(v -> renew());
++        for (Button section : new Button[] {mDetails, mAdvanced}) {
++            section.setOnClickListener(
++                    v -> {
++                        BrowserProfileFingerprintDialog.setExpanded(
++                                section, !section.isActivated());
++                        refresh();
++                    });
++        }
++        refresh();
++    }
++
++    private static LinearLayout.LayoutParams spaced(int bottom) {
++        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
++        params.bottomMargin = bottom;
++        return params;
++    }
++
++    private LinearLayout group() {
++        LinearLayout group = new LinearLayout(mContext);
++        group.setOrientation(LinearLayout.VERTICAL);
++        group.setBackgroundResource(R.drawable.browser_profile_section_background);
++        int inset = BrowserProfileUi.dp(mContext, 16);
++        group.setPadding(inset, inset / 2, inset, inset / 2);
++        return group;
++    }
++
++    Button renewButton() {
++        return mRenew;
++    }
++
++    void renew() {
++        if (locked) return;
++        mVaryHint.setText(R.string.emulation_new_code);
++        change(
++                config.withSeed(
++                        BrowserProfileFingerprintRules.freshSeed(
++                                BrowserProfileFingerprintStore.usage(mDirName))));
++    }
++
++    /** An empty ID turns emulation off and keeps the draft for when it is turned on again. */
++    private void pick(String id) {
++        if (locked) return;
++        if (id.isEmpty()) {
++            change(config.withEnabled(false));
++            return;
++        }
++        if (config.enabled && id.equals(cardId(config.getPreset()))) return;
++        Device device = BrowserProfileDeviceCatalog.find(id);
++        // Changing the phone keeps the existing seed, as the first presets did.
++        if (device == null) change(config.withEnabled(true));
++        else replace(device, config.seedHex);
++    }
++
++    private void another() {
++        Device device = BrowserProfileDeviceCatalog.find(config.getPreset().deviceId);
++        if (device == null || !replace(device, null)) replace(null, null);
++    }
++
++    /** Turns emulation on with an unused setup, or explains why there is none. */
++    private boolean replace(@Nullable Device device, @Nullable String seed) {
++        if (locked) return false;
++        Usage used = BrowserProfileFingerprintStore.usage(mDirName);
++        BrowserProfileFingerprintConfig next =
++                BrowserProfileFingerprintRules.generate(used, mLanguages, mZone, device, RANDOM);
++        if (next == null) {
++            mFailure = R.string.emulation_none_left;
++            refresh();
++            mOnChange.run();
++            return false;
++        }
++        if (seed != null && !seed.isEmpty() && used.sameSeed(seed) == null) {
++            next = next.withSeed(seed);
++        }
++        change(next);
++        return true;
++    }
++
++    /** Turning off restores the saved settings. Turning on uses them, or a new setup if none. */
++    void setEnabled(boolean enabled, BrowserProfileFingerprintConfig saved) {
++        if (!enabled) change(saved.withEnabled(false));
++        else if (!saved.seedHex.isEmpty()) change(saved.withEnabled(true));
++        else replace(null, null);
++    }
++
++    void change(BrowserProfileFingerprintConfig next) {
++        config = next.enabled ? next.ensureSeed() : next;
++        mFailure = 0;
++        refresh();
++        mOnChange.run();
++    }
++
++    private @Nullable Conflict conflict() {
++        return BrowserProfileFingerprintStore.findConflict(mDirName, config);
++    }
++
++    /** Whether this draft would currently be accepted. */
++    boolean isReady() {
++        return !config.enabled
++                || (BrowserProfileFingerprintRules.problems(config.getPreset()).isEmpty()
++                        && conflict() == null);
++    }
++
++    static String cardId(Preset preset) {
++        return preset.deviceId.isEmpty() ? "preset" : preset.deviceId;
++    }
++
++    void disable() {
++        locked = true;
++        mPicker.disable();
++        mSearch.disable();
++        mFields.disable();
++        for (View view : new View[] {mRandom, mAnother, mDetails, mAdvanced, mRenew}) {
++            view.setEnabled(false);
++        }
++    }
++
++    void refresh() {
++        Preset preset = config.getPreset();
++        mPicker.showSelected(config.enabled ? preset : null);
++        mSearch.select(config.enabled ? cardId(preset) : "");
++        mSections.setVisibility(config.enabled ? View.VISIBLE : View.GONE);
++        updateStatus(preset);
++        if (!config.enabled) return;
++        boolean advanced = mAdvanced.isActivated();
++        int visibility = advanced ? View.VISIBLE : View.GONE;
++        mPreview.setVisibility(mDetails.isActivated() ? View.VISIBLE : View.GONE);
++        mFields.hardware.setVisibility(visibility);
++        mTechnical.setVisibility(visibility);
++        mVaryHint.setVisibility(visibility);
++        mRenew.setVisibility(visibility);
++        mFields.show(preset);
++        LayoutInflater inflater = LayoutInflater.from(mContext);
++        if (mDetails.isActivated()) {
++            BrowserProfileFingerprintDialog.bindPreview(mContext, inflater, mPreview, preset);
++        }
++        if (advanced) {
++            BrowserProfileFingerprintDialog.bindTechnical(mContext, inflater, mTechnical, preset);
++        }
++    }
++
++    private void updateStatus(Preset preset) {
++        Conflict conflict = conflict();
++        boolean inconsistent =
++                config.enabled && !BrowserProfileFingerprintRules.problems(preset).isEmpty();
++        boolean bad = mFailure != 0 || inconsistent || conflict != null;
++        String text = "";
++        if (mFailure != 0) {
++            Usage used = BrowserProfileFingerprintStore.usage(mDirName);
++            text =
++                    used.unreadable == null
++                            ? mContext.getString(mFailure)
++                            : mContext.getString(
++                                    R.string.emulation_unverified,
++                                    profileName(mContext, used.unreadable));
++        } else if (inconsistent) {
++            text = mContext.getString(R.string.emulation_fix);
++        } else if (conflict != null) {
++            text = describe(mContext, conflict);
++        } else if (config.enabled) {
++            text = mContext.getString(R.string.emulation_unique);
++        }
++        // Setting the same text again would make TalkBack repeat it.
++        if (!text.contentEquals(mStatus.getText())) mStatus.setText(text);
++        mStatus.setTextColor(
++                MaterialColors.getColor(
++                        mStatus, bad ? R.attr.colorError : R.attr.colorOnSurfaceVariant));
++        mStatus.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
++        mAnother.setVisibility(
++                conflict != null && conflict.reason != SaveResult.UNVERIFIED && mFailure == 0
++                        ? View.VISIBLE
++                        : View.GONE);
++    }
++
++    static String describe(Context context, Conflict conflict) {
++        int message =
++                conflict.reason == SaveResult.DUPLICATE
++                        ? R.string.emulation_duplicate
++                        : conflict.reason == SaveResult.DUPLICATE_SEED
++                                ? R.string.emulation_same_code
++                                : R.string.emulation_unverified;
++        return context.getString(message, profileName(context, conflict.directory));
++    }
++
++    static String profileName(Context context, String dirName) {
++        for (BrowserProfileInfo info : ProfileManager.getBrowserProfiles()) {
++            if (info.dirName.equals(dirName)) return info.displayName;
++        }
++        // Settings left behind by a profile that is no longer listed.
++        return context.getString(R.string.emulation_removed_profile);
++    }
++}
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfilePresetPicker.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfilePresetPicker.java
+index 4802137..be004e1 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfilePresetPicker.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfilePresetPicker.java
+@@ -16,17 +16,25 @@ import android.widget.TextView;
+ import androidx.core.view.ViewCompat;
+ 
+ import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.R;
++import org.chromium.chrome.browser.profiles.BrowserProfileDeviceCatalog.Device;
+ import org.chromium.chrome.browser.profiles.BrowserProfileFingerprintConfig.Preset;
+ 
+ import java.util.ArrayList;
+ import java.util.List;
++import java.util.Locale;
+ import java.util.function.Consumer;
+ 
+ /** Renders single-choice cards in an empty vertical container. The caller owns the draft. */
+ @NullMarked
+ final class BrowserProfilePresetPicker {
+     private final List<View> mCards = new ArrayList<>();
++    private final LinearLayout mGroup;
++    private final Consumer<String> mOnPick;
++
++    /** Shows the current phone when it is not one of the popular ones. */
++    final LinearLayout slot;
+ 
+     static String localeLabel(Context context, Preset preset) {
+         return switch (preset.id) {
+@@ -42,7 +50,12 @@ final class BrowserProfilePresetPicker {
+                     context.getString(R.string.emulation_de);
+             case BrowserProfileFingerprintConfig.PRESET_SG_PIXEL7A ->
+                     context.getString(R.string.emulation_sg);
+-            default -> preset.label;
++            default ->
++                    BrowserProfileDeviceFields.languageName(
++                                    context,
++                                    BrowserProfileLocaleCatalog.primary(preset.acceptLanguages))
++                            + " · "
++                            + BrowserProfileLocaleCatalog.city(preset.timezone);
+         };
+     }
+ 
+@@ -78,11 +91,16 @@ final class BrowserProfilePresetPicker {
+         }
+     }
+ 
++    /** An initially empty list. Fill it with {@link #showDevices}. */
+     BrowserProfilePresetPicker(LinearLayout group, Consumer<String> onPick) {
+-        this(group, onPick, false);
++        mGroup = group;
++        mOnPick = onPick;
++        slot = new LinearLayout(group.getContext());
+     }
+ 
++    /** The first choices: no emulation, the current phone and some popular phones. */
+     BrowserProfilePresetPicker(LinearLayout group, Consumer<String> onPick, boolean includeOff) {
++        this(group, onPick);
+         if (includeOff) {
+             addCard(
+                     group,
+@@ -91,17 +109,57 @@ final class BrowserProfilePresetPicker {
+                     group.getContext().getString(R.string.profile_create_off),
+                     "");
+         }
+-        Pair row = new Pair(group.getContext());
+-        for (Preset preset : BrowserProfileFingerprintConfig.getPresets()) {
+-            if (row.getChildCount() == 2) row = new Pair(group.getContext());
+-            if (row.getChildCount() == 0) group.addView(row, -1, -2);
++        slot.setOrientation(LinearLayout.VERTICAL);
++        slot.setVisibility(View.GONE);
++        group.addView(slot, -1, -2);
++        addDevices(BrowserProfileDeviceCatalog.popular());
++    }
++
++    private void addDevices(List<Device> devices) {
++        Pair row = new Pair(mGroup.getContext());
++        for (Device device : devices) {
++            if (row.getChildCount() == 2) row = new Pair(mGroup.getContext());
++            if (row.getChildCount() == 0) mGroup.addView(row, -1, -2);
++            String versions =
++                    device.minAndroid == device.maxAndroid
++                            ? "Android " + device.maxAndroid
++                            : "Android " + device.minAndroid + "–" + device.maxAndroid;
++            String name =
++                    device.name
++                                    .toLowerCase(Locale.ROOT)
++                                    .startsWith(device.brand.toLowerCase(Locale.ROOT))
++                            ? versions
++                            : device.brand + " · " + versions;
++            addCard(row, mOnPick, device.id, device.name, name);
++        }
++    }
++
++    void showDevices(List<Device> devices) {
++        mGroup.removeAllViews();
++        mCards.clear();
++        addDevices(devices);
++    }
++
++    /** Selects the draft's phone and gives it a card of its own when it has none here. */
++    void showSelected(@Nullable Preset preset) {
++        String id = preset == null ? "" : BrowserProfileDevicePanel.cardId(preset);
++        boolean listed = preset == null;
++        for (Device device : BrowserProfileDeviceCatalog.popular()) listed |= device.id.equals(id);
++        mCards.removeIf(card -> card.getParent() == slot);
++        slot.removeAllViews();
++        slot.setVisibility(listed ? View.GONE : View.VISIBLE);
++        if (!listed && preset != null) {
+             addCard(
+-                    row,
+-                    onPick,
+-                    preset.id,
+-                    BrowserProfileUi.presetShortDevice(preset),
+-                    localeLabel(group.getContext(), preset));
++                    slot,
++                    mOnPick,
++                    id,
++                    preset.name(),
++                    "Android "
++                            + preset.androidMajor
++                            + " · "
++                            + localeLabel(slot.getContext(), preset));
+         }
++        select(id);
+     }
+ 
+     private void addCard(
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
+index 96e3e73..8e0886f 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java
+@@ -164,18 +164,17 @@ final class BrowserProfileUi {
+     static String fingerprintSummary(Context context, BrowserProfileFingerprintConfig config) {
+         if (!config.enabled) return context.getString(R.string.browser_profile_chip_fp_off);
+         BrowserProfileFingerprintConfig.Preset preset = config.getPreset();
+-        return presetShortDevice(preset) + " · " + BrowserProfilePresetPicker.localeLabel(context, preset);
++        return presetShortDevice(preset)
++                + " · "
++                + BrowserProfilePresetPicker.localeLabel(context, preset);
+     }
+ 
+     static String presetDevice(BrowserProfileFingerprintConfig.Preset preset) {
+-        return BrowserProfileUiFormat.presetDeviceName(
+-                preset.label, preset.model, preset.platformVersion);
++        return preset.name() + " · Android " + preset.androidMajor;
+     }
+ 
+     static String presetShortDevice(BrowserProfileFingerprintConfig.Preset preset) {
+-        String device = presetDevice(preset);
+-        int sep = device.indexOf(" · ");
+-        return sep > 0 ? device.substring(0, sep) : device;
++        return preset.name();
+     }
+ 
+     /** Friendly headline for a classified test result. */
