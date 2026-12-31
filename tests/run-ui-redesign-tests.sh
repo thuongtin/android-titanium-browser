@@ -82,7 +82,7 @@ for token in ("showBlocked(", "latest.isDefault", "latest.isActive", "holder.rem
     need(sheet, token)
 for rel in [sheet, proxy, J + "BrowserProfileEditorDialog.java", J + "BrowserProfileFingerprintDialog.java"]:
     assert "dialogBuilder(" not in src(rel) and "new AlertDialog" not in src(rel)
-need(J + "BrowserProfileFingerprintDialog.java", "BrowserProfileFingerprintConfig.getPresets()")
+need(J + "BrowserProfilePresetPicker.java", "BrowserProfileFingerprintConfig.getPresets()")
 need(J + "BrowserProfileEditorDialog.java", "BrowserProfileUi.colorName(")
 need(L + "browser_profile_proxy_dialog.xml", 'android:columnCount="2"')
 for token in ("if (page.dirty)", "ProfileProbe.check(dir, candidate)", "revision != v.revision",

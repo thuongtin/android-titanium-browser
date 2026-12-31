@@ -1,0 +1,711 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Titanium Builder <builder@titanium.local>
+Date: Thu, 31 Dec 2026 12:00:00 -0800
+Subject: [PATCH] Compare device presets directly in the profile edito
+
+---
+diff --git a/chrome/android/chrome_java_sources.gni b/chrome/android/chrome_java_sources.gni
+index 6588301..39955d6 100644
+--- a/chrome/android/chrome_java_sources.gni
++++ b/chrome/android/chrome_java_sources.gni
+@@ -1094,6 +1094,7 @@ chrome_java_sources = [
+   "java/src/org/chromium/chrome/browser/profiles/BrowserProfileProxyDialog.java",
+   "java/src/org/chromium/chrome/browser/profiles/ProfileProbe.java",
+   "java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java",
++  "java/src/org/chromium/chrome/browser/profiles/BrowserProfilePresetPicker.java",
+   "java/src/org/chromium/chrome/browser/profiles/BrowserProfileUi.java",
+   "java/src/org/chromium/chrome/browser/settings/MainSettings.java",
+ 
+diff --git a/chrome/android/java/res/layout/browser_profile_fingerprint_dialog.xml b/chrome/android/java/res/layout/browser_profile_fingerprint_dialog.xml
+index 0d359ab..1789489 100644
+--- a/chrome/android/java/res/layout/browser_profile_fingerprint_dialog.xml
++++ b/chrome/android/java/res/layout/browser_profile_fingerprint_dialog.xml
+@@ -5,7 +5,6 @@ Use of this source code is governed by a BSD-style license that can be
+ found in the LICENSE file.
+ -->
+ <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:app="http://schemas.android.com/apk/res-auto"
+     android:layout_width="match_parent"
+     android:layout_height="wrap_content">
+ 
+@@ -14,7 +13,7 @@ found in the LICENSE file.
+         android:layout_height="wrap_content"
+         android:orientation="vertical"
+         android:paddingHorizontal="24dp"
+-        android:paddingBottom="4dp">
++        android:paddingBottom="16dp">
+ 
+         <LinearLayout
+             android:id="@+id/fp_confirm"
+@@ -44,13 +43,6 @@ found in the LICENSE file.
+                 android:singleLine="false" />
+         </LinearLayout>
+ 
+-        <TextView
+-            android:id="@+id/fp_status"
+-            android:layout_width="match_parent"
+-            android:layout_height="wrap_content"
+-            android:accessibilityLiveRegion="polite"
+-            android:textAppearance="@style/TextAppearance.TextMediumThick.Primary" />
+-
+         <com.google.android.material.materialswitch.MaterialSwitch
+             android:id="@+id/fp_enable_switch"
+             android:layout_width="match_parent"
+@@ -63,31 +55,18 @@ found in the LICENSE file.
+             android:textAppearance="@style/TextAppearance.TextLarge.Primary" />
+ 
+         <TextView
++            android:id="@+id/fp_status"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:text="@string/emulation_hint"
+-            android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
++            android:layout_marginBottom="16dp"
++            android:accessibilityLiveRegion="polite"
++            android:textAppearance="@style/TextAppearance.TextMediumThick.Primary" />
+ 
+         <LinearLayout
+-            android:id="@+id/fp_off_hint"
+-            style="@style/BrowserProfileNoteRow"
+-            android:layout_marginTop="16dp"
+-            android:background="@drawable/browser_profile_section_background"
+-            android:padding="12dp"
+-            android:visibility="gone">
+-
+-            <ImageView
+-                style="@style/BrowserProfileNoteIcon"
+-                android:src="@drawable/ic_profile_fingerprint_20dp"
+-                app:tint="?attr/colorOnSurfaceVariant" />
+-
+-            <TextView
+-                android:layout_width="0dp"
+-                android:layout_height="wrap_content"
+-                android:layout_weight="1"
+-                android:text="@string/emulation_off"
+-                android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
+-        </LinearLayout>
++            android:id="@+id/fp_preset_group"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="vertical" />
+ 
+         <LinearLayout
+             android:id="@+id/fp_controls_container"
+@@ -95,22 +74,6 @@ found in the LICENSE file.
+             android:layout_height="wrap_content"
+             android:orientation="vertical">
+ 
+-            <TextView
+-                style="@style/BrowserProfileSectionLabel"
+-                android:layout_marginTop="20dp"
+-                android:text="@string/browser_profile_fp_preset_label" />
+-
+-            <LinearLayout
+-                android:id="@+id/fp_preset_group"
+-                android:layout_width="match_parent"
+-                android:layout_height="wrap_content"
+-                android:orientation="vertical" />
+-
+-            <TextView
+-                style="@style/BrowserProfileSectionLabel"
+-                android:layout_marginTop="12dp"
+-                android:text="@string/emulation_preview" />
+-
+             <LinearLayout
+                 android:id="@+id/fp_preview_container"
+                 android:layout_width="match_parent"
+@@ -125,18 +88,25 @@ found in the LICENSE file.
+                 style="@style/Widget.Material3.Button.TonalButton"
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+-                android:layout_marginTop="12dp"
++                android:layout_marginTop="8dp"
+                 android:minHeight="48dp"
+                 android:singleLine="false"
+                 android:text="@string/emulation_renew" />
+         </LinearLayout>
+ 
++        <TextView
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="8dp"
++            android:text="@string/emulation_brief"
++            android:textAppearance="@style/TextAppearance.TextMedium.Secondary" />
++
+         <Button
+             android:id="@+id/fp_clear"
+             style="@style/Widget.Material3.Button.OutlinedButton"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:layout_marginTop="12dp"
++            android:layout_marginTop="8dp"
+             android:minHeight="48dp"
+             android:singleLine="false"
+             android:text="@string/emulation_clear" />
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java
+index 5a7111a..14ccf15 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfileFingerprintDialog.java
+@@ -5,6 +5,7 @@
+ package org.chromium.chrome.browser.profiles;
+ 
+ import android.content.Context;
++import android.content.res.ColorStateList;
+ import android.view.LayoutInflater;
+ import android.view.View;
+ import android.view.ViewGroup;
+@@ -12,11 +13,13 @@ import android.view.accessibility.AccessibilityNodeInfo;
+ import android.widget.Button;
+ import android.widget.CompoundButton;
+ import android.widget.LinearLayout;
+-import android.widget.RadioButton;
+ import android.widget.TextView;
+ 
+ import androidx.core.view.ViewCompat;
+ 
++import com.google.android.material.button.MaterialButton;
++import com.google.android.material.color.MaterialColors;
++
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.chrome.R;
+ import org.chromium.chrome.browser.profiles.BrowserProfileFingerprintStore.SaveResult;
+@@ -88,14 +91,12 @@ public final class BrowserProfileFingerprintDialog {
+         return true;
+     }
+ 
+-    static BrowserProfileUi.Page page(
+-            Context context, BrowserProfileInfo info, OnSaved onSaved) {
++    static BrowserProfileUi.Page page(Context context, BrowserProfileInfo info, OnSaved onSaved) {
+         LayoutInflater inflater = LayoutInflater.from(context);
+         View content = inflater.inflate(R.layout.browser_profile_fingerprint_dialog, null, false);
+ 
+         CompoundButton enableSwitch = content.findViewById(R.id.fp_enable_switch);
+-        View offHint = content.findViewById(R.id.fp_off_hint);
+-        View controlsContainer = content.findViewById(R.id.fp_controls_container);
++        LinearLayout controlsContainer = content.findViewById(R.id.fp_controls_container);
+         LinearLayout presetGroup = content.findViewById(R.id.fp_preset_group);
+         LinearLayout previewContainer = content.findViewById(R.id.fp_preview_container);
+         TextView status = content.findViewById(R.id.fp_status);
+@@ -105,151 +106,142 @@ public final class BrowserProfileFingerprintDialog {
+         Snapshot expected = BrowserProfileFingerprintStore.snapshot(info.dirName);
+         BrowserProfileFingerprintConfig current = expected.config;
+         Draft state = new Draft(current);
+-        clearButton.setVisibility(
+-                expected.hasSettings ? View.VISIBLE : View.GONE);
++        clearButton.setVisibility(expected.hasSettings ? View.VISIBLE : View.GONE);
+         BrowserProfileUi.Page page = new BrowserProfileUi.Page(context, content, R.string.save);
+-        Button picker = BrowserProfileUi.button(context, R.string.profile_quick_presets);
+-        LinearLayout controls = (LinearLayout) controlsContainer;
+-        controls.addView(picker, controls.indexOfChild(presetGroup));
+-        presetGroup.setVisibility(View.GONE);
+-        picker.setOnClickListener(
+-                v -> {
+-                    boolean expand = presetGroup.getVisibility() != View.VISIBLE;
+-                    presetGroup.setVisibility(expand ? View.VISIBLE : View.GONE);
+-                    picker.setSelected(expand);
+-                    picker.setText(
+-                            expand
+-                                    ? context.getString(R.string.emulation_hide)
+-                                    : pickerLabel(context, state.presetId));
+-                    if (expand) {
+-                        for (int i = 0; i < presetGroup.getChildCount(); i++) {
+-                            View item = presetGroup.getChildAt(i);
+-                            if (item.isActivated()) focus(item);
+-                        }
+-                    }
+-                });
+-        Button expand = BrowserProfileUi.button(context, R.string.profile_quick_expand);
+-        controls.addView(expand, controls.indexOfChild(previewContainer));
+-        expand.setOnClickListener(
+-                v -> {
+-                    expand.setSelected(!expand.isSelected());
+-                    expand.setText(
+-                            expand.isSelected()
+-                                    ? R.string.profile_quick_collapse
+-                                    : R.string.profile_quick_expand);
+-                    previewRows(previewContainer, expand.isSelected());
+-                });
+-
+-        List<View> optionViews = new ArrayList<>();
+-        Runnable[] refreshUi = new Runnable[1];
+-        for (BrowserProfileFingerprintConfig.Preset preset :
+-                BrowserProfileFingerprintConfig.getPresets()) {
+-            View option =
+-                    inflater.inflate(
+-                            R.layout.browser_profile_fingerprint_option, presetGroup, false);
+-            ((TextView) option.findViewById(R.id.fp_option_title))
+-                    .setText(BrowserProfileUi.presetDevice(preset));
+-            ((TextView) option.findViewById(R.id.fp_option_subtitle))
+-                    .setText(
+-                            BrowserProfileUiFormat.presetLocaleLine(
+-                                    preset.shortTag,
+-                                    preset.timezone,
+-                                    preset.screenWidth,
+-                                    preset.screenHeight));
+-            option.setTag(preset.id);
+-            ViewCompat.setScreenReaderFocusable(option, true);
+-            option.setAccessibilityDelegate(
+-                    new View.AccessibilityDelegate() {
+-                        @Override
+-                        public void onInitializeAccessibilityNodeInfo(
+-                                View host, AccessibilityNodeInfo node) {
+-                            super.onInitializeAccessibilityNodeInfo(host, node);
+-                            node.setClassName(RadioButton.class.getName());
+-                            node.setCheckable(true);
+-                            node.setChecked(host.isActivated());
+-                        }
+-                    });
+-            option.setOnClickListener(
+-                    v -> {
+-                        state.presetId = preset.id;
+-                        presetGroup.setVisibility(View.GONE);
+-                        picker.setSelected(false);
+-                        focus(picker);
+-                        refreshUi[0].run();
+-                    });
+-            presetGroup.addView(option);
+-            optionViews.add(option);
+-        }
+-
+-        refreshUi[0] =
+-                () -> {
+-                    boolean enabled = enableSwitch.isChecked();
+-                    controlsContainer.setVisibility(enabled ? View.VISIBLE : View.GONE);
+-                    boolean edited =
+-                            !state.presetId.equals(current.presetId)
+-                                    || !state.seedHex.equals(current.seedHex);
+-                    offHint.setVisibility(!enabled || edited ? View.VISIBLE : View.GONE);
+-                    BrowserProfileFingerprintConfig.Preset selected =
+-                            BrowserProfileFingerprintConfig.findPreset(state.presetId);
+-                    for (View option : optionViews) {
+-                        boolean checked = selected.id.equals(option.getTag());
+-                        option.setActivated(checked);
+-                        ((RadioButton) option.findViewById(R.id.fp_option_radio))
+-                                .setChecked(checked);
+-                    }
+-                    if (!picker.isSelected()) picker.setText(pickerLabel(context, state.presetId));
+-                    bindPreview(context, inflater, previewContainer, selected);
+-                    previewRows(previewContainer, expand.isSelected());
+-                    page.dirty = !same(current, state.candidate(enabled));
+-                    page.save.setEnabled(page.dirty);
+-                    boolean seedChanged = !state.seedHex.equals(current.seedHex);
+-                    status.setText(
+-                            !page.dirty
+-                                    ? (enabled ? R.string.emulation_on : R.string.emulation_idle)
+-                                    : !enabled
+-                                            ? R.string.emulation_turn_off
+-                                            : seedChanged
+-                                                    ? R.string.emulation_new_seed
+-                                                    : R.string.emulation_draft);
+-                };
+-
++        styleSave(page);
++        regenerateButton.setTextColor(
++                MaterialColors.getColor(content, R.attr.colorOnSecondaryContainer));
++        regenerateButton.setBackgroundTintList(
++                ColorStateList.valueOf(
++                        MaterialColors.getColor(content, R.attr.colorSecondaryContainer)));
++        clearButton.setTextColor(MaterialColors.getColor(content, R.attr.colorError));
++        Button details = BrowserProfileUi.button(context, R.string.profile_quick_expand);
++        controlsContainer.addView(details, 0);
++        Button advanced = BrowserProfileUi.button(context, R.string.prefs_section_advanced);
++        controlsContainer.addView(advanced, controlsContainer.indexOfChild(regenerateButton));
++        LinearLayout technical = new LinearLayout(context);
++        technical.setOrientation(LinearLayout.VERTICAL);
++        technical.setBackgroundResource(R.drawable.browser_profile_section_background);
++        int inset = BrowserProfileUi.dp(context, 16);
++        int gap = BrowserProfileUi.dp(context, 8);
++        technical.setPadding(inset, gap, inset, gap);
++        controlsContainer.addView(technical, controlsContainer.indexOfChild(regenerateButton));
++        technical.setVisibility(View.GONE);
++        previewContainer.setVisibility(View.GONE);
++        regenerateButton.setVisibility(View.GONE);
++        advanced.setVisibility(View.GONE);
+         enableSwitch.setChecked(current.enabled);
+-        refreshUi[0].run();
+         if (!expected.editable) {
+             status.setText(R.string.emulation_unsupported);
++            status.setTextColor(MaterialColors.getColor(status, R.attr.colorError));
+             enableSwitch.setEnabled(false);
++            page.save.setEnabled(false);
+             clearButton.setVisibility(View.GONE);
+-            offHint.setVisibility(View.GONE);
++            controlsContainer.setVisibility(View.GONE);
+             return page;
+         }
++
++        class Editor {
++            final BrowserProfilePresetPicker picker =
++                    new BrowserProfilePresetPicker(presetGroup, this::pick);
++
++            void pick(String id) {
++                state.presetId = id;
++                if (enableSwitch.isChecked()) refresh();
++                else enableSwitch.setChecked(true);
++            }
++
++            void refresh() {
++                boolean enabled = enableSwitch.isChecked();
++                picker.select(enabled ? state.presetId : "");
++                controlsContainer.setVisibility(enabled ? View.VISIBLE : View.GONE);
++                page.dirty = !same(current, state.candidate(enabled));
++                page.save.setEnabled(page.dirty);
++                BrowserProfileFingerprintConfig.Preset preset =
++                        BrowserProfileFingerprintConfig.findPreset(state.presetId);
++                int label;
++                if (!enabled) {
++                    label =
++                            page.dirty
++                                    ? R.string.emulation_turn_off
++                                    : expected.hasSettings
++                                            ? R.string.emulation_keep
++                                            : R.string.emulation_choose;
++                } else if (!state.seedHex.equals(current.seedHex) && !current.seedHex.isEmpty()) {
++                    label = R.string.emulation_new_code;
++                } else {
++                    label = page.dirty ? R.string.emulation_changed : R.string.emulation_on;
++                }
++                String summary = context.getString(label);
++                if (enabled || expected.hasSettings) {
++                    summary +=
++                            "\n" + BrowserProfileUi.presetDevice(preset) + " · " + preset.shortTag;
++                }
++                if (!enabled && page.dirty)
++                    summary += "\n" + context.getString(R.string.emulation_keep);
++                status.setText(summary);
++                status.setTextColor(MaterialColors.getColor(status, R.attr.colorOnSurfaceVariant));
++                if (details.isSelected()) {
++                    bindPreview(context, inflater, previewContainer, preset);
++                    if (advanced.isSelected()) bindTechnical(context, inflater, technical, preset);
++                }
++            }
++
++            void toggleDetails() {
++                boolean show = !details.isSelected();
++                details.setSelected(show);
++                details.setText(
++                        show ? R.string.profile_quick_collapse : R.string.profile_quick_expand);
++                previewContainer.setVisibility(show ? View.VISIBLE : View.GONE);
++                advanced.setVisibility(show ? View.VISIBLE : View.GONE);
++                advanced.setSelected(false);
++                advanced.setText(R.string.prefs_section_advanced);
++                technical.setVisibility(View.GONE);
++                regenerateButton.setVisibility(View.GONE);
++                refresh();
++            }
++        }
++        Editor editor = new Editor();
++        editor.refresh();
++        details.setOnClickListener(v -> editor.toggleDetails());
++        advanced.setOnClickListener(
++                v -> {
++                    advanced.setSelected(!advanced.isSelected());
++                    advanced.setText(
++                            advanced.isSelected()
++                                    ? R.string.emulation_less
++                                    : R.string.prefs_section_advanced);
++                    technical.setVisibility(advanced.isSelected() ? View.VISIBLE : View.GONE);
++                    regenerateButton.setVisibility(
++                            advanced.isSelected() ? View.VISIBLE : View.GONE);
++                    editor.refresh();
++                });
+         enableSwitch.setOnCheckedChangeListener(
+                 (button, checked) -> {
+-                    if (!checked) {
+-                        state.restore();
+-                        presetGroup.setVisibility(View.GONE);
+-                        picker.setSelected(false);
+-                    }
+-                    refreshUi[0].run();
++                    if (!checked) state.restore();
++                    editor.refresh();
+                 });
+ 
+         class Actions {
+             void save(boolean clear) {
+                 BrowserProfileFingerprintConfig candidate =
+-                        clear ? BrowserProfileFingerprintConfig.disabled()
+-                              : state.candidate(enableSwitch.isChecked());
++                        clear
++                                ? BrowserProfileFingerprintConfig.disabled()
++                                : state.candidate(enableSwitch.isChecked());
+                 if (clear ? !clearButton.isEnabled() : !page.save.isEnabled()) return;
+                 if (candidate.enabled) {
+                     candidate = candidate.ensureSeed();
+                     state.seedHex = candidate.seedHex;
+                 }
+                 SaveResult result =
+-                        ProfileManager.saveBrowserProfileFingerprint(info.dirName, expected, clear ? null : candidate);
++                        ProfileManager.saveBrowserProfileFingerprint(
++                                info.dirName, expected, clear ? null : candidate);
+                 if (result == SaveResult.SAVED) {
+                     onSaved.onSaved(candidate, clear);
+                     return;
+                 }
+                 if (result == SaveResult.WRITE_FAILED) {
+-                    refreshUi[0].run();
++                    editor.refresh();
+                     status.setText(R.string.emulation_error);
+                 } else {
+                     // Never silently rebase this draft over a newer or unreadable snapshot.
+@@ -261,9 +253,13 @@ public final class BrowserProfileFingerprintDialog {
+                     clearButton.setEnabled(false);
+                     enableSwitch.setEnabled(false);
+                     regenerateButton.setEnabled(false);
+-                    picker.setEnabled(false);
+-                    for (View option : optionViews) option.setEnabled(false);
++                    details.setEnabled(false);
++                    advanced.setEnabled(false);
++                    for (int i = 0; i < presetGroup.getChildCount(); i++) {
++                        presetGroup.getChildAt(i).setEnabled(false);
++                    }
+                 }
++                status.setTextColor(MaterialColors.getColor(status, R.attr.colorError));
+                 focus(status);
+             }
+ 
+@@ -272,11 +268,24 @@ public final class BrowserProfileFingerprintDialog {
+                 Button cancel = prompt.findViewById(R.id.fp_cancel);
+                 cancel.setText(R.string.cancel);
+                 Button accept = prompt.findViewById(R.id.fp_accept);
++                cancel.setTextColor(MaterialColors.getColor(prompt, R.attr.colorOnSurface));
++                cancel.setBackgroundTintList(
++                        ColorStateList.valueOf(
++                                MaterialColors.getColor(prompt, R.attr.colorSurface)));
++                accept.setTextColor(
++                        MaterialColors.getColor(
++                                prompt, clear ? R.attr.colorOnError : R.attr.colorOnPrimary));
++                accept.setBackgroundTintList(
++                        ColorStateList.valueOf(
++                                MaterialColors.getColor(
++                                        prompt, clear ? R.attr.colorError : R.attr.colorPrimary)));
+                 TextView question = prompt.findViewById(R.id.fp_question);
+                 question.setText(
+                         clear
+                                 ? context.getString(R.string.emulation_question)
+-                                : context.getString(R.string.browser_profile_fp_regenerate_confirm_title)
++                                : context.getString(
++                                                R.string
++                                                        .browser_profile_fp_regenerate_confirm_title)
+                                         + "\n"
+                                         + context.getString(R.string.emulation_renew_hint));
+                 ViewCompat.setAccessibilityPaneTitle(prompt, question.getText());
+@@ -298,20 +307,22 @@ public final class BrowserProfileFingerprintDialog {
+                             for (View child : hidden) child.setVisibility(View.VISIBLE);
+                             page.save.setVisibility(View.VISIBLE);
+                         };
+-                cancel.setOnClickListener(v -> {
+-                    close.run();
+-                    focus(source);
+-                });
+-                accept.setOnClickListener(v -> {
+-                    close.run();
+-                    if (clear) {
+-                        save(true);
+-                    } else {
+-                        state.seedHex = BrowserProfileFingerprintConfig.generateSeedHex();
+-                        refreshUi[0].run();
+-                        focus(source);
+-                    }
+-                });
++                cancel.setOnClickListener(
++                        v -> {
++                            close.run();
++                            focus(source);
++                        });
++                accept.setOnClickListener(
++                        v -> {
++                            close.run();
++                            if (clear) {
++                                save(true);
++                            } else {
++                                state.seedHex = BrowserProfileFingerprintConfig.generateSeedHex();
++                                editor.refresh();
++                                focus(source);
++                            }
++                        });
+             }
+         }
+         Actions actions = new Actions();
+@@ -321,18 +332,30 @@ public final class BrowserProfileFingerprintDialog {
+         return page;
+     }
+ 
+-    private static String pickerLabel(Context context, String presetId) {
+-        BrowserProfileFingerprintConfig.Preset preset =
+-                BrowserProfileFingerprintConfig.findPreset(presetId);
+-        return BrowserProfileUi.presetShortDevice(preset)
+-                + " · " + preset.shortTag + "\n" + context.getString(R.string.profile_quick_presets);
+-    }
+-
+-    private static void previewRows(LinearLayout preview, boolean expanded) {
+-        for (int i = 0; i < preview.getChildCount(); i++) {
+-            preview.getChildAt(i)
+-                    .setVisibility(expanded || i < 3 || i == 4 ? View.VISIBLE : View.GONE);
+-        }
++    private static void styleSave(BrowserProfileUi.Page page) {
++        MaterialButton save = (MaterialButton) page.save;
++        save.setInsetTop(0);
++        save.setInsetBottom(0);
++        save.setMinHeight(BrowserProfileUi.dp(page.getContext(), 48));
++        Context context = page.getContext();
++        int primary = MaterialColors.getColor(save, R.attr.colorPrimary);
++        int onPrimary = MaterialColors.getColor(save, R.attr.colorOnPrimary);
++        int surface = MaterialColors.getColor(save, R.attr.colorSurface);
++        int ink = MaterialColors.getColor(save, R.attr.colorOnSurface);
++        int[][] states = {{android.R.attr.state_enabled}, {}};
++        save.setBackgroundTintList(
++                new ColorStateList(
++                        states, new int[] {primary, MaterialColors.layer(surface, ink, 0.12f)}));
++        save.setTextColor(
++                new ColorStateList(
++                        states, new int[] {onPrimary, MaterialColors.layer(surface, ink, 0.38f)}));
++        save.setStrokeWidth(0);
++        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) save.getLayoutParams();
++        params.width = ViewGroup.LayoutParams.MATCH_PARENT;
++        params.setMarginStart(BrowserProfileUi.dp(context, 24));
++        params.setMarginEnd(BrowserProfileUi.dp(context, 24));
++        params.topMargin = BrowserProfileUi.dp(context, 8);
++        params.bottomMargin = BrowserProfileUi.dp(context, 8);
+     }
+ 
+     /** Preview the preset values without promising what a site observes. */
+@@ -370,6 +393,14 @@ public final class BrowserProfileFingerprintDialog {
+                 container,
+                 context.getString(R.string.browser_profile_fp_row_screen),
+                 preset.screenWidth + "×" + preset.screenHeight);
++    }
++
++    private static void bindTechnical(
++            Context context,
++            LayoutInflater inflater,
++            ViewGroup container,
++            BrowserProfileFingerprintConfig.Preset preset) {
++        container.removeAllViews();
+         addPreviewRow(
+                 inflater,
+                 container,
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfilePresetPicker.java b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfilePresetPicker.java
+new file mode 100644
+index 0000000..96e3da7
+--- /dev/null
++++ b/chrome/android/java/src/org/chromium/chrome/browser/profiles/BrowserProfilePresetPicker.java
+@@ -0,0 +1,72 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.profiles;
++
++import android.view.LayoutInflater;
++import android.view.View;
++import android.view.accessibility.AccessibilityNodeInfo;
++import android.widget.LinearLayout;
++import android.widget.RadioButton;
++import android.widget.TextView;
++
++import androidx.core.view.ViewCompat;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.chrome.R;
++import org.chromium.chrome.browser.profiles.BrowserProfileFingerprintConfig.Preset;
++
++import java.util.function.Consumer;
++
++/** Renders single-choice cards in an empty vertical container. The caller owns the draft. */
++@NullMarked
++final class BrowserProfilePresetPicker {
++    private final LinearLayout mGroup;
++
++    BrowserProfilePresetPicker(LinearLayout group, Consumer<String> onPick) {
++        mGroup = group;
++        LayoutInflater inflater = LayoutInflater.from(group.getContext());
++        for (Preset preset : BrowserProfileFingerprintConfig.getPresets()) {
++            View card = inflater.inflate(R.layout.browser_profile_fingerprint_option, group, false);
++            TextView title = card.findViewById(R.id.fp_option_title);
++            TextView subtitle = card.findViewById(R.id.fp_option_subtitle);
++            title.setText(BrowserProfileUi.presetShortDevice(preset));
++            String city = preset.timezone.substring(preset.timezone.lastIndexOf('/') + 1);
++            subtitle.setText(
++                    preset.shortTag
++                            + " · "
++                            + city.replace('_', ' ')
++                            + " · "
++                            + preset.screenWidth
++                            + "×"
++                            + preset.screenHeight);
++            card.setTag(preset.id);
++            card.setContentDescription(title.getText() + ", " + subtitle.getText());
++            ViewCompat.setScreenReaderFocusable(card, true);
++            card.setAccessibilityDelegate(
++                    new View.AccessibilityDelegate() {
++                        @Override
++                        public void onInitializeAccessibilityNodeInfo(
++                                View host, AccessibilityNodeInfo node) {
++                            super.onInitializeAccessibilityNodeInfo(host, node);
++                            node.setClassName(RadioButton.class.getName());
++                            node.setCheckable(true);
++                            node.setChecked(host.isActivated());
++                        }
++                    });
++            card.setOnClickListener(v -> onPick.accept(preset.id));
++            group.addView(card);
++        }
++    }
++
++    /** Pass an empty ID for no selection. Rendering never invokes the callback. */
++    void select(String id) {
++        for (int i = 0; i < mGroup.getChildCount(); i++) {
++            View card = mGroup.getChildAt(i);
++            boolean checked = id.equals(card.getTag());
++            card.setActivated(checked);
++            ((RadioButton) card.findViewById(R.id.fp_option_radio)).setChecked(checked);
++        }
++    }
++}
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index 36a157b..0d2fb92 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -8528,6 +8528,24 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Titanium
+       <message name="IDS_EMULATION_UNSUPPORTED" desc="Profile device emulation editor, unsupported">
+         These settings cannot be edited. The saved data has been preserved.
+       </message>
++      <message name="IDS_EMULATION_LESS" desc="Device emulation editor, less">
++        Hide advanced settings
++      </message>
++      <message name="IDS_EMULATION_KEEP" desc="Device emulation editor, keep">
++        Turning this off keeps the saved preset.
++      </message>
++      <message name="IDS_EMULATION_CHOOSE" desc="Device emulation editor, choose">
++        Choose a preset to turn on emulation.
++      </message>
++      <message name="IDS_EMULATION_BRIEF" desc="Device emulation editor, brief">
++        Sites can still identify you.
++      </message>
++      <message name="IDS_EMULATION_CHANGED" desc="Device emulation editor, changed">
++        Unsaved changes
++      </message>
++      <message name="IDS_EMULATION_NEW_CODE" desc="Device emulation editor, new_code">
++        New variation · Unsaved
++      </message>
+       <message name="IDS_EMULATION_CONFLICT" desc="Profile device emulation editor, conflict">
+         Settings changed elsewhere. Your draft was not saved. Reopen this editor to see the latest settings.
+       </message>
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+index 71e09b1..0635409 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_vi.xtb
+@@ -2361,6 +2361,12 @@ Ví dụ: một số trang web có thể phản hồi yêu cầu này bằng cá
+ <translation id="7113245716573823648">Đã tắt mô phỏng thiết bị</translation>
+ <translation id="7068885746286806827">Không lưu được. Bản nháp vẫn còn. Hãy thử lại.</translation>
+ <translation id="3523590586782663161">Không thể chỉnh sửa cài đặt này. Dữ liệu đã lưu vẫn được giữ nguyên.</translation>
++<translation id="7828920668571053460">Ẩn mục nâng cao</translation>
++<translation id="3726686092866021797">Tắt mô phỏng vẫn giữ mẫu đã lưu.</translation>
++<translation id="2123348464774344693">Chọn mẫu để bật mô phỏng.</translation>
++<translation id="616691574456924547">Trang web vẫn có thể nhận diện bạn.</translation>
++<translation id="4766969461257857021">Chưa lưu thay đổi</translation>
++<translation id="1239326463630242677">Đã đổi mã · Chưa lưu</translation>
+ <translation id="8571520581466246974">Cài đặt đã thay đổi ở nơi khác. Bản nháp chưa được lưu. Mở lại trình sửa để xem cài đặt mới nhất.</translation>
+ <translation id="7265603212134682440">Đã chặn mạng cho hồ sơ này</translation>
+ <translation id="3164158647938202584">Tuyến sing-box đã lưu không khả dụng. Lưu lượng không chuyển sang kết nối trực tiếp.</translation>
